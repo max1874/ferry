@@ -1,6 +1,7 @@
 // A document owns exactly one timeline. Switching opens a fresh document; no
-// mutable "last selected room" for another tab, a queued file or a late callback.
-function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, leaveDirty = dirty, saveDraft = () => true, draftState, ordinary, disabledRoom, onListChange}) {
+// routing change for another tab, a queued file or a late callback. The local
+// startup preference is consulted only before this document opens any content.
+function createTimelines({session, deviceID = () => null, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, leaveDirty = dirty, saveDraft = () => true, draftState, ordinary, disabledRoom, onListChange}) {
   const $ = id => document.getElementById(id);
   const ids = new URLSearchParams(location.search).getAll('timeline');
   const id = !ids.length ? 'default' : ids.length === 1 ? ids[0] : '';
@@ -19,6 +20,21 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   const addButton = $('timeline-new'), renameButton = $('timeline-rename'), removeButton = $('timeline-remove');
   let rooms = [], refreshing = null, lastCheck = 0, expectedName = null, leaveReview = 0;
   let supported = false, ready = false, name = '', leaving = false, visit = null, writing = false, removing = false, proof = null;
+
+  function preferenceKey() {
+    const device = deviceID();
+    return typeof device === 'string' && device ? 'ferry_last_timeline_v1:' + device : null;
+  }
+  function remembered() {
+    try {
+      const key = preferenceKey(), saved = key && localStorage.getItem(key);
+      return validID(saved) ? saved : 'default';
+    } catch { return 'default'; } // Private/disabled storage still permits navigation.
+  }
+  function remember(target) {
+    try { const key = preferenceKey(); if (key) localStorage.setItem(key, target); }
+    catch { switchStatus.textContent = 'This browser could not remember the selected timeline.'; }
+  }
 
   function label(value) {
     name = value;
@@ -73,7 +89,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
 
   // The only content paths accepted by the named router. Never prefix catalog,
   // session, device, settings or issued ticket URLs (including ticket status).
-  const content = /^\/api\/v1\/(?:messages(?:\/(?:text|file|tags|[a-f0-9]{32}(?:\/(?:text|favorite|link-preview))?))?|files\/[a-f0-9]{32}(?:\/(?:link|preview))?|search|export(?:\/(?:zip-link|group-zip-link))?)$/;
+  const content = /^\/api\/v1\/(?:messages(?:\/(?:text|file|tags|[a-f0-9]{32}(?:\/(?:text|favorite|link-preview))?))?|files\/[a-f0-9]{32}(?:\/(?:link|preview|thumbnail))?|search|export(?:\/(?:zip-link|group-zip-link))?)$/;
   function route(url) {
     if (!/^\/api\/v1\/(?:messages|files|search|export)(?:\/|$)/.test(url.pathname) ||
         /^\/api\/v1\/export\/downloads\/[\w-]{43}$/.test(url.pathname)) return false;
@@ -129,6 +145,14 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       try {
         const list = await catalog(signal); signal.throwIfAborted();
         rooms = list; lastCheck = Date.now();
+        // Explicit links keep their exact target. A plain startup URL restores
+        // only a room still admitted by the fresh catalog, before any feed read.
+        const saved = !ids.length ? remembered() : id;
+        if (!ids.length && saved !== id && rooms.some(room => room.id === saved)) {
+          leaving = true;
+          location.replace('/?timeline=' + saved);
+          return;
+        }
         const selected = rooms.find(room => room.id === id);
         if (!selected) { missing(); return; }
         label(selected.name);
@@ -137,6 +161,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
         return;
       } finally { if (refreshing?.signal === signal) refreshing = null; }
     }
+    remember(id);
     ready = true; renderRooms(); onReadyChange();
   }
   // The clean path proceeds synchronously. On the dirty path, consent belongs
@@ -166,7 +191,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     if (!validID(target) || leaving || !session()) return;
     if (!saveDraft()) { switchStatus.textContent = 'The text draft could not be saved. Try again, shorten it, or copy and clear the text before leaving this timeline.'; return; }
     leaving = true; stopRefresh();
-    location.assign(target === 'default' ? '/' : `/?timeline=${target}`);
+    location.assign('/?timeline=' + target);
   }
   window.addEventListener('beforeunload', event => {
     const saved = saveDraft();

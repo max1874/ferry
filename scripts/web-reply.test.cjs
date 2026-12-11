@@ -116,7 +116,10 @@ test('reply: context menu, composer preview and cancel, structured quote in both
   await panel.waitFor();
   await page.locator('#timeline-select').selectOption('default');
   await page.getByRole('button', {name: 'Discard and leave', exact: true}).click();
-  await page.waitForURL(u => !u.search.includes('timeline='));
+  // Default may be explicit in the URL so a saved named-room preference
+  // cannot override this deliberate destination on the next document load.
+  await page.waitForURL(u => [null, 'default'].includes(u.searchParams.get('timeline')));
+  assert.equal(await page.locator('#timeline-select').inputValue(), 'default');
   await article(page, 'Consegue ver meu quote?').waitFor();
   assert.ok(await panel.isHidden());
   assert.deepEqual(errors, []);

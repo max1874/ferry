@@ -321,6 +321,115 @@ import XCTest
         XCTAssertFalse(model.requiresServerChangeConfirmation(), "No new confirmation is needed once every saved draft is empty")
     }
 
+    func testLastTimelineSurvivesRestartAndRestoresOnlyItsOwnDraft() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        let first = fixture.model()
+        await first.connect()
+        await loadTimelineCatalog(first)
+        first.draft = "Default stays here"
+        first.requestTimeline(DraftFixture.work)
+        await waitUntil { first.phase == .connected && first.timeline.id == DraftFixture.work.id }
+        first.draft = "Work stays here"
+        first.setActive(false)
+        let restarted = fixture.model()
+        await restarted.start()
+        XCTAssertEqual(restarted.timeline.id, DraftFixture.work.id)
+        XCTAssertEqual(restarted.draft, "Work stays here")
+        XCTAssertEqual(try fixture.store.load(fixture.scope()), "Default stays here")
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testRemovedLastTimelineFallsBackWithoutRestoringItsDraftElsewhere() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        let first = fixture.model()
+        await first.connect()
+        await loadTimelineCatalog(first)
+        first.requestTimeline(DraftFixture.work)
+        await waitUntil { first.phase == .connected && first.timeline.id == DraftFixture.work.id }
+        first.draft = "Must not move"
+        first.setActive(false)
+        fixture.service.timelineRows = [.defaultTimeline]
+        let restarted = fixture.model()
+        await restarted.start()
+        XCTAssertTrue(restarted.timeline.isDefault)
+        XCTAssertEqual(restarted.draft, "")
+        XCTAssertEqual(try fixture.store.load(fixture.scope(timeline: DraftFixture.work.id)), "Must not move")
+        XCTAssertEqual(TimelineSelection.read(fixture.defaults, origin: DraftFixture.origin,
+                                              device: fixture.service.device.id), "default")
+    }
+
+    func testLaunchNotificationTakesPrecedenceBeforeAuthenticationStarts() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.saveConnection()
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
+                               device: fixture.service.device.id)
+        try fixture.store.save("Saved Work draft", for: fixture.scope(timeline: DraftFixture.work.id))
+        let model = fixture.model()
+        model.openNotification(origin: DraftFixture.origin, timeline: "default")
+        await model.start()
+        XCTAssertEqual(model.phase, .connected)
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertEqual(model.draft, "")
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testTypingWhileTheStartupCatalogIsPendingKeepsTheDraftInDefault() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.saveConnection()
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
+                               device: fixture.service.device.id)
+        let named = fixture.scope(timeline: DraftFixture.work.id)
+        try fixture.store.save("Saved Work draft", for: named)
+        fixture.service.holdNextCatalog = true
+        let model = fixture.model()
+        let startup = Task { await model.start() }
+        await waitUntil { fixture.service.catalogWaiting }
+        model.draft = "Typed while connecting"
+        fixture.service.finishCatalog()
+        await startup.value
+        XCTAssertEqual(model.phase, .connected)
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertEqual(model.draft, "Typed while connecting")
+        XCTAssertEqual(try fixture.store.load(fixture.scope()), "Typed while connecting")
+        XCTAssertEqual(try fixture.store.load(named), "Saved Work draft")
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testNotificationDuringStartupCatalogDoesNotOpenTheRememberedRoom() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.saveConnection()
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
+                               device: fixture.service.device.id)
+        try fixture.store.save("Saved Work draft", for: fixture.scope(timeline: DraftFixture.work.id))
+        fixture.service.holdNextCatalog = true
+        let model = fixture.model()
+        let startup = Task { await model.start() }
+        await waitUntil { fixture.service.catalogWaiting }
+        model.openNotification(origin: DraftFixture.origin, timeline: "default")
+        fixture.service.finishCatalog()
+        await startup.value
+        XCTAssertEqual(model.phase, .connected)
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertEqual(model.draft, "")
+        model.resolveNotificationRoute()
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testLastTimelinePreferenceSeparatesServersAndDevices() throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        let device = fixture.service.device.id
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin, device: device)
+        XCTAssertNil(TimelineSelection.read(fixture.defaults, origin: "http://127.0.0.1:9090", device: device))
+        XCTAssertNil(TimelineSelection.read(fixture.defaults, origin: DraftFixture.origin, device: String(repeating: "f", count: 32)))
+    }
+
     private func loadTimelineCatalog(_ model: AppModel) async {
         model.loadTimelines()
         await waitUntil { model.timelines == [.defaultTimeline, DraftFixture.work, DraftFixture.agent] }
@@ -358,6 +467,12 @@ import XCTest
         ComposerDraftScope(origin: origin, device: device ?? service.device.id, timeline: timeline)
     }
 
+    /// A cold restart has both a saved origin and a credential; a fresh install deliberately retires orphaned tokens.
+    func saveConnection() throws {
+        defaults.set(Self.origin, forKey: "ferry.server.origin")
+        try credentials.save(token: "test-token", for: Self.origin)
+    }
+
     func model() -> AppModel {
         let model = AppModel(client: service, credentials: credentials, defaults: defaults, draftStore: store)
         model.serverAddress = defaults.string(forKey: "ferry.server.origin") ?? Self.origin
@@ -368,6 +483,7 @@ import XCTest
     func close() {
         for model in models where model.isActive { model.setActive(false) }
         service.cancelHeldSend()
+        service.cancelHeldCatalog()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }
@@ -389,6 +505,10 @@ import XCTest
     var holdSend = false
     var sentTexts: [String] = []
     var interactions = 0
+    var timelineRows: [TimelineInfo] = [.defaultTimeline, DraftFixture.work, DraftFixture.agent]
+    var holdNextCatalog = false
+    var catalogWaiting: Bool { heldCatalog != nil }
+    private var heldCatalog: CheckedContinuation<[TimelineInfo], Error>?
     private var heldSend: CheckedContinuation<MessagePayload, Error>?
     private var sendStarted: CheckedContinuation<Void, Never>?
 
@@ -409,7 +529,17 @@ import XCTest
         return info
     }
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo] {
-        [.defaultTimeline, DraftFixture.work, DraftFixture.agent]
+        if holdNextCatalog {
+            holdNextCatalog = false
+            return try await withCheckedThrowingContinuation { heldCatalog = $0 }
+        }
+        return timelineRows
+    }
+    func finishCatalog() {
+        heldCatalog?.resume(returning: timelineRows); heldCatalog = nil
+    }
+    func cancelHeldCatalog() {
+        heldCatalog?.resume(throwing: CancellationError()); heldCatalog = nil
     }
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         try JSONDecoder().decode(HistorySnapshot.self, from: Data("""

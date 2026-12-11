@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -140,6 +142,7 @@ data class FerryUiState(
     // fetch or decode failed and the row keeps its file card rather than
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
+    val fullImages: Map<String, Bitmap?> = emptyMap(),
 ) {
     val photosAsFilesNotice: String? get() = photoFallbackIds.size.takeIf { it > 0 && !isSending }?.let { count ->
         (if (count == 1) "1 photo sent as a file." else "$count photos sent as files.") +
@@ -261,7 +264,11 @@ class FerryViewModel(
     private var sessionInfoJob: Job? = null
     private val metadata = PreviewMemory<LinkPreview> { it.image?.allocationByteCount ?: 0 }
     private val videoImages = PreviewMemory<Bitmap> { it.allocationByteCount }
-    private var imageLane = Mutex()
+    private var imageLane = ImageReadLane()
+    private val shownImages = mutableMapOf<String, Int>()
+    private var imageReconciliation: Job? = null
+    private var imageValidationFailed = false
+    private var nextImageReconciliation = 0L
     private val imageJobs = mutableMapOf<String, Job>()
     private var photoTicket: String? = null
     private var photoRevision = 0L
@@ -293,8 +300,6 @@ class FerryViewModel(
     private var favoriteHeadDirty = false
     private var bulkRecallJob: Job? = null
     private val loadingImages = mutableSetOf<String>()
-    // An evicted bitmap is reloadable on demand; a failed decode stays resolved.
-    private val evictedImages = mutableSetOf<String>()
     private var galleryImageLease: Any? = null
     private var galleryImages = emptyList<String>()
     private var active = true
@@ -314,7 +319,11 @@ class FerryViewModel(
             mutableState.update { it.copy(statusMessage = readable(error), phase = ConnectionPhase.SETUP) }
             return
         } ?: return
+        // onCreate can deliver a notification before start(). Its origin was
+        // checked against the saved connection; only this cold start preserves it.
+        val notification = noticeTarget
         resetSession(parsed, storedToken)
+        if (notification != null) openFromNotification(parsed.origin, notification)
         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTING, statusMessage = null) }
         startRestoring()
     }
@@ -1398,7 +1407,11 @@ class FerryViewModel(
     }
 
     private fun removeMessage(id: String) {
-        evictedImages.remove(id)
+        val server = endpoint
+        val credential = token
+        if (server != null && credential != null) service.forgetImagePreview(server, credential, id)
+        imageJobs.remove(id)?.cancel(); imageJobs.remove("full:$id")?.cancel()
+        loadingImages.remove(id); loadingImages.remove("full:$id")
         metadata.forget(id); videoImages.forget(id)
         favoriteJobs.remove(id)?.cancel()
         retracted.add(id)
@@ -1411,56 +1424,99 @@ class FerryViewModel(
                 if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
-            state.copy(messages = messages, favoriteRows = state.favoriteRows.filterNot { it.id == id }, search = state.search?.invalidate(id), images = state.images - id, bulkRecall = batch, favorites = state.favorites.remove(id), tags = state.tags.remove(id),
+            state.copy(messages = messages, favoriteRows = state.favoriteRows.filterNot { it.id == id }, search = state.search?.invalidate(id), images = state.images - id, fullImages = state.fullImages - id, bulkRecall = batch, favorites = state.favorites.remove(id), tags = state.tags.remove(id),
                 // Keep a deleted message's draft readable for copying, as iOS and Web do.
                 edit = state.edit?.let { if (it.id == id) it.copy(saving = false, conflict = false, error = null) else it })
         }
     }
 
-    /** First is the displayed image, followed by at most two neighbors. A newer gallery retires the old lease. */
-    internal fun retainGalleryImages(ids: List<String>): () -> Unit {
-        require(ids.isNotEmpty() && ids.size <= 3)
-        if (!active || state.value.locked) return {}
-        val lease = Any()
-        galleryImageLease = lease
-        galleryImages = ids.distinct()
+    /** A composed row owns its decoded thumbnail until virtualization disposes that row. */
+    internal fun retainImage(id: String): () -> Unit {
+        val owner = generation
+        var released = false
+        shownImages[id] = (shownImages[id] ?: 0) + 1
         return {
-            if (galleryImageLease === lease) {
-                galleryImageLease = null
-                galleryImages = emptyList()
+            if (!released && owner == generation) {
+                released = true
+                val count = shownImages[id] ?: 0
+                if (count <= 1) shownImages.remove(id) else shownImages[id] = count - 1
+                trimImages()
             }
         }
     }
 
-    private fun clearImageTracking() {
-        evictedImages.clear()
+    /** Only the selected original is read. Neighbors remain lightweight thumbnails. */
+    internal fun retainGalleryImages(ids: List<String>): () -> Unit {
+        require(ids.isNotEmpty() && ids.size <= 3)
+        if (!active || state.value.locked) return {}
+        val lease = Any()
+        releaseGalleryReads(keeping = ids)
+        galleryImageLease = lease
+        galleryImages = ids.distinct()
+        mutableState.update { it.copy(fullImages = it.fullImages.filterKeys { id -> id == ids.first() }) }
+        return {
+            if (galleryImageLease === lease) {
+                releaseGalleryReads(keeping = emptyList())
+                galleryImageLease = null
+                galleryImages = emptyList()
+                mutableState.update { it.copy(fullImages = emptyMap()) }
+            }
+        }
+    }
+
+    private fun releaseGalleryReads(keeping: List<String>) {
+        val obsolete = galleryImages.filter { it !in keeping && it !in shownImages } +
+            imageJobs.keys.filter { it.startsWith("full:") && it != keeping.firstOrNull()?.let { id -> "full:$id" } }
+        obsolete.forEach { key ->
+            imageJobs.remove(key)?.cancel()
+            loadingImages.remove(key)
+        }
+        // A gallery lease owns pending work, not the persistent cache or a still-rendered row.
+    }
+
+    private fun clearImageTracking(clearShown: Boolean = true) {
+        if (clearShown) shownImages.clear()
         galleryImageLease = null
         galleryImages = emptyList()
     }
 
-    // Fetches one image attachment. Actual failures stay resolved, but the gallery can reload an evicted
-    // bitmap on demand. Automatic rows keep placeholders instead of repeatedly evicting one another.
-    // A response that outlives its session never enters the timeline that replaced it.
-    fun loadImage(message: FerryMessage.File, explicitlyRequested: Boolean = false) {
+    private fun trimImages() = mutableState.update { state ->
+        val images = LinkedHashMap(state.images)
+        var bytes = images.values.sumOf { it?.allocationByteCount?.toLong() ?: 0L }
+        for (id in images.keys.toList()) {
+            if (bytes <= (32L shl 20) && images.size <= 64) break
+            if (id in shownImages || id in galleryImages) continue
+            bytes -= images.remove(id)?.allocationByteCount ?: 0
+        }
+        state.copy(images = images)
+    }
+
+    // A preview read never downloads the original. Tap-to-preview still authorizes only a thumbnail.
+    fun loadImage(message: FerryMessage.File, explicitlyRequested: Boolean = false) =
+        loadImageRepresentation(message, explicitlyRequested, full = false)
+
+    internal fun loadFullImage(message: FerryMessage.File) =
+        loadImageRepresentation(message, explicitlyRequested = true, full = true)
+
+    private fun loadImageRepresentation(message: FerryMessage.File, explicitlyRequested: Boolean, full: Boolean) {
         if (!active || mutableState.value.locked || (!explicitlyRequested && !mutableState.value.display.automaticImages) || !message.file.canPreviewInline) return
         val parsed = endpoint ?: return
         val credential = token ?: return
-        val reloadEvicted = explicitlyRequested && message.id in evictedImages
-        if (mutableState.value.images.containsKey(message.id) && !reloadEvicted) return
-        if (!loadingImages.add(message.id)) return
-        if (reloadEvicted) {
-            evictedImages.remove(message.id)
-            mutableState.update { it.copy(images = it.images - message.id) }
-        }
+        val key = if (full) "full:${message.id}" else message.id
+        val known = if (full) mutableState.value.fullImages else mutableState.value.images
+        if (known.containsKey(message.id) || !loadingImages.add(key)) return
         val current = generation
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            fun live() = current == generation && active && !mutableState.value.locked && message.id !in retracted &&
+                (explicitlyRequested || mutableState.value.display.automaticImages) &&
+                (!full || galleryImages.firstOrNull() == message.id)
             try {
-                // Only one encoded image and one decode may be in flight at a time.
-                imageLane.withLock {
-                    if (current != generation || message.id in retracted || (!explicitlyRequested && !mutableState.value.display.automaticImages)) return@withLock
+                imageLane.read(priority = full) {
+                    if (!live()) return@read
                     val decoded = try {
-                        val bytes = service.attachment(parsed, credential, message.file)
-                        withContext(ioDispatcher) { decodeInlinePreview(bytes) }
+                        val bytes = if (full) service.attachment(parsed, credential, message.file)
+                            else service.thumbnail(parsed, credential, message)
+                        withContext(ioDispatcher) { decodeInlinePreview(bytes, maxPixel = if (full) 1600 else 512) }
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {
@@ -1468,30 +1524,65 @@ class FerryViewModel(
                     } catch (_: OutOfMemoryError) {
                         null // Keep the original downloadable on devices with a smaller image budget.
                     }
-                    if (current != generation || message.id in retracted || (!explicitlyRequested && !mutableState.value.display.automaticImages)) return@withLock
+                    currentCoroutineContext().ensureActive()
+                    if (!live()) return@read
                     mutableState.update { state ->
-                        val images = LinkedHashMap(state.images).apply { put(message.id, decoded) }
-                        var bytes = images.values.sumOf { it?.allocationByteCount?.toLong() ?: 0L }
-                        // Keep the displayed image; prefer its neighbors over unrelated or late background loads.
-                        // Neighbors are best-effort if a decoder returns unusually large pixel allocations.
-                        val candidates = images.keys.filter { it != galleryImages.firstOrNull() }
-                            .sortedBy { if (it in galleryImages) 1 else 0 }
-                        for (id in candidates) {
-                            if (bytes <= (32L shl 20)) break
-                            val image = images[id] ?: continue
-                            bytes -= image.allocationByteCount; images[id] = null; evictedImages.add(id)
-                        }
-                        state.copy(images = images)
+                        if (full) state.copy(fullImages = mapOf(message.id to decoded))
+                        else state.copy(images = LinkedHashMap(state.images).apply { put(message.id, decoded) })
                     }
+                    if (!full) trimImages()
                 }
             } finally {
-                if (imageJobs[message.id] === currentCoroutineContext()[Job]) {
-                    imageJobs.remove(message.id)
-                    loadingImages.remove(message.id)
+                if (imageJobs[key] === currentCoroutineContext()[Job]) {
+                    imageJobs.remove(key)
+                    loadingImages.remove(key)
                 }
             }
         }
-        imageJobs[message.id] = job
+        imageJobs[key] = job
+        job.start()
+    }
+
+    private fun pauseImagePreviews() {
+        imageReconciliation?.cancel()
+        imageReconciliation = null
+        nextImageReconciliation = 0L
+        service.pauseImagePreviews()
+    }
+
+    /** Check all persisted timelines after foreground/reconnect, and periodically while connected.
+     * Expiry is complementary; deletion is resolved against the server's authoritative live set. */
+    private fun reconcileImagePreviewsIfDue(current: Long, parsed: ServerEndpoint, credential: String) {
+        if (!state.value.features.imagePreviews || imageReconciliation != null || elapsedMillis() < nextImageReconciliation) return
+        val ids = state.value.images.keys + state.value.fullImages.keys
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val removed = service.reconcileImagePreviews(parsed, credential, ids)
+                currentCoroutineContext().ensureActive()
+                if (current != generation || !active || state.value.locked) return@launch
+                removed.forEach { id ->
+                    imageJobs.remove(id)?.cancel(); imageJobs.remove("full:$id")?.cancel()
+                    loadingImages.remove(id); loadingImages.remove("full:$id")
+                }
+                // Images that failed while validation was unavailable load again.
+                val failed = if (imageValidationFailed) state.value.images.filterValues { it == null }.keys else emptySet()
+                imageValidationFailed = false
+                mutableState.update { state ->
+                    val full = state.fullImages - removed
+                    val unavailable = galleryImages.firstOrNull()?.takeIf { it in removed }
+                    // Keep a resolved failure for the open page: no image remains and no request is pending.
+                    state.copy(images = state.images - removed - failed,
+                        fullImages = if (unavailable != null) full + (unavailable to null) else full)
+                }
+                nextImageReconciliation = elapsedMillis() + 60_000L
+            } catch (error: Exception) {
+                // Failed validation leaves disk bytes unadmitted. The feed stays live and can retry it.
+                if (error !is CancellationException) imageValidationFailed = true
+            } finally {
+                if (imageReconciliation === currentCoroutineContext()[Job]) imageReconciliation = null
+            }
+        }
+        imageReconciliation = job
         job.start()
     }
 
@@ -1644,7 +1735,7 @@ class FerryViewModel(
             if (old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
             if (old.automaticImages && !value.automaticImages) {
                 loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }
-                loadingImages.clear(); clearImageTracking()
+                loadingImages.clear(); clearImageTracking(clearShown = false)
             }
             mutableState.update { it.copy(display = value, settingsMessage = null,
                 images = if (old.automaticImages && !value.automaticImages) emptyMap() else it.images) }
@@ -1800,8 +1891,8 @@ class FerryViewModel(
         val current = generation
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                imageLane.withLock {
-                    if (current != generation) return@withLock
+                imageLane.read {
+                    if (current != generation) return@read
                     val bitmap = try {
                         val photo = service.devicePhoto(server, credential, device)
                         // An older row asks with the revision it was sent under; the device's current photo is the one to show.
@@ -2036,9 +2127,32 @@ class FerryViewModel(
         mutableState.update { it.copy(currentDevice = device, timeline = next, timelines = catalog, messages = emptyList(),
             draft = "", pendingTimeline = null, timelineEditor = null, clearHistory = null, timelineError = null,
             phase = ConnectionPhase.CONNECTED, statusMessage = null, sendError = null) }
+        rememberTimeline(server.origin, device.id, next.id)
         restoreComposerDraft()
         readSessionInfo(generation)
         startPolling()
+    }
+
+    private fun rememberTimeline(origin: String, device: String, timeline: String) {
+        runCatching { settings.rememberTimeline(origin, device, timeline) }.exceptionOrNull()?.let { error ->
+            mutableState.update { it.copy(timelineError = readable(error)) }
+        }
+    }
+
+    /** Resolve startup before admitting a draft, feed or Send to the selected room. */
+    private suspend fun restoreLastTimeline(server: ServerEndpoint, credential: String, device: String, current: Long) {
+        val saved = runCatching { settings.lastTimeline(server.origin, device) }.getOrNull()
+        if (saved == null || saved == ServerEndpoint.DEFAULT_TIMELINE || draftDirty || noticeTarget != null) return
+        val rows = try { service.timelines(server, credential) }
+            catch (error: FerryApiException) { if (error.status == 404) emptyList() else throw error }
+        if (current != generation || !active || state.value.locked) throw CancellationException()
+        // Typing or a notification received while the catalog was loading owns
+        // the next destination; do not move that newer work to a remembered room.
+        if (draftDirty || noticeTarget != null) return
+        val selected = rows.firstOrNull { it.id == saved }
+            ?: rows.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default")
+        endpoint = server.scoped(selected.id)
+        mutableState.update { it.copy(timeline = selected, timelines = rows) }
     }
 
     fun openClearHistory() {
@@ -3190,6 +3304,8 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        // A manual lock suspends the authenticated preview session just like leaving the app.
+        pauseImagePreviews()
         persistComposerDraft()
         interruptAgent()
         mutableState.update { it.copy(reply = null) }
@@ -3227,7 +3343,7 @@ class FerryViewModel(
         bulkRecallJob?.cancel(); bulkRecallJob = null
         sessionInfoJob?.cancel(); sessionInfoJob = null; mutableState.update { it.copy(sessionInfoLoaded = false) }
         imageJobs.values.toList().forEach { it.cancel() }; imageJobs.clear()
-        imageLane = Mutex(); loadingImages.clear(); clearImageTracking(); loadingSenderPhotos.clear()
+        imageLane = ImageReadLane(); loadingImages.clear(); clearImageTracking(); loadingSenderPhotos.clear()
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
@@ -3236,7 +3352,7 @@ class FerryViewModel(
         photoRevision++; photoJob?.cancel(); photoJob = null
         if (mutableState.value.preparingFile) cancelPreparation()
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
-            pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
+            pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), fullImages = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
             imageLimit = FileLimitPanel(busy = imageLimitWriting),
             photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null,
@@ -3823,7 +3939,25 @@ class FerryViewModel(
         job.start()
     }
 
+    private fun retireImagePreviews() =
+        endpoint?.let { server -> token?.let { credential -> service.retireImagePreviews(server, credential) } }
+
+    private fun reportPreviewRetirement(removal: Deferred<Exception?>?, disconnected: Boolean = false) {
+        if (removal == null) return
+        val session = sessionGeneration
+        scope.launch {
+            val error = removal.await() ?: return@launch
+            if (session != sessionGeneration) return@launch
+            val warning = "This connection's cached previews could not be removed: ${readable(error)}"
+            mutableState.update {
+                if (disconnected) it.copy(statusMessage = listOfNotNull(it.statusMessage, warning).joinToString(" "))
+                else it.copy(credentialWarning = listOfNotNull(it.credentialWarning, warning).joinToString(" "))
+            }
+        }
+    }
+
     fun disconnect() {
+        val previewRemoval = retireImagePreviews()
         notificationsDisconnected()
         val oldOrigin = endpoint?.origin
         val oldDevice = draftScope?.device
@@ -3844,9 +3978,16 @@ class FerryViewModel(
                 }, draftRemovalError).joinToString(" ").ifEmpty { null },
             )
         }
+        reportPreviewRetirement(previewRemoval, disconnected = true)
     }
 
     fun setActive(value: Boolean) {
+        if (!value) {
+            pauseImagePreviews()
+            imageJobs.values.toList().forEach { it.cancel() }
+            imageJobs.clear(); loadingImages.clear()
+            mutableState.update { it.copy(fullImages = emptyMap()) }
+        }
         if (!value) persistComposerDraft()
         if (!value) { stopTagWork(); closeTags(); updateTags { it.copy(pending = emptySet()) }; closeAutoCleanup(); cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
@@ -3905,7 +4046,9 @@ class FerryViewModel(
     }
 
     private fun resetSession(newEndpoint: ServerEndpoint, newToken: String?): Long {
-        if (endpoint?.origin != newEndpoint.origin || token != newToken) notificationsDisconnected()
+        val changed = endpoint?.origin != newEndpoint.origin || token != newToken
+        val previewRemoval = if (changed) retireImagePreviews() else null
+        if (changed) notificationsDisconnected()
         invalidateSession()
         endpoint = newEndpoint
         token = newToken
@@ -3928,10 +4071,12 @@ class FerryViewModel(
         }
         draftRevision++
         fileRevision++
+        reportPreviewRetirement(previewRemoval)
         return generation
     }
 
     private fun invalidateSession() {
+        pauseImagePreviews()
         persistComposerDraft()
         draftScope = null
         draftDirty = false
@@ -3975,7 +4120,7 @@ class FerryViewModel(
         imageJobs.values.toList().forEach { it.cancel() }
         imageJobs.clear()
         // A non-cooperative old provider must not hold the next session's preview queue.
-        imageLane = Mutex()
+        imageLane = ImageReadLane()
         profileRevision++
         profileJob?.cancel(); profileJob = null
         loadingSenderPhotos.clear()
@@ -4006,7 +4151,7 @@ class FerryViewModel(
         retractionCursor = 0
         retracted.clear()
         loadingImages.clear(); clearImageTracking()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false, upload = null,
+        mutableState.update { it.copy(images = emptyMap(), fullImages = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false, upload = null,
             downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null) }
     }
 
@@ -4079,6 +4224,9 @@ class FerryViewModel(
                         val previewRevision = linkPreviewRevision
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
+                        restoreLastTimeline(parsed, credential, session.device.id, current)
+                        if (current != generation) return@launch
+                        rememberTimeline(parsed.origin, session.device.id, state.value.timelineId)
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
                             sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, maxImageBytes = session.maxImageBytes,
                             features = session.features, statusMessage = null) }
@@ -4107,6 +4255,8 @@ class FerryViewModel(
     private suspend fun refresh(current: Long): Boolean {
         val parsed = endpoint ?: return false
         val credential = token ?: return false
+        if (current != generation || !active || state.value.locked) return false
+        reconcileImagePreviewsIfDue(current, parsed, credential)
         try {
             if (!state.value.legacyFeed && state.value.timelinePage.before == null) {
                 val snapshot = try { service.history(parsed, credential, History.TIMELINE) }
@@ -4158,6 +4308,8 @@ class FerryViewModel(
         } catch (_: CancellationException) {
             return false
         } catch (error: Exception) {
+            if (current != generation || !active || state.value.locked || !currentCoroutineContext().isActive) return false
+            pauseImagePreviews()
             handle(error, current, authenticated = true)
             return false
         }
@@ -4235,6 +4387,7 @@ class FerryViewModel(
         if (current != generation || error is CancellationException) return
         stopStorageRead(clear = true)
         if (authenticated && isUnauthorized(error)) {
+            val previewRemoval = retireImagePreviews()
             notificationsDisconnected()
             val oldEndpoint = endpoint
             val oldDevice = draftScope?.device
@@ -4258,6 +4411,7 @@ class FerryViewModel(
                         (draftRemovalError?.let { " $it" } ?: ""),
                 )
             }
+            reportPreviewRetirement(previewRemoval, disconnected = true)
             return
         }
         mutableState.update {

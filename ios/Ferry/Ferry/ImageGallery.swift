@@ -8,8 +8,7 @@ nonisolated enum GalleryIndex {
         return ((index + delta) % count + count) % count
     }
 
-    /// The selected image is always read; with automatic previews its two neighbors are too,
-    /// so at most three originals are read at a time. Tap-to-preview reads only the selection.
+    /// The selected original is read only on demand. Automatic neighbors use cached thumbnails.
     static func window(count: Int, index: Int, automatic: Bool) -> [Int] {
         guard (0..<count).contains(index) else { return [] }
         var result = [index]
@@ -25,11 +24,10 @@ nonisolated enum GalleryIndex {
 
 extension GalleryIndex {
     /// Only images allowed by their persisted presentation (or the legacy limit), in the view's order,
-    /// minus failed previews. The caller removes collapsed groups.
+    /// The caller removes collapsed groups; an unavailable thumbnail does not block opening the original.
     @MainActor static func eligible(_ rows: [MessagePayload], images: [String: UIImage?]) -> [MessagePayload] {
         rows.filter { row in
             guard row.file?.canPreview == true else { return false }
-            if case .some(.none) = images[row.id] { return false }
             return true
         }
     }
@@ -57,6 +55,7 @@ struct ImageGallery: View {
     let entries: [MessagePayload]
     @Binding var current: String?
     var prefs = LocalPreferences()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -64,7 +63,7 @@ struct ImageGallery: View {
             if let id = current, let index = entries.firstIndex(where: { $0.id == id }) {
                 page(entries[index], index: index)
             } else {
-                // The image left the view (recalled, collapsed or failed): close, never substitute another.
+                // The image left the view (recalled or collapsed): close, never substitute another.
                 Color.clear.onAppear { current = nil }
             }
         }
@@ -74,11 +73,11 @@ struct ImageGallery: View {
     @ViewBuilder private func page(_ message: MessagePayload, index: Int) -> some View {
         let name = message.file?.name ?? "image"
         let window = GalleryIndex.window(count: entries.count, index: index, automatic: prefs.autoImages)
-            .map { entries[$0] }.filter { $0.id == message.id || ($0.file?.size ?? 0) <= FileInfo.previewLimit }
-        Group {
-            switch model.images[message.id] {
+            .map { entries[$0] }
+        ZStack {
+            switch model.fullImages[message.id] {
             case .some(.some(let decoded)):
-                Image(uiImage: decoded).resizable().scaledToFit().accessibilityLabel(Text(verbatim: name))
+                ZoomableImage(image: decoded, name: name, step: { select(index, delta: $0) }, close: { current = nil })
             case .some(.none):
                 Text("Could not preview image. Save the original instead.").foregroundStyle(.white)
             case .none:
@@ -87,15 +86,8 @@ struct ImageGallery: View {
         }
         .id(message.id)
         .onAppear { model.showImage(message.id) }
-        .onDisappear { model.hideImage(message.id) }
+        .onDisappear { model.hideImage(message.id); model.releaseFullImage(message.id) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(.rect)
-        .onTapGesture { current = nil }
-        .gesture(DragGesture(minimumDistance: 24).onEnded { drag in
-            let dx = drag.translation.width
-            guard entries.count > 1, abs(dx) > 72, abs(dx) > abs(drag.translation.height) else { return }
-            select(index, delta: dx < 0 ? 1 : -1)
-        })
         .overlay(alignment: .top) {
             HStack(spacing: 12) {
                 Text(verbatim: "\(index + 1) / \(entries.count) · \(name)").font(.callout.weight(.semibold)).lineLimit(1)
@@ -117,10 +109,12 @@ struct ImageGallery: View {
             }
         }
         // Only the selection (and, with automatic previews, its neighbors) is read, selection first.
-        .task(id: window.map(\.id)) {
+        .task(id: GalleryImageRead(ids: window.map(\.id), active: scenePhase == .active)) {
+            guard scenePhase == .active else { return }
             for entry in window {
                 guard !Task.isCancelled else { return }
-                await model.loadImage(for: entry)
+                if entry.id == message.id { await model.loadFullImage(for: entry) }
+                else { await model.loadImage(for: entry) }
             }
         }
     }
@@ -129,3 +123,5 @@ struct ImageGallery: View {
         current = entries[GalleryIndex.step(count: entries.count, index: index, delta: delta)].id
     }
 }
+
+private struct GalleryImageRead: Equatable { let ids: [String]; let active: Bool }

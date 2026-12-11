@@ -83,6 +83,7 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	s.registerTimelineRoutes(api)
 	s.registerTagRoutes(api)
 	api.HandleFunc("GET /api/v1/session", s.session)
+	api.route("POST /api/v1/image-previews/validate", readContent, s.validateImagePreviews)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	api.HandleFunc("GET /api/v1/downloads/{ticket}/status", s.downloadStatus)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
@@ -345,6 +346,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-Text-History", "1")
 	w.Header().Set("X-Ferry-Message-Forward", "1")
 	w.Header().Set("X-Ferry-Image-Limit", "1")
+	w.Header().Set("X-Ferry-Image-Previews", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
 	w.Header().Set("X-Ferry-Reply-Groups", "1")
@@ -394,6 +396,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-Text-History", "1")
 	w.Header().Set("X-Ferry-Message-Forward", "1")
 	w.Header().Set("X-Ferry-Image-Limit", "1")
+	w.Header().Set("X-Ferry-Image-Previews", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
 	w.Header().Set("X-Ferry-Reply-Groups", "1")
@@ -835,7 +838,7 @@ func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) previewFile(w http.ResponseWriter, r *http.Request) {
-	mediaType, file, err := s.store.OpenPreview(r.Context(), r.PathValue("message_id"))
+	mediaType, file, err := s.store.openPreview(r.Context(), r.PathValue("message_id"), s.now)
 	if err != nil {
 		s.fileError(w, err)
 		return
@@ -890,11 +893,14 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 }
 
 func (s *server) fileError(w http.ResponseWriter, err error) {
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+	default:
+		s.internalError(w, err)
 	}
-	s.internalError(w, err)
 }
 
 func (s *server) domainError(w http.ResponseWriter, err error) {

@@ -1,10 +1,14 @@
 // A batch owns presentation, never message state. Keep the original articles,
 // controls and IDs; only a canonical batch_id from the server identifies a send.
-function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = false, articleAction, groupAction} = {}) {
+function fileBatchLayout(timeline, grouping, {
+  newestFirst = false, selectable = false, articleAction, groupAction,
+  withArticles = work => work(), location = article => article,
+  articles = root => root.querySelectorAll('article.message'),
+} = {}) {
   const groups = new Map();
-  const actions = createGroupActions(timeline);
+  const actions = createGroupActions(timeline, {location, articles});
   const context = messageContext(timeline, () => currentDevice && localGate.open && !timeline.closest('[hidden], fieldset:disabled') &&
-    !(selectable && selectingMessages) && !editor, line => {
+    !(selectable && selectingMessages) && !editor, line => withArticles(() => {
     const group = groups.get(line.dataset.batchId);
     if (group?.view?.line !== line) return null;
     // History pages and live stars can mount out of order. Freeze the action
@@ -13,7 +17,7 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
     const popup = actions.menu(line, rows), extra = popup && groupAction?.(rows);
     if (extra) popup.prepend(extra);
     return popup;
-  }, articleAction);
+  }), articleAction);
   const order = node => (newestFirst ? -1 : 1) * Number(node.dataset.sequence);
   function key(row) {
     const {kind, batch_id} = row.message;

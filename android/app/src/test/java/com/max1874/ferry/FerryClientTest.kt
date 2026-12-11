@@ -22,6 +22,52 @@ import org.junit.Test
 class FerryClientTest {
     private val id = "0123456789abcdef0123456789abcdef"
 
+    @Test fun thumbnailRequestsNeverFallBackToTheOriginalAndRespectPersistedPresentation() = runBlocking {
+        val paths = mutableListOf<String>()
+        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+            paths += url.path
+            FakeConnection(404, """{"error":{"code":"not_found","message":"Update server"}}""".toByteArray(), "application/json")
+        })
+        val endpoint = ServerEndpoint.parse("http://ferry.local").scoped("b".repeat(32))
+        val message = FerryMessage.File(id, 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+            FerryFile("original.heic", "image/heic", 9L shl 20, "/api/v1/files/$id", FilePresentation.Image))
+        assertTrue(runCatching { client.thumbnail(endpoint, "token", message) }.isFailure)
+        assertEquals(listOf("/api/v1/timelines/${endpoint.timeline}/files/$id/thumbnail"), paths)
+        assertTrue(runCatching { client.thumbnail(endpoint, "token", message.copy(file = message.file.copy(presentation = FilePresentation.File))) }.isFailure)
+        assertEquals(1, paths.size)
+        assertTrue(runCatching { client.thumbnail(endpoint, "token", message.copy(file = message.file.copy(presentation = null))) }.isFailure)
+        assertEquals(1, paths.size)
+    }
+
+    @Test fun thumbnailDiskReadsSurviveClientRestartAfterGlobalValidation() = runBlocking {
+        val root = Files.createTempDirectory("ferry-client-preview").toFile()
+        val paths = mutableListOf<String>()
+        val jpeg = byteArrayOf(1, 2, 3)
+        fun client() = FerryClient(MemoryContentStore(), imagePreviewDirectory = root, openConnection = { url ->
+            paths += url.path
+            when (url.path) {
+                "/api/v1/files/$id/thumbnail" -> object : FakeConnection(200, jpeg, "image/jpeg") {
+                    override fun getHeaderField(name: String): String? = when (name) {
+                        "X-Ferry-Preview-Expires-At" -> "2027-01-01T00:00:00Z"
+                        "X-Ferry-Preview-Max-Age" -> "120"
+                        else -> null
+                    }
+                }
+                "/api/v1/image-previews/validate" -> FakeConnection(200,
+                    JSONObject().put("valid_ids", JSONArray().put(id)).toString().toByteArray(), "application/json")
+                else -> error("Unexpected original transfer: $url")
+            }
+        })
+        val endpoint = ServerEndpoint.parse("http://ferry.local")
+        val message = FerryMessage.File(id, 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+            FerryFile("original.jpg", "image/jpeg", 100, "/api/v1/files/$id", FilePresentation.Image))
+        try {
+            assertTrue(client().thumbnail(endpoint, "token", message).contentEquals(jpeg))
+            assertTrue(client().thumbnail(endpoint, "token", message).contentEquals(jpeg))
+            assertEquals(listOf("/api/v1/files/$id/thumbnail", "/api/v1/image-previews/validate"), paths)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun favoritesRejectMismatchedAcknowledgmentsAndPartialOrUnorderedStreams() = runBlocking {
         for ((answerId, favorite) in listOf("a".repeat(32) to true, id to false)) {
             val response = JSONObject().put("id", answerId).put("favorite", favorite).put("sequence", 1).toString()

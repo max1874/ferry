@@ -4,7 +4,7 @@
   const MiB = 1024 ** 2, minBytes = MiB, maxBytes = 64 * MiB;
   globalThis.FerryImageLimit = Object.freeze({
     MiB, minBytes, maxBytes, defaultBytes: 16 * MiB, legacyPreviewBytes: 8 * MiB,
-    previewPixels: 64_000_000, previewObjects: 12,
+    previewPixels: 64_000_000,
     valid: bytes => Number.isSafeInteger(bytes) && bytes >= minBytes && bytes <= maxBytes,
     format: bytes => `${Number((bytes / MiB).toFixed(2))} MiB`,
     previewBytes: presentation => presentation === undefined ? 8 * MiB : presentation === 'image' ? maxBytes : 0,

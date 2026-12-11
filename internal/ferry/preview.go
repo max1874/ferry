@@ -1,14 +1,16 @@
 package ferry
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"image/jpeg"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gen2brain/h265/heic"
 )
@@ -23,9 +25,27 @@ var renderedTypes = map[string]bool{"image/heic": true, "image/heif": true}
 // than costing the server gigabytes of RAM for a preview.
 const maxRenderedPixels = 64_000_000
 
+// Use the existing 8-bit RGBA allocation budget for wide color models too.
+func renderedPixelLimit(model color.Model) int {
+	switch model {
+	case color.RGBA64Model, color.NRGBA64Model:
+		return maxRenderedPixels / 2
+	default:
+		return maxRenderedPixels
+	}
+}
+
+func withinRenderLimit(width, height, limit int) bool {
+	return width > 0 && height > 0 && width <= limit/height
+}
+
+func decodeHEIC(original io.Reader, limit int) (image.Image, error) {
+	return heic.Decode(original, heic.Options{AutoRotate: true, FrameSizeLimit: limit, Threads: 1})
+}
+
 // The files a message owns in the blobs directory, keyed by its id: the
 // original and the rendering, finished or interrupted.
-var blobSuffixes = []string{".blob", ".preview.jpg", ".preview.part"}
+var blobSuffixes = []string{".blob", ".preview.jpg", ".preview.part", ".thumbnail.jpg", ".thumbnail.part"}
 
 func blobOwner(name string) (string, bool) {
 	for _, suffix := range blobSuffixes {
@@ -40,6 +60,10 @@ func blobOwner(name string) (string, bool) {
 // media type: the rendering for HEIC and HEIF, the original for other images.
 // Other files have no preview, so none is ever served inline.
 func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, error) {
+	return s.openPreview(ctx, id, time.Now)
+}
+
+func (s *Store) openPreview(ctx context.Context, id string, now func() time.Time) (string, *os.File, error) {
 	message, original, err := s.OpenFile(ctx, id)
 	if err != nil {
 		return "", nil, err
@@ -53,61 +77,44 @@ func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, e
 		return mediaType, original, nil
 	}
 	defer original.Close()
-	rendering, err := s.render(ctx, id, original)
+	rendering, _, err := s.openImagePreview(ctx, id, "preview", now, func() ([]byte, error) {
+		return render(id, original)
+	})
 	return "image/jpeg", rendering, err
 }
 
-func (s *Store) render(ctx context.Context, id string, original io.ReadSeeker) (*os.File, error) {
-	path := filepath.Join(s.blobsDir, id+".preview.jpg")
-	if file, err := os.Open(path); err == nil {
-		return file, nil
-	}
-	// A 48-megapixel photo decodes into about 200 MB, so one at a time. Holding
-	// the slot also makes the fixed .part name safe.
-	select {
-	case s.rendering <- struct{}{}:
-		defer func() { <-s.rendering }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if file, err := os.Open(path); err == nil {
-		return file, nil
-	}
+func render(id string, original io.ReadSeeker) ([]byte, error) {
 	config, err := heic.DecodeConfig(original)
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", id, err)
 	}
-	if int64(config.Width)*int64(config.Height) > maxRenderedPixels {
+	limit := renderedPixelLimit(config.ColorModel)
+	if !withinRenderLimit(config.Width, config.Height, limit) {
 		return nil, ErrNotFound
 	}
 	if _, err := original.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	img, err := heic.Decode(original, heic.Options{AutoRotate: true})
+	img, err := decodeHEIC(original, limit)
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", id, err)
 	}
-	part := filepath.Join(s.blobsDir, id+".preview.part")
-	file, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("create preview: %w", err)
-	}
-	err = jpeg.Encode(file, img, &jpeg.Options{Quality: 85})
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(part, path)
-	}
-	if err != nil {
-		os.Remove(part)
-		return nil, fmt.Errorf("write preview: %w", err)
-	}
-	// A recall finishing during the render removed the original and may have
-	// run before the rename; its photo must not stay behind.
-	if _, err := os.Stat(filepath.Join(s.blobsDir, id+".blob")); errors.Is(err, os.ErrNotExist) {
-		os.Remove(path)
+	b := img.Bounds()
+	if !withinRenderLimit(b.Dx(), b.Dy(), renderedPixelLimit(img.ColorModel())) {
 		return nil, ErrNotFound
 	}
-	return os.Open(path)
+	var encoded boundedRendering
+	if err := jpeg.Encode(&encoded, img, &jpeg.Options{Quality: 85}); err != nil {
+		return nil, err
+	}
+	return encoded.Bytes(), nil
+}
+
+type boundedRendering struct{ bytes.Buffer }
+
+func (b *boundedRendering) Write(p []byte) (int, error) {
+	if int64(len(p)) > MaxImageBytes-int64(b.Len()) {
+		return 0, ErrTooLarge
+	}
+	return b.Buffer.Write(p)
 }

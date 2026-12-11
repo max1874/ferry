@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val client = FerryClient(content)
+                val client = FerryClient(content, imagePreviewDirectory = java.io.File(applicationContext.noBackupFilesDir, "image-previews"))
                 val settings = AndroidSettingsStore(applicationContext)
                 return FerryViewModel(
                     service = client,

@@ -81,10 +81,23 @@ interface SettingsStore : LockStore {
     var origin: String?
     var deviceName: String?
     var display: DisplayOptions
+    fun lastTimeline(origin: String, device: String): String? = null
+    fun rememberTimeline(origin: String, device: String, timeline: String) {}
 }
 
 class AndroidSettingsStore(context: Context) : SettingsStore, LockStore by FileLockStore(context.noBackupFilesDir) {
     private val preferences = context.getSharedPreferences("ferry.settings", Context.MODE_PRIVATE)
+    override fun lastTimeline(origin: String, device: String): String? =
+        preferences.getString(timelineKey(origin, device), null)?.takeIf { it == ServerEndpoint.DEFAULT_TIMELINE || Regex("^[0-9a-f]{32}$").matches(it) }
+    override fun rememberTimeline(origin: String, device: String, timeline: String) {
+        require(timeline == ServerEndpoint.DEFAULT_TIMELINE || Regex("^[0-9a-f]{32}$").matches(timeline))
+        check(preferences.edit().putString(timelineKey(origin, device), timeline).commit()) {
+            "Could not remember the selected timeline."
+        }
+    }
+    private fun timelineKey(origin: String, device: String): String = "last_timeline." +
+        MessageDigest.getInstance("SHA-256").digest("$origin\n$device".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
     override var display: DisplayOptions
         get() = preferences.getString("display", null)?.let(DisplayOptions::decode) ?: DisplayOptions()
         set(value) { check(preferences.edit().putString("display", value.encode()).commit()) { "Could not save display settings." } }
