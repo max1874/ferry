@@ -72,7 +72,7 @@ function readable(samples, minimum = 4.5) {
 async function theme(page, value) {
   // A cross-tab storage event can precede the target tab's next paint.
   await page.bringToFront();
-  const canvas = value === 'dark' ? 'rgb(32, 36, 43)' : 'rgb(244, 245, 247)';
+  const canvas = value === 'dark' ? 'rgb(24, 25, 28)' : 'rgb(245, 245, 247)';
   await page.waitForFunction(({value, canvas}) =>
     document.documentElement.dataset.theme === value && getComputedStyle(document.body).backgroundColor === canvas,
   {value, canvas});
@@ -135,11 +135,11 @@ test('balanced themes preserve local choices and drafts with readable surfaces, 
         outgoing: color('#messages article.is-current-device .message-body')};
     });
     assert.deepEqual(surfaces, mode === 'dark' ? {
-      canvas: 'rgb(32, 36, 43)', navigation: 'rgb(24, 28, 34)', composer: 'rgb(24, 30, 38)',
-      incoming: 'rgb(43, 49, 59)', outgoing: 'rgb(41, 62, 85)',
+      canvas: 'rgb(24, 25, 28)', navigation: 'rgb(19, 20, 22)', composer: 'rgb(21, 22, 25)',
+      incoming: 'rgb(34, 36, 40)', outgoing: 'rgb(41, 46, 57)',
     } : {
-      canvas: 'rgb(244, 245, 247)', navigation: 'rgb(233, 237, 242)', composer: 'rgb(255, 255, 255)',
-      incoming: 'rgb(255, 255, 255)', outgoing: 'rgb(229, 238, 248)',
+      canvas: 'rgb(245, 245, 247)', navigation: 'rgb(235, 236, 239)', composer: 'rgb(255, 255, 255)',
+      incoming: 'rgb(255, 255, 255)', outgoing: 'rgb(233, 237, 245)',
     }, mode + ': rendered semantic surfaces');
     assert.notEqual(surfaces.canvas, surfaces.navigation, mode + ': navigation and canvas');
     assert.notEqual(surfaces.canvas, surfaces.incoming, mode + ': incoming panel and canvas');
@@ -172,11 +172,38 @@ test('balanced themes preserve local choices and drafts with readable surfaces, 
       hover: getComputedStyle(document.querySelector('#settings-button')).backgroundColor,
     }));
     assert.deepEqual(states, mode === 'dark' ? {
-      selected: 'rgb(40, 72, 103)', hover: 'rgb(64, 74, 88)',
+      selected: 'rgb(54, 59, 73)', hover: 'rgb(52, 54, 60)',
     } : {
-      selected: 'rgb(222, 234, 248)', hover: 'rgb(227, 232, 239)',
+      selected: 'rgb(205, 215, 232)', hover: 'rgb(226, 228, 233)',
     }, mode + ': painted navigation states');
     assert.notEqual(states.selected, states.hover, mode + ': selected navigation differs from hover');
+
+    const active = await page.locator('#timeline-button').evaluate(element => ({
+      current: element.getAttribute('aria-current'),
+      shadow: getComputedStyle(element).boxShadow,
+      leadingBorder: getComputedStyle(element).borderInlineStartWidth,
+    }));
+    assert.deepEqual(active, {current: 'page', shadow: 'none', leadingBorder: '0px'},
+      mode + ': selected navigation uses the whole surface without a side stripe');
+    await page.locator('#expiry-button').click();
+    const selectedOption = page.locator('#expiry-menu [aria-checked="true"]').first();
+    await selectedOption.hover();
+    assert.equal(await selectedOption.evaluate(element => getComputedStyle(element).backgroundColor),
+      states.selected, mode + ': hover preserves the selected menu fill');
+    await selectedOption.focus();
+    assert.equal(await selectedOption.evaluate(element => getComputedStyle(element).backgroundColor),
+      states.selected, mode + ': keyboard focus preserves the selected menu fill');
+    readable(await contrast(page, ['#expiry-menu [aria-checked="true"]'], {outline: true}), 3);
+    await page.locator('#expiry-button').click();
+    await page.locator('#text').focus();
+    const editorBoundary = await page.locator('#text').evaluate(element => ({
+      border: getComputedStyle(element).borderTopWidth,
+      shadow: getComputedStyle(element).boxShadow,
+      outerOutline: parseFloat(getComputedStyle(element.closest('.composer')).outlineWidth),
+    }));
+    assert.equal(editorBoundary.border, '0px', 'The composer has no nested field border');
+    assert.equal(editorBoundary.shadow, 'none', 'The composer has no nested field shadow');
+    assert.ok(editorBoundary.outerOutline >= 1, 'The outer composer retains visible focus');
 
     await page.locator('#settings-button').click();
     await page.locator('#profile-name:enabled').waitFor();

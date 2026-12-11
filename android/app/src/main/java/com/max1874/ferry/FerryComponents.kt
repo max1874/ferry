@@ -1,5 +1,9 @@
 package com.max1874.ferry
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -34,6 +42,27 @@ import androidx.compose.ui.unit.dp
 // Canonical component rules: docs/design-system.md at the repository root.
 private val optionMinHeight = 48.dp
 private val optionLabelSpacing = 12.dp
+
+/** Native secondary actions share a quiet edge; keyboard focus keeps an explicit accent outline. */
+@Composable
+internal fun FerryOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val colors = LocalFerryColors.current
+    OutlinedButton(onClick, modifier, enabled = enabled, interactionSource = interactions,
+        border = BorderStroke(1.dp, if (enabled && focused) colors.accent else colors.divider), content = content)
+}
+
+/** Selection is a full-row fill plus a check, never a colored leading rail. */
+@Composable
+internal fun FerryChoiceMenuItem(text: @Composable () -> Unit, selected: Boolean, onClick: () -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true, leadingIcon: @Composable (() -> Unit)? = null) {
+    DropdownMenuItem(text = text, onClick = onClick, enabled = enabled, leadingIcon = leadingIcon,
+        trailingIcon = { if (selected) Text("✓", Modifier.clearAndSetSemantics { }) },
+        modifier = modifier.background(if (selected) LocalFerryColors.current.selected else Color.Transparent)
+            .semantics { this.selected = selected })
+}
 
 @Composable
 internal fun CheckOption(label: String, selected: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
@@ -60,9 +89,12 @@ internal fun <T> SettingsChoice(label: String, selected: T, choices: List<T>, en
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Box {
-            OutlinedButton(onClick = { menu = true }, enabled = enabled) { Text(labelFor(selected)) }
+            FerryOutlinedButton(onClick = { menu = true }, enabled = enabled) { Text(labelFor(selected)) }
             DropdownMenu(menu && enabled, { menu = false }) {
-                choices.forEach { value -> DropdownMenuItem({ Text(labelFor(value)) }, { menu = false; choose(value) }) }
+                choices.forEach { value ->
+                    FerryChoiceMenuItem({ Text(labelFor(value)) }, selected = value == selected,
+                        onClick = { menu = false; choose(value) })
+                }
             }
         }
     }

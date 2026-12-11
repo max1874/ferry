@@ -6,18 +6,18 @@ import UIKit
 /// keep their system rendering; media viewers, QR codes, tag hues and the playback bar keep their own colors.
 enum FerryTheme {
     static let accent = Color("AccentColor")
-    static let canvasUIColor = adaptive(0xF4F5F7, 0x20242B)
-    static let secondaryUIColor = adaptive(0x556173, 0xBEC9D8, increasedLight: 0x394455, increasedDark: 0xE0E7F1)
+    static let canvasUIColor = adaptive(0xF5F5F7, 0x18191C)
+    static let secondaryUIColor = adaptive(0x535B67, 0xB8BDC7, increasedLight: 0x394455, increasedDark: 0xE0E7F1)
     static let canvas = Color(uiColor: canvasUIColor)
-    static let navigation = color(0xE9EDF2, 0x181C22)
-    static let panel = color(0xFFFFFF, 0x2B313B)
-    static let inset = color(0xF8FAFC, 0x252B34)
-    static let input = color(0xFFFFFF, 0x181E26)
-    static let outgoing = color(0xE5EEF8, 0x293E55)
-    static let selected = color(0xDEEAF8, 0x284867)
-    static let divider = color(0xC8D0DB, 0x566274)
-    static let outline = color(0x758297, 0x8696AE, increasedLight: 0x4B5B70, increasedDark: 0xB8C7DB)
-    static let primaryText = color(0x202733, 0xF2F5F9)
+    static let navigation = color(0xEBECEF, 0x131416)
+    static let panel = color(0xFFFFFF, 0x222428)
+    static let inset = color(0xF8F8FA, 0x1D1F23)
+    static let input = color(0xFFFFFF, 0x151619)
+    static let outgoing = color(0xE9EDF5, 0x292E39)
+    static let selected = color(0xCDD7E8, 0x363B49)
+    static let divider = color(0xDFE1E5, 0x36383D)
+    static let outline = color(0x7B8089, 0x7B7F89, increasedLight: 0x4B5B70, increasedDark: 0xB8C7DB)
+    static let primaryText = color(0x22252B, 0xF1F2F4)
     /// Only filled cyan actions use this pair. Other buttons keep their native label rendering.
     static let onAccent = color(0xFFFFFF, 0x043544)
     static let secondaryText = Color(uiColor: secondaryUIColor)
@@ -64,6 +64,19 @@ extension View {
         buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent)
     }
 
+    /// The composer is one editing surface. Its existing focus binding highlights the outer glass;
+    /// the stable native text view remains transparent instead of drawing a second inner outline.
+    func ferryComposer(focused: Bool) -> some View {
+        padding(10)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+            .overlay {
+                RoundedRectangle(cornerRadius: 28)
+                    .strokeBorder(focused ? FerryTheme.accent : Color.clear, lineWidth: 2)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+    }
+
+    /// Standalone editors need their own field surface and essential boundary.
     func ferryInput() -> some View {
         background(FerryTheme.input, in: .rect(cornerRadius: 12))
             .overlay {

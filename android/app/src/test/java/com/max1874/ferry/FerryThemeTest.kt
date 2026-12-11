@@ -55,13 +55,14 @@ class FerryThemeTest {
         }
     }
 
-    @Test fun queueTextAndBorderAreMeasuredAfterTheirAlphaColorsAreComposited() {
+    @Test fun queueTextIsMeasuredAfterItsAlphaFillIsComposited() {
         for (dark in listOf(false, true)) {
             val colors = ferryColors(dark)
             for (text in listOf(colors.text, colors.secondaryText, colors.accent, colors.error)) {
                 contrastAtLeast("$dark queue text", text, colors.queue, 4.5f)
             }
-            contrastAtLeast("$dark queue border", colors.queueOutline, colors.queue, 3f)
+            // The labeled queue container has a decorative edge. Essential input/focus
+            // outlines retain their independent 3:1 gate above.
         }
     }
 

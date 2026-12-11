@@ -11,11 +11,14 @@ import androidx.compose.ui.semantics.semantics
 internal fun ContentTypeMenu(selected: SearchKind, choose: (SearchKind) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ expanded = true }, Modifier.semantics { contentDescription = "Filter by content type" }) {
+        FerryOutlinedButton({ expanded = true }, Modifier.semantics { contentDescription = "Filter by content type" }) {
             Text("Type: ${selected.label}")
         }
         DropdownMenu(expanded, { expanded = false }) {
-            SearchKind.search.forEach { kind -> DropdownMenuItem({ Text(kind.label) }, { expanded = false; choose(kind) }) }
+            SearchKind.search.forEach { kind ->
+                FerryChoiceMenuItem({ Text(kind.label) }, selected = kind == selected,
+                    onClick = { expanded = false; choose(kind) })
+            }
         }
     }
 }

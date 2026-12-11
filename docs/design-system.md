@@ -6,6 +6,8 @@
 
 The shared goal is a legible LAN sharing workspace: navigation, content, cards, editing and transient actions should be distinguishable without introducing a new layout or identity. Light uses a soft canvas and brighter panels. Dark uses several charcoal levels. Common semantic roles connect the clients; native controls, text scaling and platform behavior remain native.
 
+**Decided (Xalalau, 2026-12-11)**: retain this hierarchy with a darker, more neutral charcoal palette, restrained cool accents and quieter borders in both appearances. Microsoft Teams informs the balance between surfaces and emphasis; Ferry keeps its own colors, layout and identity. Selected navigation uses a clearly filled row without a colored leading strip. A composer has one outer surface and focus boundary, never a second framed text box inside it.
+
 ## Source of truth
 
 Color values live in the production definitions below. The tables in this document and its Chinese sibling are generated from those files, rather than maintained as independent color lists. UI consumers should use the semantic roles instead of copying their hexadecimal values. A necessary platform exception has a named role and a documented reason.
@@ -28,20 +30,20 @@ This region is generated from production definitions. Update it with the command
 
 | Role | Use | Light | Dark | Web | Android | iOS |
 | --- | --- | --- | --- | --- | --- | --- |
-| Main canvas | Page content behind cards | `#F4F5F7` | `#20242B` | `--base` | `canvas` | `canvasUIColor` |
-| Navigation | Sidebar, app chrome | `#E9EDF2` | `#181C22` | `--navigation` | `navigation` | `navigation` |
-| Panel | Cards and incoming messages | `#FFFFFF` | `#2B313B` | `--raised` | `panel` | `panel` |
-| Inset panel | Nested content and code/quote blocks | `#F8FAFC` | `#252B34` | `--soft` | `inset` | `inset` |
-| Input | App-owned text fields | `#FFFFFF` | `#181E26` | `--field` | `input` | `input` |
-| Overlay | Web menus; Android elevated surfaces | `#FFFFFF` | `#343C48` | `--menu` | `elevated` | Native / see below |
-| Hover | Pointer hover and highest Android surface | `#E3E8EF` | `#404A58` | `--hover` | `hover` | Native / see below |
-| Selected | Selection with a separate state indicator | `#DEEAF8` | `#284867` | `--selected` | `selected` | `selected` |
-| Outgoing message | Current-device message bubble | `#E5EEF8` | `#293E55` | `--outgoing` | `outgoing` | `outgoing` |
-| Divider | Decorative separation | `#C8D0DB` | `#566274` | `--border` | `divider` | `divider` |
-| Control outline | Essential boundaries, field outline | `#758297` | `#8696AE` | `--control-border` | `outline` | `outline` |
-| Primary text | App-owned foreground | `#202733` | `#F2F5F9` | `--text` | `text` | `primaryText` |
-| Secondary text | Metadata, hints and placeholders | `#556173` | `#BEC9D8` | `--muted` | `secondaryText` | `secondaryUIColor` |
-| Blue accent / focus | Web focus/links and Android primary | `#0066CC` | `#8FC4FF` | `--focus` | `accent` | Native / see below |
+| Main canvas | Page content behind cards | `#F5F5F7` | `#18191C` | `--base` | `canvas` | `canvasUIColor` |
+| Navigation | Sidebar, app chrome | `#EBECEF` | `#131416` | `--navigation` | `navigation` | `navigation` |
+| Panel | Cards and incoming messages | `#FFFFFF` | `#222428` | `--raised` | `panel` | `panel` |
+| Inset panel | Nested content and code/quote blocks | `#F8F8FA` | `#1D1F23` | `--soft` | `inset` | `inset` |
+| Input | App-owned text fields | `#FFFFFF` | `#151619` | `--field` | `input` | `input` |
+| Overlay | Web menus; Android elevated surfaces | `#FFFFFF` | `#2B2D32` | `--menu` | `elevated` | Native / see below |
+| Hover | Pointer hover and highest Android surface | `#E2E4E9` | `#34363C` | `--hover` | `hover` | Native / see below |
+| Selected | Selection with a separate state indicator | `#CDD7E8` | `#363B49` | `--selected` | `selected` | `selected` |
+| Outgoing message | Current-device message bubble | `#E9EDF5` | `#292E39` | `--outgoing` | `outgoing` | `outgoing` |
+| Divider | Decorative separation | `#DFE1E5` | `#36383D` | `--border` | `divider` | `divider` |
+| Control outline | Essential boundaries, field outline | `#7B8089` | `#7B7F89` | `--control-border` | `outline` | `outline` |
+| Primary text | App-owned foreground | `#22252B` | `#F1F2F4` | `--text` | `text` | `primaryText` |
+| Secondary text | Metadata, hints and placeholders | `#535B67` | `#B8BDC7` | `--muted` | `secondaryText` | `secondaryUIColor` |
+| Blue accent / focus | Web focus/links and Android primary | `#0057AD` | `#9DBBEA` | `--focus` | `accent` | Native / see below |
 | Error | Error text and icons | `#B42318` | `#FFB4AB` | `--error` | `error` | `errorText` |
 | Warning | Warning and offline text | `#805000` | `#FFD083` | `--warning` | `warning` | `warningText` |
 
@@ -56,7 +58,7 @@ This region is generated from production definitions. Update it with the command
 | `--success` | Positive status | `#187745` | `#6fcf97` |
 | `--tag-ground` | Opaque backing of a tag chip | `var(--raised)` | `var(--navigation)` |
 | `--tag-tint` | Semantic tag color mixed into its backing | `16%` | `30%` |
-| `--storage-track` | Storage indicator track | `#e0e5e9` | `#424854` |
+| `--storage-track` | Storage indicator track | `#e2e3e7` | `#3b3e45` |
 | `--composer-shadow` | Composer elevation shadow | `rgb(0 0 0 / .08)` | `rgb(0 0 0 / .35)` |
 | `--faint` | Alias for secondary text | `var(--muted)` | `var(--muted)` |
 | `--focus-border` | Alias for control outline | `var(--control-border)` | `var(--control-border)` |
@@ -77,7 +79,7 @@ This region is generated from production definitions. Update it with the command
 | Role | Production expression |
 | --- | --- |
 | `queue` | `accent.copy(alpha = .06f).compositeOver(canvas)` |
-| `queueOutline` | `accent.copy(alpha = .75f).compositeOver(queue)` |
+| `queueOutline` | `divider` |
 
 ### Android Material3 role mapping
 
@@ -138,11 +140,23 @@ This region is generated from production definitions. Update it with the command
 
 Use canvas for the page, navigation for the rail or app chrome, panel for content cards, inset for subordinate content, field for editing, and overlay for transient app-owned surfaces. Outgoing messages have their own tint; message ownership continues to be expressed through placement and sender metadata. A bright or dark color alone is not permission to use a role with a different purpose.
 
-Selection, hover and focus are different states. Selection retains a checkmark, selected marker, label or equivalent platform indicator. Hover does not replace selected state. Keyboard focus uses a visible high-contrast indicator and must remain visible in menus, fields, dialogs and compact layouts. Disabled controls keep native availability and accessibility semantics; lowering opacity is not a substitute for disabling the action.
+Selection, hover and focus are different states. Selection uses a full-row fill plus a checkmark, emphasized label or equivalent native indicator and the correct accessibility state. Do not add a colored leading rail or inset stripe. The Light selection must remain distinguishable from its navigation surface and from hover. Hover and keyboard focus retain a selected row's fill; focus adds its own indicator. Keyboard focus uses a visible high-contrast indicator and must remain visible in menus, fields, dialogs and compact layouts. Disabled controls keep native availability and accessibility semantics; lowering opacity is not a substitute for disabling the action.
 
 Use the divider role for decorative boundaries and the stronger control outline when a boundary identifies a field or other essential control. Avoid adding a heavy outline to every card just to increase separation: the surface levels carry most of that work. Avoid arbitrary alpha overlays on text-bearing surfaces; when an alpha fill is useful, compute contrast against the resulting composite.
 
-Android's queue and error containers are derived from the palette, not independent constants. Material3 fixed roles intentionally retain their documented light pair; inverse roles use the opposite palette. Elevation uses explicit neutral surface levels. On iOS, secondary text and essential outlines strengthen under Increase Contrast. The root tint and the idle microphone control use `FerryTheme.accent`, which loads the named `AccentColor` asset explicitly. The server-change full-screen presentation also binds this token at its content root, so the native controls in that modal explicitly receive the same palette. Cyan filled actions use the explicit on-accent foreground; ordinary native buttons keep native label rendering. Verify the rendered controls in both appearances: a contrast test of the asset alone cannot establish tint propagation or glass compositing.
+The same border responsibilities apply in Light and Dark:
+
+| Responsibility | Shared treatment |
+| --- | --- |
+| Cards, menus, grouped lists, message surfaces and status/queue containers | Use the subtle divider role. Surface levels and existing spacing establish the hierarchy; the frame is decorative. |
+| Secondary actions already identified by text or an icon | Use a quiet frame where the component has one, preserving the label, native hit target and focus treatment. Do not borrow a text field's essential outline for every button. |
+| Standalone editable fields and essential control boundaries | Use the neutral control-outline role. Keep text, placeholders and the visible boundary readable against their actual surroundings. |
+| Focus | Use the accent or native accessible focus treatment. Add focus to the existing boundary without shifting layout; never substitute a decorative divider for focus. |
+| Composer | Keep one external surface. The inner editor is transparent and unframed; focus is shown at the outer composer while the editor instance, selection and input behavior remain intact. |
+
+Border widths, corner shapes and insets remain owned by each existing component. A quieter border is a change of semantic role or color, not permission to shrink a hit target or replace a native control. Keep any error border and accompanying explanation distinct from focus.
+
+Android's queue fill and error containers are derived from the palette, not independent constants. Its queue frame uses the decorative divider role. Material3 fixed roles intentionally retain their documented light pair; inverse roles use the opposite palette. Elevation uses explicit neutral surface levels. On iOS, secondary text and essential outlines strengthen under Increase Contrast. The root tint and the idle microphone control use `FerryTheme.accent`, which loads the named `AccentColor` asset explicitly. The server-change full-screen presentation also binds this token at its content root, so the native controls in that modal explicitly receive the same palette. Cyan filled actions use the explicit on-accent foreground; ordinary native buttons keep native label rendering. Verify the rendered controls in both appearances: a contrast test of the asset alone cannot establish tint propagation or glass compositing.
 
 ## Components and reuse
 
@@ -181,7 +195,9 @@ Extend the existing menu selector group for a matching action instead of copying
 | Android primitive | Contract in [FerryComponents.kt](../android/app/src/main/java/com/max1874/ferry/FerryComponents.kt) |
 | --- | --- |
 | `CheckOption` / `RadioOption` | At least 48 dp tall, 12 dp between control and label; one selectable/toggleable row owns the action and accessibility role. The nested control does not add a second callback. |
-| `SettingsChoice` | Full-width row with a weighted label, native `OutlinedButton` and `DropdownMenu`. The caller supplies values, labels, availability and selection callback. |
+| `FerryOutlinedButton` | Native `OutlinedButton` shape, sizing, text, ripple and availability; the shared 1 dp frame uses divider at rest and accent for keyboard focus. Theme changes preserve the interaction source. |
+| `FerryChoiceMenuItem` | Native menu item with a full-row selected fill, one checkmark and selected semantics. Labels and optional leading icons stay with the caller; the decorative checkmark adds no duplicate spoken label. |
+| `SettingsChoice` | Full-width row with a weighted label, `FerryOutlinedButton` and native `DropdownMenu` containing shared choice items. The caller supplies values, labels, availability and one selection callback. |
 | `SectionCard` | Full-width native `OutlinedCard`, 16 dp content insets and 10 dp vertical spacing. Compact content examples keep their separate scale. |
 | `ManagementRow` | Device/tag rows share a 56 dp minimum, 12 dp spacing and centered alignment; labels, actions and semantics stay with the caller. |
 | `FerryDialogSurface` | Native large shape and elevated surface with on-surface content. Each editor owns width, padding and dismissal behavior. Standard confirmations remain `AlertDialog`. |
@@ -191,7 +207,8 @@ Extend the existing menu selector group for a matching action instead of copying
 | iOS family | Shared contract |
 | --- | --- |
 | Filled actions | `ferryProminentAction()` owns native `glassProminent` plus on-accent foreground. Connect/Send keep large controls; Unlock keeps its native size. Other contexts retain native glass, borderless or bordered buttons. |
-| App-owned editing | `ferryInput()` owns the 12 pt corner and 1 pt essential outline. The composer retains the same `UITextView`, 4 pt horizontal / 10 pt vertical text insets and up to five lines. Native Form fields remain native. |
+| App-owned editing | Standalone editors use `ferryInput()` for the 12 pt corner and 1 pt essential outline. The composer does not nest that framed surface: its transparent `UITextView` retains 4 pt horizontal / 10 pt vertical text insets and up to five lines inside the outer glass surface. Native Form fields remain native. |
+| Composer focus | `ferryComposer(focused:)` reuses the existing editor focus binding. It owns the existing 10 pt inset and 28 pt outer glass shape, with a 2 pt accent outline only while focused. The overlay never handles input or accessibility actions. |
 | Forms, lists and navigation | `FerryForm`, `FerryNavigationList`, `ferryRows` and `ferryScreen` own app surfaces; native sections, row sizing, Picker/Toggle behavior and toolbar materials remain in control. |
 | Messages and composition | `MessageBubble` retains 20 pt corners with a 6 pt sender-side corner, 14 × 9 pt content insets and 44 pt opposite-side inset. Timeline/history retain a 760 pt readable maximum and 18 pt side insets. Composer spacing stays 10 pt; outer glass keeps 28 pt corners and 10 pt insets. |
 | Type, nested cards and targets | Native subheadline/body/title3 serve message sizes; caption and footnote serve metadata/support. Tags use caption2. File/link/code/reply cards retain respective 18/12/8/10 pt corners. Profile/storage hit regions remain at least 44 pt. |
@@ -252,6 +269,8 @@ Compare unrounded values. A result below a threshold does not pass after roundin
 For a visual change, check Light and Dark, manual appearance against the opposite system setting, System following the OS, startup/relaunch, preference persistence and Web tab synchronization. Include representative focus, hover, selected, disabled and error states, narrow/coarse layouts and large text. Preserve draft, selection, queue and editor lifetime. Add or run behavioral tests when a shared primitive or layout mechanism changes.
 
 Browser color probes must wait for the effective palette and paint, not just a changed `data-theme` attribute. Bring the target tab forward and assert the expected surface colors before sampling text, hover, focus or alpha composites.
+
+Compare the previous implementation and the refined implementation with matching synthetic content, theme, viewport and state. Include selected navigation, a selected menu under hover/focus, decorative card boundaries, and the focused and unfocused composer. Reuse older evidence only when its source tree or unaffected behavior is identified; never relabel an earlier run as a test of a later commit.
 
 Use real synthetic captures from the relevant implementation. Identify browser, Android test renderer, simulator or physical device accurately. Static palettes, Robolectric captures and simulator runs do not establish acceptance on physical hardware. Public screenshots must contain no personal reference images, credentials or user data.
 

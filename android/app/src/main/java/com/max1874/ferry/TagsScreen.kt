@@ -191,13 +191,13 @@ internal fun TagPicker(query: SearchQuery, state: FerryUiState, choose: (String?
     val catalog = state.tags.catalog ?: return
     Box {
         var expanded by remember { mutableStateOf(false) }
-        OutlinedButton({ expanded = true }, Modifier.widthIn(max = 240.dp)) {
+        FerryOutlinedButton({ expanded = true }, Modifier.widthIn(max = 240.dp)) {
             Text("Tag: " + (query.tag?.let { catalog[it]?.name ?: "Deleted tag" } ?: "Any tag"), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded, { expanded = false }) {
-            DropdownMenuItem({ Text("Any tag") }, { expanded = false; choose(null) }, trailingIcon = { if (query.tag == null) Text("✓") })
-            for (tag in catalog.availableIn(state.timelineId)) DropdownMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                { expanded = false; choose(tag.id) }, leadingIcon = { TagDot(tag.color) }, trailingIcon = { if (query.tag == tag.id) Text("✓") })
+            FerryChoiceMenuItem({ Text("Any tag") }, selected = query.tag == null, onClick = { expanded = false; choose(null) })
+            for (tag in catalog.availableIn(state.timelineId)) FerryChoiceMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                selected = query.tag == tag.id, onClick = { expanded = false; choose(tag.id) }, leadingIcon = { TagDot(tag.color) })
         }
     }
 }
@@ -247,7 +247,7 @@ private fun TagsContent(state: FerryUiState, model: FerryViewModel) {
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button({ model.openTagEditor(null) }, enabled = catalog != null && !panel.busy) { Text("Add tag") }
-                OutlinedButton(model::openTagCopy, enabled = own.isNotEmpty() && !panel.busy) { Text("Copy tags…") }
+                FerryOutlinedButton(model::openTagCopy, enabled = own.isNotEmpty() && !panel.busy) { Text("Copy tags…") }
                 if (tags.error != null) TextButton(model::refreshTags, enabled = !tags.loading) { Text("Retry") }
             }
             if (catalog != null && own.isEmpty()) Text("This timeline has no tags of its own.", style = MaterialTheme.typography.bodySmall,
@@ -372,13 +372,12 @@ private fun TagCopyDialog(copy: TagCopy, catalog: TagCatalog, panel: TagsPanel, 
             Text("Copy this timeline’s own tags to another timeline. Messages keep their tags; only the tag names and colors are copied.")
             Box {
                 var expanded by remember { mutableStateOf(false) }
-                OutlinedButton({ expanded = true }, enabled = enabled && targets.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                FerryOutlinedButton({ expanded = true }, enabled = enabled && targets.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                     Text("To: " + (chosen?.name ?: "Choose a timeline"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 DropdownMenu(expanded, { expanded = false }) {
-                    for (timeline in targets) DropdownMenuItem({ Text(timeline.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        { expanded = false; model.updateTagCopy(timeline.id, copy.selected) },
-                        trailingIcon = { if (timeline.id == copy.target) Text("✓") })
+                    for (timeline in targets) FerryChoiceMenuItem({ Text(timeline.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        selected = timeline.id == copy.target, onClick = { expanded = false; model.updateTagCopy(timeline.id, copy.selected) })
                 }
             }
             if (targets.isEmpty()) Text("There are no other timelines.", style = MaterialTheme.typography.bodySmall)

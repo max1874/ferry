@@ -143,6 +143,23 @@ class ThemeReviewUiTest {
         }
     }
 
+    @Test fun settingsChoicesAndDisabledControlsUseProductionMenus() {
+        val choice = mutableStateOf(ThemeChoice.Light)
+        show {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsChoice("Theme", choice.value, ThemeChoice.entries) { choice.value = it }
+                SettingsChoice("Unavailable", "No access", listOf("No access"), enabled = false) {}
+            }
+        }
+        bothThemes { mode ->
+            compose.runOnIdle { choice.value = ThemeChoice.Light }
+            compose.onNodeWithText("No access").assertIsNotEnabled()
+            compose.onNodeWithText("Light").performClick()
+            compose.onNode(isPopup()).saveUiScreenshot("android-theme-settings-choice-menu-$mode.png")
+            compose.onNodeWithText("System").performClick()
+        }
+    }
+
     @Test fun messageActionsAndDeleteConfirmationUseTheCurrentTheme() {
         show {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {

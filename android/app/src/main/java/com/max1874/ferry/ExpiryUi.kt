@@ -182,7 +182,7 @@ internal fun ExpiryButton(state: FerryUiState, model: FerryViewModel) {
 
 @Composable
 private fun CheckedItem(label: String, checked: Boolean, onClick: () -> Unit) =
-    DropdownMenuItem({ Text(label) }, onClick, trailingIcon = { if (checked) Text("✓") }, modifier = Modifier.semantics { selected = checked })
+    FerryChoiceMenuItem({ Text(label) }, selected = checked, onClick = onClick)
 
 // ---- Duration choices (expiry default and auto-cleanup) ----------------------------------------
 

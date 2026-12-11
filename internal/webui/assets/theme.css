@@ -5,20 +5,20 @@
   color-scheme: light;
   color: var(--text);
   background: var(--base);
-  --base: #f4f5f7;
-  --navigation: #e9edf2;
+  --base: #f5f5f7;
+  --navigation: #ebecef;
   --raised: #ffffff;
-  --soft: #f8fafc;
+  --soft: #f8f8fa;
   --field: #ffffff;
   --menu: #ffffff;
-  --hover: #e3e8ef;
-  --selected: #deeaf8;
-  --outgoing: #e5eef8;
-  --border: #c8d0db;
-  --control-border: #758297;
-  --text: #202733;
-  --muted: #556173;
-  --focus: #0066cc;
+  --hover: #e2e4e9;
+  --selected: #cdd7e8;
+  --outgoing: #e9edf5;
+  --border: #dfe1e5;
+  --control-border: #7b8089;
+  --text: #22252b;
+  --muted: #535b67;
+  --focus: #0057ad;
   --error: #b42318;
   --warning: #805000;
   --success: #187745;
@@ -26,7 +26,7 @@
   --on-contrast: #ffffff;
   --tag-ground: var(--raised);
   --tag-tint: 16%;
-  --storage-track: #e0e5e9;
+  --storage-track: #e2e3e7;
   --composer-shadow: rgb(0 0 0 / .08);
   --faint: var(--muted);
   --focus-border: var(--control-border);
@@ -36,20 +36,20 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --base: #20242b;
-  --navigation: #181c22;
-  --raised: #2b313b;
-  --soft: #252b34;
-  --field: #181e26;
-  --menu: #343c48;
-  --hover: #404a58;
-  --selected: #284867;
-  --outgoing: #293e55;
-  --border: #566274;
-  --control-border: #8696ae;
-  --text: #f2f5f9;
-  --muted: #bec9d8;
-  --focus: #8fc4ff;
+  --base: #18191c;
+  --navigation: #131416;
+  --raised: #222428;
+  --soft: #1d1f23;
+  --field: #151619;
+  --menu: #2b2d32;
+  --hover: #34363c;
+  --selected: #363b49;
+  --outgoing: #292e39;
+  --border: #36383d;
+  --control-border: #7b7f89;
+  --text: #f1f2f4;
+  --muted: #b8bdc7;
+  --focus: #9dbbea;
   --error: #ffb4ab;
   --warning: #ffd083;
   --success: #6fcf97;
@@ -57,27 +57,27 @@
   --on-contrast: #080808;
   --tag-ground: var(--navigation);
   --tag-tint: 30%;
-  --storage-track: #424854;
+  --storage-track: #3b3e45;
   --composer-shadow: rgb(0 0 0 / .35);
 }
 /* Explicit Light always wins over the operating system, including at startup. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --base: #20242b;
-    --navigation: #181c22;
-    --raised: #2b313b;
-    --soft: #252b34;
-    --field: #181e26;
-    --menu: #343c48;
-    --hover: #404a58;
-    --selected: #284867;
-    --outgoing: #293e55;
-    --border: #566274;
-    --control-border: #8696ae;
-    --text: #f2f5f9;
-    --muted: #bec9d8;
-    --focus: #8fc4ff;
+    --base: #18191c;
+    --navigation: #131416;
+    --raised: #222428;
+    --soft: #1d1f23;
+    --field: #151619;
+    --menu: #2b2d32;
+    --hover: #34363c;
+    --selected: #363b49;
+    --outgoing: #292e39;
+    --border: #36383d;
+    --control-border: #7b7f89;
+    --text: #f1f2f4;
+    --muted: #b8bdc7;
+    --focus: #9dbbea;
     --error: #ffb4ab;
     --warning: #ffd083;
     --success: #6fcf97;
@@ -85,7 +85,7 @@
     --on-contrast: #080808;
     --tag-ground: var(--navigation);
     --tag-tint: 30%;
-    --storage-track: #424854;
+    --storage-track: #3b3e45;
     --composer-shadow: rgb(0 0 0 / .35);
   }
 }

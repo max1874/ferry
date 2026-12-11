@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -70,9 +68,12 @@ fun FileLimitSettings(state: FerryUiState, model: FerryViewModel) {
                     isError = bytes == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    OutlinedButton({ menu = true }, Modifier.semantics { contentDescription = "Unit: ${unit.label}" }, enabled = editable) { Text(unit.label) }
+                    FerryOutlinedButton({ menu = true }, Modifier.semantics { contentDescription = "Unit: ${unit.label}" }, enabled = editable) { Text(unit.label) }
                     DropdownMenu(menu && editable, { menu = false }) {
-                        FileLimitFormat.SizeUnit.entries.forEach { option -> DropdownMenuItem({ Text(option.label) }, { menu = false; edit(text, option) }) }
+                        FileLimitFormat.SizeUnit.entries.forEach { option ->
+                            FerryChoiceMenuItem({ Text(option.label) }, selected = option == unit,
+                                onClick = { menu = false; edit(text, option) })
+                        }
                     }
                 }
             }

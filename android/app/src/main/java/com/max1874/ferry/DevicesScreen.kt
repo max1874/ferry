@@ -102,11 +102,11 @@ private fun DevicesContent(state: FerryUiState, model: FerryViewModel) {
                 OutlinedTextField(panel.address, {}, readOnly = true, singleLine = true, label = { Text("Ferry server address") },
                     modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({
+                    FerryOutlinedButton({
                         connectNote = if (copyAddress(context, panel.address)) "Address copied." to false
                             else "Copy failed. Select the address and copy it yourself." to true
                     }) { Text("Copy") }
-                    OutlinedButton({
+                    FerryOutlinedButton({
                         connectNote = if (shareAddress(context, panel.address)) null else "No app can share the address." to true
                     }) { Text("Share") }
                 }

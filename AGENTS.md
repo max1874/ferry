@@ -37,6 +37,7 @@ This file is Ferry's repository-level collaboration contract and the single auth
 
 - Read [the canonical design system](docs/design-system.md) before changing UI. It owns the palette roles, hierarchy, component conventions and intentional platform differences; Settings retains the local-preference behavior contract.
 - Reuse the production theme tokens and shared components. Do not copy app-surface hexadecimal values into consumers or duplicate a style block to repair it with later overrides. Keep native controls, accessibility semantics, touch targets, text scaling and editor identity.
+- Keep neutral surfaces and quiet decorative borders in both appearances. Selected menus/navigation use full-surface emphasis without a colored leading rail. A composer has one outer boundary; its nested editor stays unframed while keyboard focus remains visible.
 - When a palette or shared primitive changes, update the reference and its Simplified Chinese sibling in the same commit. Refresh generated color tables with `node scripts/check-theme-palette.cjs --write`, review them, and run `node scripts/check-theme-palette.cjs` plus the relevant theme/component gates. Keep token-definition comments and contribution links pointing to that reference.
 - Review the affected states in both Light and Dark, including focus, selection, disabled/error and responsive layouts. Measure actual composites; source-level contrast or simulator screenshots do not establish full accessibility or physical-device acceptance.
 

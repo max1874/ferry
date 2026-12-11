@@ -21,13 +21,13 @@ test('theme is resolved before the application script loads, including saved ove
     await page.route('**/app.js', async route => { await blocked; await route.continue(); continued(); });
     await page.goto(page.url(), {waitUntil:'commit'});
     await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, expected);
-    await page.waitForFunction(expected => getComputedStyle(document.documentElement).backgroundColor === (expected === 'dark' ? 'rgb(32, 36, 43)' : 'rgb(244, 245, 247)'), expected);
+    await page.waitForFunction(expected => getComputedStyle(document.documentElement).backgroundColor === (expected === 'dark' ? 'rgb(24, 25, 28)' : 'rgb(245, 245, 247)'), expected);
     const actual = await page.evaluate(() => ({
       theme:document.documentElement.dataset.theme,
       scheme:document.querySelector('meta[name="color-scheme"]').content,
       chrome:document.querySelector('meta[name="theme-color"]').content,
     }));
-    assert.deepEqual(actual, {theme:expected, scheme:expected, chrome:expected === 'dark' ? '#20242b' : '#f4f5f7'});
+    assert.deepEqual(actual, {theme:expected, scheme:expected, chrome:expected === 'dark' ? '#18191c' : '#f5f5f7'});
     release();
     await handled;
     await page.unroute('**/app.js');

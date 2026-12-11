@@ -11,7 +11,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,7 +67,7 @@ internal fun AgentBar(state: FerryUiState, model: FerryViewModel) {
                 Text(if (receipt.checking) "Checking…" else "Turn ${receipt.number}: ${receipt.label}")
             }
             if (pending?.unknown == true) TextButton(model::checkAgentOutcome, enabled = !pending.busy) { Text("Check receipt") }
-            if ((pending?.unknown == true || agent.media != null) && pending?.busy != true) OutlinedButton({ abandon = true }) {
+            if ((pending?.unknown == true || agent.media != null) && pending?.busy != true) FerryOutlinedButton({ abandon = true }) {
                 Text(if (agent.media != null) "Discard file draft" else "Start a new turn")
             }
             if (state.agentStatus == null || state.agentStatus?.online == false) TextButton(model::refreshAgent) { Text("Refresh status") }
@@ -89,7 +88,7 @@ internal fun ReplyKeyboard(message: FerryMessage, state: FerryUiState, model: Fe
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).semantics { contentDescription = "Reply options" },
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (line in rows) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (choice in line) OutlinedButton({ model.chooseReply(message, choice) }, enabled = enabled) { Text(choice.text) }
+            for (choice in line) FerryOutlinedButton({ model.chooseReply(message, choice) }, enabled = enabled) { Text(choice.text) }
         }
     }
 }

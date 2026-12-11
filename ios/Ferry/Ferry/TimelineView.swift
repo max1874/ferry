@@ -662,7 +662,6 @@ struct TimelineView: View {
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
                                  onPasteImageProvider: { model.pasteImageProvider($0) })
-                        .ferryInput()
                     HStack(alignment: .bottom, spacing: 10) {
                         microphoneButton
                         Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
@@ -670,7 +669,7 @@ struct TimelineView: View {
                             .disabled(!model.canSend).accessibilityIdentifier("send-message")
                     }
                 }
-                .padding(10).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+                .ferryComposer(focused: composerFocused)
             }
         }
         .frame(maxWidth: 760)
@@ -758,7 +757,7 @@ struct TimelineView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(FerryTheme.inset, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(FerryTheme.outline, lineWidth: 1).allowsHitTesting(false) }
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(FerryTheme.divider, lineWidth: 1).allowsHitTesting(false) }
         .accessibilityElement(children: .contain).accessibilityIdentifier("send-queue")
     }
 

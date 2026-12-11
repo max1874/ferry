@@ -54,7 +54,7 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (
                 items(rows, key = { it.key }) { TimelineEntryRow(it, state, model, save) }
                 if (state.favoritePage.before != 0L) item {
                     state.favoritePage.error?.let { ErrorText(it) }
-                    OutlinedButton(model::loadMoreFavorites, enabled = !state.favoritePage.loading) { Text(if (state.favoritePage.error == null) "Load more favorites" else "Retry favorites") }
+                    FerryOutlinedButton(model::loadMoreFavorites, enabled = !state.favoritePage.loading) { Text(if (state.favoritePage.error == null) "Load more favorites" else "Retry favorites") }
                 }
             }
         }

@@ -51,7 +51,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
@@ -434,7 +433,7 @@ private fun TimelineScreen(
                 if (historyHead != 0) item(key = "history:older") {
                     Column {
                         state.timelinePage.error?.let { ErrorText(it) }
-                        OutlinedButton(model::loadMoreHistory, enabled = !state.timelinePage.loading) { Text(if (state.timelinePage.error == null) "Load older messages" else "Retry history") }
+                        FerryOutlinedButton(model::loadMoreHistory, enabled = !state.timelinePage.loading) { Text(if (state.timelinePage.error == null) "Load older messages" else "Retry history") }
                     }
                 }
                 items(rows, key = { it.key }, contentType = ::timelineContentType) { row ->
@@ -449,7 +448,7 @@ private fun TimelineScreen(
                     WorkingBubble(turn) { AgentLiveText(it, state.display) }
                 }
                 if (filtered != null && filtered.nextBefore != 0L) item(key = "filter:more") {
-                    OutlinedButton({ model.search(more = true) }, enabled = !filtered.busy) { Text("Load more matches") }
+                    FerryOutlinedButton({ model.search(more = true) }, enabled = !filtered.busy) { Text("Load more matches") }
                 }
             }
             // Return to the newest message without sending the draft.

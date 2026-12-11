@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -56,8 +55,8 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             enabled = validProfileName(alias.trim()) && (alias.trim() != display.alias || !display.aliasConfigured)) { Text("Save name") }
         Text("Leave the name empty to use the joined device name.", style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onPickPhoto, enabled = !state.photoBusy) { Text(if (state.photoBusy) "Preparing…" else "Choose photo") }
-            if (display.photo != null || state.currentDevice?.photo != null) OutlinedButton(onClick = model::removeHeaderPhoto) { Text("Remove photo") }
+            FerryOutlinedButton(onClick = onPickPhoto, enabled = !state.photoBusy) { Text(if (state.photoBusy) "Preparing…" else "Choose photo") }
+            if (display.photo != null || state.currentDevice?.photo != null) FerryOutlinedButton(onClick = model::removeHeaderPhoto) { Text("Remove photo") }
         }
         Text("A raster photo under 8 MiB. A small copy is kept on this device and shared with this server.", style = MaterialTheme.typography.bodySmall)
         if (state.profileBusy) Text("Updating shared profile…")

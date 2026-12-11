@@ -27,7 +27,7 @@
 .settings-group .settings-split :is(label, .secondary) { font-size: .875rem; }
 .settings-group .settings-split .secondary { justify-self: start; text-align: start; }
 .settings-split .secondary:disabled { opacity: var(--disabled-opacity); cursor: default; }
-.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; border-color: var(--control-border); }
+.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; }
 .settings-group .settings-buttons { gap: .375rem; }
 .settings-with-preview .appearance-preview { width: min(18rem, 100%); padding: .625rem; }
 .settings-detail summary { width: fit-content; padding-block: .35rem; cursor: pointer; font-size: .8125rem; font-weight: 600; }

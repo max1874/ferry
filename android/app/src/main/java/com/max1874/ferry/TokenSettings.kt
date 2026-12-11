@@ -47,8 +47,8 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
                         Text(if (ai) "Copy this token into your connector, not into chat. Ferry won’t show it again after you leave." else "Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (ai) OutlinedButton({ shown = !shown }) { Text(if (shown) "Hide token" else "Show token") }
-                            OutlinedButton({ copied = copySecret(context, issued.secret) }) { Text("Copy token") }
+                            if (ai) FerryOutlinedButton({ shown = !shown }) { Text(if (shown) "Hide token" else "Show token") }
+                            FerryOutlinedButton({ copied = copySecret(context, issued.secret) }) { Text("Copy token") }
                             Button(model::finishTokenReveal) { Text("Done") }
                         }
                         copied?.let { Text(it) }
@@ -109,9 +109,9 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val rows = manager.rows
                             if (rows != null && (!ai || rows.isEmpty() && state.integrations.ai?.let { it.enabled && it.canOperate } == true)) {
-                                OutlinedButton({ model.reviewToken(TokenAction.Create) }) { Text(if (ai) "Generate AI token" else "Generate API token") }
+                                FerryOutlinedButton({ model.reviewToken(TokenAction.Create) }) { Text(if (ai) "Generate AI token" else "Generate API token") }
                             }
-                            OutlinedButton({ model.loadTokens() }, enabled = !manager.loading) { Text("Refresh list") }
+                            FerryOutlinedButton({ model.loadTokens() }, enabled = !manager.loading) { Text("Refresh list") }
                         }
                     }
                 }

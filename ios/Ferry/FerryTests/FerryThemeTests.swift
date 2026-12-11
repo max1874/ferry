@@ -22,7 +22,17 @@ import XCTest
                 for background in [FerryTheme.input, FerryTheme.canvas, FerryTheme.inset] {
                     XCTAssertGreaterThanOrEqual(try ratio(UIColor(FerryTheme.outline), UIColor(background), traits), 3)
                 }
+                // Decorative edges must not compete with essential field boundaries. A selected
+                // navigation row also needs a clearer fill than those understated separators.
+                for background in [FerryTheme.canvas, FerryTheme.panel, FerryTheme.inset, FerryTheme.outgoing] {
+                    XCTAssertLessThan(try ratio(UIColor(FerryTheme.divider), UIColor(background), traits),
+                                      try ratio(UIColor(FerryTheme.outline), UIColor(background), traits))
+                }
+                XCTAssertGreaterThan(try ratio(UIColor(FerryTheme.selected), UIColor(FerryTheme.panel), traits),
+                                     try ratio(UIColor(FerryTheme.divider), UIColor(FerryTheme.panel), traits))
                 let accent = UIColor(FerryTheme.accent)
+                XCTAssertGreaterThanOrEqual(try ratio(accent, UIColor(FerryTheme.selected), traits), 3,
+                                           "The navigation checkmark stays distinguishable on the selected row.")
                 XCTAssertGreaterThanOrEqual(try ratio(UIColor(FerryTheme.onAccent), accent, traits), 4.5)
                 XCTAssertGreaterThanOrEqual(try ratio(accent, UIColor(FerryTheme.canvas), traits), 4.5)
             }

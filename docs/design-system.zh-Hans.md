@@ -6,6 +6,8 @@
 
 共同目标是清晰可读的局域网分享工作区：导航、内容、卡片、编辑区和临时操作应容易区分，同时保留现有布局与身份。浅色使用柔和背景和较明亮面板；深色使用多层炭灰。各客户端通过相同的语义角色相连，原生控件、文字缩放和平台行为保持原生。
 
+**Decided（Xalalau，2026-12-11）**：保留现有层次，同时采用更深、更中性的炭灰色、克制的冷色强调，以及两种外观中更安静的边框。Microsoft Teams 只作为表面与强调程度平衡的参考；Ferry 保留自身颜色、布局与身份。选中的导航行使用清晰的整行填充，不添加彩色起始侧条。输入区只有一层外部表面和焦点边界，不在其中再套一个有边框的文字框。
+
 ## 唯一数值来源
 
 颜色数值保存在下列生产实现中。本文及英文版本中的表格由这些文件生成，不另行维护独立色值表。使用组件时应引用语义角色，不复制十六进制值。必要的平台差异应有命名角色及明确理由。
@@ -28,20 +30,20 @@ Web 刻意保留启动脚本缺失时的系统深色 CSS 回退，不要求浏�
 
 | 角色 | 用途 | 浅色 | 深色 | Web | Android | iOS |
 | --- | --- | --- | --- | --- | --- | --- |
-| 主背景 | 卡片后方的页面内容 | `#F4F5F7` | `#20242B` | `--base` | `canvas` | `canvasUIColor` |
-| 导航 | 侧栏与应用框架 | `#E9EDF2` | `#181C22` | `--navigation` | `navigation` | `navigation` |
-| 面板 | 卡片与收到的消息 | `#FFFFFF` | `#2B313B` | `--raised` | `panel` | `panel` |
-| 内嵌面板 | 嵌套内容、代码与引用块 | `#F8FAFC` | `#252B34` | `--soft` | `inset` | `inset` |
-| 输入框 | 应用自有文字输入区 | `#FFFFFF` | `#181E26` | `--field` | `input` | `input` |
-| 浮层 | Web 菜单与 Android 浮层 | `#FFFFFF` | `#343C48` | `--menu` | `elevated` | 原生／见下文 |
-| 悬停 | 指针悬停与 Android 最高层表面 | `#E3E8EF` | `#404A58` | `--hover` | `hover` | 原生／见下文 |
-| 选中 | 配合独立状态指示的选择 | `#DEEAF8` | `#284867` | `--selected` | `selected` | `selected` |
-| 发出的消息 | 当前设备的消息气泡 | `#E5EEF8` | `#293E55` | `--outgoing` | `outgoing` | `outgoing` |
-| 分隔线 | 装饰性分隔 | `#C8D0DB` | `#566274` | `--border` | `divider` | `divider` |
-| 控件轮廓 | 必要边界与输入框轮廓 | `#758297` | `#8696AE` | `--control-border` | `outline` | `outline` |
-| 主要文字 | 应用自有前景文字 | `#202733` | `#F2F5F9` | `--text` | `text` | `primaryText` |
-| 次要文字 | 元数据、提示与占位文字 | `#556173` | `#BEC9D8` | `--muted` | `secondaryText` | `secondaryUIColor` |
-| 蓝色强调／焦点 | Web 焦点/链接与 Android 主色 | `#0066CC` | `#8FC4FF` | `--focus` | `accent` | 原生／见下文 |
+| 主背景 | 卡片后方的页面内容 | `#F5F5F7` | `#18191C` | `--base` | `canvas` | `canvasUIColor` |
+| 导航 | 侧栏与应用框架 | `#EBECEF` | `#131416` | `--navigation` | `navigation` | `navigation` |
+| 面板 | 卡片与收到的消息 | `#FFFFFF` | `#222428` | `--raised` | `panel` | `panel` |
+| 内嵌面板 | 嵌套内容、代码与引用块 | `#F8F8FA` | `#1D1F23` | `--soft` | `inset` | `inset` |
+| 输入框 | 应用自有文字输入区 | `#FFFFFF` | `#151619` | `--field` | `input` | `input` |
+| 浮层 | Web 菜单与 Android 浮层 | `#FFFFFF` | `#2B2D32` | `--menu` | `elevated` | 原生／见下文 |
+| 悬停 | 指针悬停与 Android 最高层表面 | `#E2E4E9` | `#34363C` | `--hover` | `hover` | 原生／见下文 |
+| 选中 | 配合独立状态指示的选择 | `#CDD7E8` | `#363B49` | `--selected` | `selected` | `selected` |
+| 发出的消息 | 当前设备的消息气泡 | `#E9EDF5` | `#292E39` | `--outgoing` | `outgoing` | `outgoing` |
+| 分隔线 | 装饰性分隔 | `#DFE1E5` | `#36383D` | `--border` | `divider` | `divider` |
+| 控件轮廓 | 必要边界与输入框轮廓 | `#7B8089` | `#7B7F89` | `--control-border` | `outline` | `outline` |
+| 主要文字 | 应用自有前景文字 | `#22252B` | `#F1F2F4` | `--text` | `text` | `primaryText` |
+| 次要文字 | 元数据、提示与占位文字 | `#535B67` | `#B8BDC7` | `--muted` | `secondaryText` | `secondaryUIColor` |
+| 蓝色强调／焦点 | Web 焦点/链接与 Android 主色 | `#0057AD` | `#9DBBEA` | `--focus` | `accent` | 原生／见下文 |
 | 错误 | 错误文字与图标 | `#B42318` | `#FFB4AB` | `--error` | `error` | `errorText` |
 | 警告 | 警告与离线文字 | `#805000` | `#FFD083` | `--warning` | `warning` | `warningText` |
 
@@ -56,7 +58,7 @@ Web 刻意保留启动脚本缺失时的系统深色 CSS 回退，不要求浏�
 | `--success` | 正向状态 | `#187745` | `#6fcf97` |
 | `--tag-ground` | 标签的不透明底色 | `var(--raised)` | `var(--navigation)` |
 | `--tag-tint` | 混入底色的标签语义颜色比例 | `16%` | `30%` |
-| `--storage-track` | 存储指示器轨道 | `#e0e5e9` | `#424854` |
+| `--storage-track` | 存储指示器轨道 | `#e2e3e7` | `#3b3e45` |
 | `--composer-shadow` | 输入区的层次阴影 | `rgb(0 0 0 / .08)` | `rgb(0 0 0 / .35)` |
 | `--faint` | 次要文字的别名 | `var(--muted)` | `var(--muted)` |
 | `--focus-border` | 控件轮廓的别名 | `var(--control-border)` | `var(--control-border)` |
@@ -77,7 +79,7 @@ Web 刻意保留启动脚本缺失时的系统深色 CSS 回退，不要求浏�
 | 角色 | 生产表达式 |
 | --- | --- |
 | `queue` | `accent.copy(alpha = .06f).compositeOver(canvas)` |
-| `queueOutline` | `accent.copy(alpha = .75f).compositeOver(queue)` |
+| `queueOutline` | `divider` |
 
 ### Android Material3 角色对应
 
@@ -138,11 +140,23 @@ Web 刻意保留启动脚本缺失时的系统深色 CSS 回退，不要求浏�
 
 页面使用 canvas，侧栏与应用框架使用 navigation，内容卡片使用 panel，次级内容使用 inset，编辑区使用 field，应用自有临时浮层使用 overlay。发出的消息有独立底色；所属设备仍通过位置和发送者元数据表达。仅仅因为某种颜色更亮或更暗，不能把它用于职责不同的角色。
 
-选中、悬停与焦点是不同状态。选中仍保留勾号、标记、标签或等效平台指示；悬停不能代替选中。键盘焦点使用清晰且有足够对比度的指示，并在菜单、输入框、对话框和紧凑布局中保持可见。禁用控件保留原生可用性和辅助功能语义；仅降低透明度不能代替禁用操作。
+选中、悬停与焦点是不同状态。选中使用整行填充，配合勾号、强调标签或等效原生指示，并保留正确的辅助功能状态。不得添加彩色起始侧条或内嵌条纹。浅色选中填充必须与导航背景和悬停状态可区分。悬停与键盘焦点保留选中行的底色，焦点另加自己的指示。键盘焦点使用清晰且有足够对比度的指示，并在菜单、输入框、对话框和紧凑布局中保持可见。禁用控件保留原生可用性和辅助功能语义；仅降低透明度不能代替禁用操作。
 
 装饰性边界使用 divider；当边界用于识别输入框或其他必要控件时，使用更强的 control outline。不要为了区分层次给每张卡片添加粗重边框，主要层次由表面颜色承担。避免随意给含文字的背景添加透明叠层；确需透明填充时，须针对实际叠加结果计算对比度。
 
-Android 的队列和错误容器由调色板派生，不另设独立常量。Material3 fixed 角色有意保持文档中的浅色组合；inverse 角色使用相反调色板。高度层级采用明确的中性表面。iOS 的次要文字和必要轮廓在 Increase Contrast 下加强。根视图的 tint 和未录音时的麦克风控件使用 `FerryTheme.accent`，显式读取名为 `AccentColor` 的资源。切换服务器的全屏呈现也在其内容根节点绑定同一令牌，使该弹层中的原生控件明确使用相同调色板。青色填充操作使用明确的 on-accent 前景，其余原生按钮保留平台标签呈现。应在浅色和深色下验证实际控件；只对资源进行对比度测试，不能证明 tint 已传播或玻璃材质的最终合成效果。
+浅色与深色遵守相同的边框职责：
+
+| 职责 | 共同处理方式 |
+| --- | --- |
+| 卡片、菜单、分组列表、消息表面与状态/队列容器 | 使用柔和的 divider 角色。表面层级与既有间距建立层次，边框只起装饰作用。 |
+| 已有文字或图标可识别的次要操作 | 组件需要边框时使用安静的轮廓，保留标签、原生点击区域和焦点处理。不要把输入框的必要轮廓用于每个按钮。 |
+| 独立编辑字段与必要控件边界 | 使用中性的 control-outline 角色。文字、占位提示和可见边界应在实际周围背景上清晰可读。 |
+| 焦点 | 使用强调色或原生可访问焦点处理。在现有边界上表示焦点，不移动布局；装饰性分隔线不能替代焦点指示。 |
+| 输入区 | 只有一层外部表面；内部编辑器透明且无边框。焦点显示在外层输入区，同时保留编辑器实例、选择范围和输入行为。 |
+
+边框宽度、圆角和内边距仍由各个既有组件负责。弱化边框只调整语义角色或颜色，不能借此缩小点击区域或替换原生控件。错误边框及其说明仍须与焦点可区分。
+
+Android 的队列填充和错误容器由调色板派生，不另设独立常量；队列边框使用装饰性 divider 角色。Material3 fixed 角色有意保持文档中的浅色组合；inverse 角色使用相反调色板。高度层级采用明确的中性表面。iOS 的次要文字和必要轮廓在 Increase Contrast 下加强。根视图的 tint 和未录音时的麦克风控件使用 `FerryTheme.accent`，显式读取名为 `AccentColor` 的资源。切换服务器的全屏呈现也在其内容根节点绑定同一令牌，使该弹层中的原生控件明确使用相同调色板。青色填充操作使用明确的 on-accent 前景，其余原生按钮保留平台标签呈现。应在浅色和深色下验证实际控件；只对资源进行对比度测试，不能证明 tint 已传播或玻璃材质的最终合成效果。
 
 ## 组件与复用
 
@@ -181,7 +195,9 @@ Android 的队列和错误容器由调色板派生，不另设独立常量。Mat
 | Android primitive | [FerryComponents.kt](../android/app/src/main/java/com/max1874/ferry/FerryComponents.kt) 中的约定 |
 | --- | --- |
 | `CheckOption` / `RadioOption` | 至少 48 dp 高，控件与标签相隔 12 dp；单一可选择/切换行负责动作及辅助功能角色，内部控件不增加第二个回调。 |
-| `SettingsChoice` | 全宽行、带权重的标签、原生 `OutlinedButton` 和 `DropdownMenu`。调用方提供取值、标签、可用状态及选择回调。 |
+| `FerryOutlinedButton` | 保留原生 `OutlinedButton` 的形状、尺寸、文字、涟漪及可用性；共享 1 dp 边框静止时使用 divider，键盘焦点时使用 accent。主题变化保留同一交互源。 |
+| `FerryChoiceMenuItem` | 原生菜单项使用整行选中填充、一个勾号和 selected 语义。调用方保留标签及可选起始图标；装饰性勾号不增加重复朗读。 |
+| `SettingsChoice` | 全宽行、带权重的标签、`FerryOutlinedButton` 及包含共享选项的原生 `DropdownMenu`。调用方提供取值、标签、可用状态及一次选择回调。 |
 | `SectionCard` | 全宽原生 `OutlinedCard`，16 dp 内容内边距与 10 dp 纵向间隔。紧凑内容示例保留独立比例。 |
 | `ManagementRow` | 设备/标签行共享 56 dp 最小高度、12 dp 间隔与居中对齐；标签、操作和语义由调用方负责。 |
 | `FerryDialogSurface` | 原生 large 形状与 elevated 表面，配套 on-surface 内容。各编辑器负责宽度、内边距及关闭行为；标准确认仍使用 `AlertDialog`。 |
@@ -191,7 +207,8 @@ Android 的队列和错误容器由调色板派生，不另设独立常量。Mat
 | iOS 类别 | 共享约定 |
 | --- | --- |
 | 填充操作 | `ferryProminentAction()` 负责原生 `glassProminent` 及 on-accent 前景。Connect/Send 保留 large 控件，Unlock 保留原生尺寸；其他场景沿用原生 glass、borderless 或 bordered 按钮。 |
-| 应用自有编辑区 | `ferryInput()` 负责 12 pt 圆角与 1 pt 必要轮廓。输入区保留同一个 `UITextView`、横向 4 pt / 纵向 10 pt 文字内边距及最多五行。原生 Form 字段保持原生。 |
+| 应用自有编辑区 | 独立编辑器通过 `ferryInput()` 使用 12 pt 圆角与 1 pt 必要轮廓。输入区不再嵌套这层有边框的表面：透明的 `UITextView` 在外层玻璃内部保留横向 4 pt / 纵向 10 pt 文字内边距及最多五行。原生 Form 字段保持原生。 |
+| 输入区焦点 | `ferryComposer(focused:)` 复用既有编辑器焦点绑定，管理原有 10 pt 内边距与 28 pt 外层玻璃形状，仅在获得焦点时显示 2 pt 强调色轮廓。叠层不处理输入或辅助功能动作。 |
 | Form、List 与导航 | `FerryForm`、`FerryNavigationList`、`ferryRows` 和 `ferryScreen` 负责应用表面；原生 Section、行尺寸、Picker/Toggle 行为及工具栏材质仍由系统控制。 |
 | 消息与输入区构成 | `MessageBubble` 保留 20 pt 圆角、发送方一侧 6 pt 圆角、14 × 9 pt 内容内边距及另一侧 44 pt 留白。Timeline/history 保留 760 pt 阅读宽度上限与 18 pt 侧边距。输入区间隔仍为 10 pt，外层玻璃保留 28 pt 圆角及 10 pt 内边距。 |
 | 文字、嵌套卡片与目标 | 消息字号使用原生 subheadline/body/title3，元数据/辅助文字使用 caption 与 footnote，标签使用 caption2。文件/链接/代码/引用卡片分别保留 18/12/8/10 pt 圆角。个人资料/存储点击区域至少 44 pt。 |
@@ -252,6 +269,8 @@ Button("Save", action: save)
 视觉变更需检查 Light/Dark、手动外观覆盖相反系统设置、System 跟随系统、启动/重新打开、偏好持久化与 Web 标签页同步。覆盖典型焦点、悬停、选中、禁用及错误状态，窄屏/粗指针和大号文字。保留草稿、选择、队列与编辑器生命周期。共享 primitive 或布局机制改变时，增加或运行相应行为测试。
 
 浏览器颜色测量须等待实际调色板及绘制完成，不能只看到 `data-theme` 属性变化。将目标标签页置于前台，先断言预期表面颜色，再测量文字、悬停、焦点或透明度叠加。
+
+比较先前实现与细化后的实现时，使用相同的合成内容、主题、视口和状态。覆盖选中导航、选中菜单的悬停/焦点状态、装饰性卡片边界，以及获得焦点和未获焦点的输入区。仅在明确源代码树或未受影响的行为时复用旧证据，不能把旧运行改标成之后 commit 的测试。
 
 使用相关实现的真实合成数据截图，明确区分浏览器、Android 测试渲染器、模拟器和真机。静态调色板、Robolectric 截图及模拟器运行均不代表真机验收。公开截图不得包含个人参考图、凭据或用户数据。
 
