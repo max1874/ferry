@@ -53,7 +53,7 @@ func TestHandlerServesDeviceIconLicense(t *testing.T) {
 
 func TestAssetsRevalidateInsteadOfDownloadingAgain(t *testing.T) {
 	handler := Handler()
-	for _, path := range []string{"/", "/app.js", "/app.css"} {
+	for _, path := range []string{"/", "/app.js", "/app.css", "/theme.css"} {
 		first := httptest.NewRecorder()
 		handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, path, nil))
 		tag := first.Header().Get("ETag")

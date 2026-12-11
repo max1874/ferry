@@ -1,6 +1,5 @@
 /* The meter uses the existing footer and popover, including the short-screen fallback. */
-.sidebar-server { --storage-track: #e0e5e9; grid-template: "logo title" auto "logo info" auto / 44px minmax(0, 1fr); column-gap: 6px; min-height: 44px; padding: 4px; }
-[data-theme="dark"] .sidebar-server { --storage-track: #424854; }
+.sidebar-server { grid-template: "logo title" auto "logo info" auto / 44px minmax(0, 1fr); column-gap: 6px; min-height: 44px; padding: 4px; }
 .server-mark { justify-self: center; }
 .server-title { align-self: end; }
 #server-info { align-self: start; }
@@ -27,8 +26,8 @@
 [data-storage-style="segments"] .server-popover:not(.privacy) { left: auto; right: 0; }
 [data-storage-style="segments"] .server-popover:not(.privacy)::after { right: 16px; left: auto; }
 #storage-details strong { font-size: 13px; }
-#storage-details small { display: block; margin-top: 2px; color: #d1d9e4; font-size: 11px; }
-#storage-details:not([hidden]) + #server-notice { margin-top: 6px; padding-top: 6px; border-top: 1px solid #596574; }
+#storage-details small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+#storage-details:not([hidden]) + #server-notice { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .compact-sidebar .sidebar-server { grid-template: "logo" auto / minmax(0, 1fr); }
 .compact-sidebar .sidebar-server:is([data-storage-style="line"], [data-storage-style="segments"]) { grid-template: "logo" auto "meter" auto / minmax(0, 1fr); }
 .compact-sidebar [data-storage-style="ring"] #storage-meter { pointer-events: none; width: min(44px, 100%); height: 44px; }

@@ -6,7 +6,7 @@ const FerryTheme = (() => {
     const theme = value === 'dark' || value === 'light' ? value : dark.matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="color-scheme"]').content = theme;
-    document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#050505' : '#ffffff';
+    document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#20242b' : '#f4f5f7';
   }
   let preference = 'system';
   try {

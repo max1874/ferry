@@ -2,21 +2,19 @@
    composer row like the attachment menu and is themed like More options. */
 .expiry-picker { flex: 0 0 auto; }
 #expiry-button { color: var(--muted); }
-#expiry-button[aria-expanded="true"] { transform: none; background: var(--hover); }
-#expiry-button:disabled { opacity: .55; cursor: default; }
+#expiry-button[aria-expanded="true"] { transform: none; background: var(--selected); }
+#expiry-button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 /* An empty duration badge must not add a grid row above the centered timer. */
 #expiry-value:empty { display: none; }
 /* Ferry's accent is its contrast color (as for checkboxes and Send). */
 #expiry-button.is-set { width: auto; grid-auto-flow: column; gap: 3px; padding: 0 11px 0 9px; border-radius: 20px; color: var(--contrast); box-shadow: inset 0 0 0 1.5px var(--contrast); font-size: 13px; font-weight: 650; }
-#expiry-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; display: grid; gap: 2px; width: min(16rem, 100%); padding: 5px; color: var(--contrast); background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
-#expiry-menu button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; color: inherit; background: transparent; border: 0; border-radius: 7px; font-size: 14px; text-align: start; cursor: pointer; }
-#expiry-menu button:enabled:is(:hover, :focus-visible) { background: var(--hover); }
-#expiry-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+#expiry-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; display: grid; gap: var(--menu-gap); width: min(16rem, 100%); }
+#expiry-menu button { justify-content: space-between; gap: 10px; }
+#expiry-menu [aria-checked="true"] { background: var(--selected); }
 #expiry-menu [aria-checked="true"]::after { content: "✓"; font-weight: 650; }
 #expiry-menu hr { width: 100%; margin: 3px 0; border: 0; border-top: 1px solid var(--border); }
 .expiry-menu-title { margin: 5px 10px 3px; font-size: 13px; font-weight: 650; }
 .expiry-note { margin: 2px 10px 5px; color: var(--muted); font-size: 12px; line-height: 1.35; }
-@media (pointer: coarse) { #expiry-menu button { min-height: 44px; } }
 /* Narrow composers keep the message field usable: the duration becomes a corner badge. */
 @media (max-width: 480px) {
   .composer-row { gap: 4px; }
@@ -30,7 +28,7 @@
 .file-batch .message-head > .expiry-badge { display: none; }
 
 /* Chat bar indicator, right after the filter while auto-cleanup is on. */
-#chat-auto-cleanup { flex: none; height: 38px; gap: 5px; padding: 0 11px 0 9px; color: var(--contrast); font-size: 13px; font-weight: 600; }
+#chat-auto-cleanup { flex: none; height: var(--control-height); gap: 5px; padding: 0 11px 0 9px; color: var(--contrast); font-size: 13px; font-weight: 600; }
 .recall-toolbar.has-auto-cleanup .timeline-filters { margin-inline-end: 0; }
 .recall-toolbar.has-auto-cleanup #chat-auto-cleanup { margin-inline-end: auto; }
 
@@ -40,7 +38,6 @@
 .duration-dialog .duration-choices input[type="radio"] { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--contrast); }
 .duration-dialog .duration-custom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; }
 .duration-dialog .duration-custom label { margin-block: 8px 6px; }
-.duration-dialog .duration-error { grid-column: 1 / -1; margin: 6px 0 0; color: #b32a20; }
-[data-theme="dark"] .duration-dialog .duration-error { color: #ffa69d; }
+.duration-dialog .duration-error { grid-column: 1 / -1; margin: 6px 0 0; color: var(--error); }
 .duration-dialog p:empty { display: none; }
 .duration-dialog .timeline-buttons { justify-content: flex-end; margin-top: 16px; }

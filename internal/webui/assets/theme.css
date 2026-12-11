@@ -1,0 +1,91 @@
+/* Canonical Web role values; cross-platform rules: docs/design-system.md.
+   Theme boot chooses data-theme before any app code runs.
+   Keep the CSS fallback for a missing/blocked boot script and the native pickers. */
+:root {
+  color-scheme: light;
+  color: var(--text);
+  background: var(--base);
+  --base: #f4f5f7;
+  --navigation: #e9edf2;
+  --raised: #ffffff;
+  --soft: #f8fafc;
+  --field: #ffffff;
+  --menu: #ffffff;
+  --hover: #e3e8ef;
+  --selected: #deeaf8;
+  --outgoing: #e5eef8;
+  --border: #c8d0db;
+  --control-border: #758297;
+  --text: #202733;
+  --muted: #556173;
+  --focus: #0066cc;
+  --error: #b42318;
+  --warning: #805000;
+  --success: #187745;
+  --contrast: #0a0a0a;
+  --on-contrast: #ffffff;
+  --tag-ground: var(--raised);
+  --tag-tint: 16%;
+  --storage-track: #e0e5e9;
+  --composer-shadow: rgb(0 0 0 / .08);
+  --faint: var(--muted);
+  --focus-border: var(--control-border);
+  --link: var(--focus);
+  --danger-fill: #a3342d;
+  --on-danger: #ffffff;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --base: #20242b;
+  --navigation: #181c22;
+  --raised: #2b313b;
+  --soft: #252b34;
+  --field: #181e26;
+  --menu: #343c48;
+  --hover: #404a58;
+  --selected: #284867;
+  --outgoing: #293e55;
+  --border: #566274;
+  --control-border: #8696ae;
+  --text: #f2f5f9;
+  --muted: #bec9d8;
+  --focus: #8fc4ff;
+  --error: #ffb4ab;
+  --warning: #ffd083;
+  --success: #6fcf97;
+  --contrast: #f3f3f3;
+  --on-contrast: #080808;
+  --tag-ground: var(--navigation);
+  --tag-tint: 30%;
+  --storage-track: #424854;
+  --composer-shadow: rgb(0 0 0 / .35);
+}
+/* Explicit Light always wins over the operating system, including at startup. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --base: #20242b;
+    --navigation: #181c22;
+    --raised: #2b313b;
+    --soft: #252b34;
+    --field: #181e26;
+    --menu: #343c48;
+    --hover: #404a58;
+    --selected: #284867;
+    --outgoing: #293e55;
+    --border: #566274;
+    --control-border: #8696ae;
+    --text: #f2f5f9;
+    --muted: #bec9d8;
+    --focus: #8fc4ff;
+    --error: #ffb4ab;
+    --warning: #ffd083;
+    --success: #6fcf97;
+    --contrast: #f3f3f3;
+    --on-contrast: #080808;
+    --tag-ground: var(--navigation);
+    --tag-tint: 30%;
+    --storage-track: #424854;
+    --composer-shadow: rgb(0 0 0 / .35);
+  }
+}

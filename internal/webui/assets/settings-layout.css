@@ -1,6 +1,6 @@
 #settings-page { overflow-wrap: anywhere; }
 #settings-page > .devices-content { container: settings / inline-size; }
-#settings-page :focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px; }
+#settings-page :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .settings-head, .settings-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .settings-head h1 { margin: 0; font-size: 34px; letter-spacing: -.045em; }
 .settings-index { display: flex; max-width: 100%; padding: 3px; background: var(--soft); border: 1px solid var(--border); border-radius: 10px; }
@@ -16,7 +16,7 @@
 .image-limit-range { display: flex; align-items: center; gap: .75rem; }
 #image-limit-slider { flex: 1; min-width: 0; padding: 0; accent-color: var(--contrast); }
 #image-limit-value { flex: none; min-width: 5.5ch; text-align: end; font-size: .875rem; font-variant-numeric: tabular-nums; }
-.settings-group > .access-settings { gap: 1rem; margin: 0; padding-block: 1.25rem; background: var(--base); border: 0; border-block-start: 1px solid var(--border); border-radius: 0; }
+.settings-group > .access-settings { gap: 1rem; margin: 0; padding-block: 1.25rem; background: var(--raised); border: 0; border-block-start: 1px solid var(--border); border-radius: 0; }
 .settings-group > .access-settings:last-child { border-radius: 0 0 15px 15px; }
 .settings-group h3, .settings-group h4 { margin: 0; font-size: 1.0625rem; line-height: 1.35; }
 .settings-group h4 { font-size: .9375rem; }
@@ -26,8 +26,8 @@
 .settings-group .settings-split + .settings-split { padding-top: 1rem; border-top: 1px solid var(--border); }
 .settings-group .settings-split :is(label, .secondary) { font-size: .875rem; }
 .settings-group .settings-split .secondary { justify-self: start; text-align: start; }
-.settings-split .secondary:disabled { opacity: .55; cursor: default; }
-.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; border-color: color-mix(in srgb, var(--muted) 70%, var(--border)); }
+.settings-split .secondary:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; border-color: var(--control-border); }
 .settings-group .settings-buttons { gap: .375rem; }
 .settings-with-preview .appearance-preview { width: min(18rem, 100%); padding: .625rem; }
 .settings-detail summary { width: fit-content; padding-block: .35rem; cursor: pointer; font-size: .8125rem; font-weight: 600; }
@@ -52,7 +52,7 @@
 }
 
 .sidebar-brand { min-width: 0; flex: 1; height: 44px; display: flex; align-items: center; gap: 11px; padding: 0 8px; background: transparent; border: 0; border-radius: 10px; cursor: pointer; }
-.sidebar-brand:hover { background: var(--soft); }
+.sidebar-brand:hover { background: var(--hover); }
 .sidebar-brand strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; letter-spacing: -.03em; }
 .brand-mark { flex: none; width: 40px; height: 40px; border-radius: var(--profile-radius); }
 .sidebar-bottom { flex: none; margin-top: 8px; border-top: 1px solid var(--border); }
@@ -64,8 +64,8 @@
 .settings-buttons, .settings-checks { display: flex; flex-wrap: wrap; gap: .75rem; }
 .settings-checks label { display: flex; align-items: center; gap: .5em; min-height: 32px; }
 .settings-checks input { flex: none; margin: 0; width: 1.2rem; min-height: 0; height: 1.2rem; accent-color: var(--contrast); }
-.access-settings select { max-width: 100%; justify-self: start; min-height: var(--control-size); padding: 0 10px; color: inherit; font: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
-.access-settings select:disabled { opacity: .55; cursor: default; }
+.access-settings select { max-width: 100%; justify-self: start; min-height: var(--control-size); padding: 0 10px; color: inherit; font: inherit; background: var(--field); border: 1px solid var(--control-border); border-radius: 10px; cursor: pointer; }
+.access-settings select:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .settings-choice select { min-width: 0; width: 100%; font-weight: 400; }
 #expand-profile-photo { padding: 0; border: 0; border-radius: var(--profile-radius); background: transparent; opacity: 1; }
 #expand-profile-photo:enabled { cursor: zoom-in; }
@@ -74,8 +74,8 @@
 .appearance-preview figcaption { margin-bottom: 10px; color: var(--muted); font-size: 12px; }
 .settings-with-preview figcaption { margin-bottom: .35rem; }
 .appearance-samples { display: grid; gap: 18px; }
-.appearance-samples span { justify-self: start; max-width: 90%; padding: 8px 16px; background: var(--soft); border: 1px solid var(--border); border-radius: 20px 20px 20px 6px; font-size: var(--message-size, 15px); line-height: 1.5; }
-.appearance-samples span:last-child { justify-self: end; border-radius: 20px 20px 6px; }
+.appearance-samples span { justify-self: start; max-width: 90%; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 20px 20px 20px 6px; font-size: var(--message-size, 15px); line-height: 1.5; }
+.appearance-samples span:last-child { justify-self: end; background: var(--outgoing); border-radius: 20px 20px 6px; }
 [data-density="compact"] .appearance-samples { gap: 6px; }
 [data-density="compact"] .appearance-samples span { padding: 5px 12px; }
 @media (max-width: 640px) { :root:not([data-density="compact"]) .appearance-samples { gap: 24px; } }
@@ -88,7 +88,7 @@
 .settings-group .settings-checks label { display: flex; }
 .settings-group .settings-split .secondary { max-width: 100%; padding-block: 7px; }
 .settings-group .access-settings input:not([type=checkbox]) { min-width: 0; }
-.preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+.preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--menu); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
 #local-gate h1 { text-align: center; }
 @supports (appearance: base-select) and selector(::picker(select)) {
   .access-settings select { min-inline-size: min(10rem, 100%); }

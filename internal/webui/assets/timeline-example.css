@@ -1,9 +1,9 @@
 .timeline-example { width: min(24rem, 100%); min-width: 0; padding: 10px; }
 #timeline-example { display: grid; gap: 5px; font-size: 13px; line-height: 1.35; }
-#timeline-example .example-bubble { display: flex; flex-wrap: wrap; align-items: center; justify-self: start; gap: 3px; max-width: 100%; padding: 5px; background: var(--soft); border: 1px solid var(--border); border-radius: 11px 11px 11px 4px; overflow-wrap: anywhere; }
+#timeline-example .example-bubble { display: flex; flex-wrap: wrap; align-items: center; justify-self: start; gap: 3px; max-width: 100%; padding: 5px; background: var(--raised); border: 1px solid var(--border); border-radius: 11px 11px 11px 4px; overflow-wrap: anywhere; }
 #timeline-example .example-bubble > span { width: 100%; }
 #timeline-example svg { display: block; width: 64px; max-width: 100%; border-radius: 5px; }
-#timeline-example .example-link { justify-self: end; gap: 7px; border-radius: 11px 11px 4px; }
+#timeline-example .example-link { justify-self: end; background: var(--outgoing); gap: 7px; border-radius: 11px 11px 4px; }
 #timeline-example .example-link svg { width: 48px; }
 #timeline-example .example-link > span { color: var(--muted); font-size: 12px; }
 

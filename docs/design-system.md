@@ -251,6 +251,8 @@ Compare unrounded values. A result below a threshold does not pass after roundin
 
 For a visual change, check Light and Dark, manual appearance against the opposite system setting, System following the OS, startup/relaunch, preference persistence and Web tab synchronization. Include representative focus, hover, selected, disabled and error states, narrow/coarse layouts and large text. Preserve draft, selection, queue and editor lifetime. Add or run behavioral tests when a shared primitive or layout mechanism changes.
 
+Browser color probes must wait for the effective palette and paint, not just a changed `data-theme` attribute. Bring the target tab forward and assert the expected surface colors before sampling text, hover, focus or alpha composites.
+
 Use real synthetic captures from the relevant implementation. Identify browser, Android test renderer, simulator or physical device accurately. Static palettes, Robolectric captures and simulator runs do not establish acceptance on physical hardware. Public screenshots must contain no personal reference images, credentials or user data.
 
 ## Updating this reference

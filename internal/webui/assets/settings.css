@@ -2,17 +2,12 @@
 .settings-page .settings-intro { margin-top: 10px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .settings-actions button { min-height: 44px; }
-.settings-page button:disabled { opacity: .5; cursor: default; }
+.settings-page button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .file-limit-fields { display: flex; align-items: end; gap: 10px; }
 .file-limit-fields label:first-child { flex: 1; min-width: 0; }
-.settings-page select { min-height: 48px; max-width: 100%; padding: 0 14px; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 16px; }
+.settings-page select { min-height: 48px; max-width: 100%; padding: 0 14px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--control-border); border-radius: 16px; }
 #file-limit-slider { min-height: 32px; padding: 0; accent-color: var(--contrast); }
 
-:root[data-theme="light"] { color-scheme: light; color: #111; background: #fff; --base: #fff; --raised: #fff; --soft: #f4f4f4; --hover: #ebebeb; --border: #e7e7e7; --focus-border: #bdbdbd; --muted: #707070; --faint: #999; --contrast: #0a0a0a; --on-contrast: #fff; }
-:root[data-theme="dark"] { color-scheme: dark; color: #f2f2f2; background: #050505; --base: #050505; --raised: #141414; --soft: #141414; --hover: #202020; --border: #292929; --focus-border: #4a4a4a; --muted: #a3a3a3; --faint: #777; --contrast: #f3f3f3; --on-contrast: #080808; }
-[data-theme="dark"] .composer { box-shadow: 0 8px 32px rgba(0, 0, 0, .35); }
-[data-theme="dark"] :is(#recall-result.error, .recall-failure) { color: #ff7167; }
-[data-theme="dark"] :is(.form-error, .footnote.error, .connect-copy .connect-note.error) { color: #ff7167 !important; }
 .file-title { font-size: 15px; }
 .device-profile-name { color: var(--muted); font-weight: 400; }
 :root[data-text-size="small"] :is(.message-text, .file-title, .edit-text) { font-size: 13px; }
@@ -20,7 +15,6 @@
 :root[data-density="compact"] .messages { gap: 6px; }
 :root[data-density="compact"] .message-body:not(.has-image) { padding: 5px 12px; }
 .profile-photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-:root { --profile-radius: 20.833333%; }
 #profile-preview { border-radius: var(--profile-radius); object-fit: cover; }
 .sender-photo { display: block; width: 20px; height: 20px; border-radius: 50%; object-fit: cover; }
 .preview-image { margin-top: 8px; }
@@ -28,14 +22,14 @@
 .access-settings .settings-check { display: flex; align-items: center; gap: 10px; }
 .access-settings .settings-check input { width: 18px; min-height: 18px; flex: none; accent-color: var(--contrast); }
 
-#photo-editor { width: min(24rem, calc(100% - 24px)); max-width: none; max-height: calc(100% - 24px); overflow: auto; overscroll-behavior: contain; padding: 16px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; }
+#photo-editor { width: min(24rem, calc(100% - 24px)); max-width: none; max-height: calc(100% - 24px); overflow: auto; overscroll-behavior: contain; padding: 16px; color: inherit; background: var(--menu); border: 1px solid var(--border); border-radius: 20px; }
 #photo-editor::backdrop { background: rgb(0 0 0 / .55); }
 #photo-editor h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
 #photo-editor p { margin: 6px 0 12px; color: var(--muted); font-size: 14px; line-height: 1.4; }
 #photo-editor p:empty { display: none; }
 #crop-stage { position: relative; width: min(100%, 44vh); margin-inline: auto; overflow: hidden; border-radius: 10px; background: var(--soft); touch-action: none; user-select: none; cursor: grab; }
 #crop-stage:active { cursor: grabbing; }
-#crop-stage:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+#crop-stage:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #crop-preview { display: block; width: 100%; height: auto; }
 /* The middle 128px of the 192px canvas is the complete saved raster. Round
    only its display mask, just like the avatar; the viewer keeps all four corners. */
@@ -47,7 +41,7 @@
 .crop-pair { display: flex; gap: 4px; }
 .crop-pair:last-child { margin-inline-start: auto; }
 #photo-editor button { min-height: 44px; padding-inline: 10px; font-size: 14px; touch-action: manipulation; }
-#photo-editor button:disabled { opacity: .5; cursor: default; }
+#photo-editor button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 @media (max-height: 420px) and (min-width: 540px) {
   #photo-editor[open] { display: grid; width: min(40rem, calc(100% - 24px)); grid-template-columns: minmax(0, .75fr) minmax(0, 1fr); column-gap: 16px; }
   #crop-stage { grid-column: 1; grid-row: 1 / span 5; align-self: center; width: min(100%, 76vh); }
@@ -55,10 +49,10 @@
 }
 
 .edited-by { color: var(--muted); font-size: 10px; }
-.message-editor { width: min(32rem, 100%); min-width: 0; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; font-size: 14px; }
+.message-editor { width: min(32rem, 100%); min-width: 0; display: grid; gap: 8px; padding: 12px; background: var(--raised); border: 1px solid var(--border); border-radius: 14px; font-size: 14px; }
 .message-editor label { display: grid; gap: 6px; }
-.message-editor textarea { width: 100%; box-sizing: border-box; min-height: 5em; max-height: 150vh; padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; font-size: 15px; line-height: 1.5; }
-.message-editor textarea:focus-visible { outline: 2px solid var(--focus-border); }
+.message-editor textarea { width: 100%; box-sizing: border-box; min-height: 5em; max-height: 150vh; padding: 8px; background: var(--field); border: 1px solid var(--control-border); border-radius: 8px; resize: vertical; font-size: 15px; line-height: 1.5; }
+.message-editor textarea:focus-visible { outline: 2px solid var(--focus); }
 .message-editor p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .edit-latest { max-height: 200px; overflow: auto; padding: 10px; background: var(--soft); border-radius: 10px; }
 .edit-latest p { margin: 6px 0 0; }
@@ -66,7 +60,7 @@
 .edit-status:empty { display: none; }
 .edit-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .edit-buttons button { max-width: 100%; }
-.edit-buttons button:disabled { opacity: .55; cursor: default; }
+.edit-buttons button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .edit-recovery { margin-block: 12px; }
 .is-editing .edit-action { visibility: hidden; }
 
@@ -75,13 +69,13 @@
 .edit-preview + .edit-preview { margin-top: 8px; }
 .edit-preview > a { color: inherit; font-size: 12px; }
 .edit-preview-remove { position: absolute; inset: 3px 3px auto auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: var(--hover); font-size: 24px; cursor: pointer; }
-.edit-preview-remove:disabled { opacity: .5; }
+.edit-preview-remove:disabled { opacity: var(--disabled-opacity); }
 .edit-history-host:empty { display: none; }
 .edit-history summary { cursor: pointer; padding-block: 6px; }
 .edit-history-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; max-height: 60vh; overflow: auto; overscroll-behavior: contain; }
 .edit-history-list li { min-width: 0; padding: 10px; background: var(--soft); border-radius: 10px; }
 .edit-history-list strong { font-size: 12px; color: var(--muted); }
 .edit-history-list pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; max-height: 16rem; overflow: auto; }
-#forward-timeline { width: 100%; min-height: 44px; padding: 8px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 8px; }
+#forward-timeline { width: 100%; min-height: 44px; padding: 8px; color: inherit; background: var(--field); border: 1px solid var(--control-border); border-radius: 8px; }
 #forward-detail, #forward-status { line-height: 1.5; }
 #forward-status:empty { display: none; }
