@@ -77,7 +77,7 @@
 
 - **Decided（Max，2026-11-30）**：原生 Change server 在当前会话上方打开，并提供 Cancel。只有确认的新连接才会替换旧会话及其中未发送的内容（[更换服务器](change-server.zh-Hans.md)）。
 
-- **Decided（Xalalau，2026-12-10）**：Web 在空输入框按 ↑ 可打开当前时间线内本设备最近的文本，Ctrl/⌘+Enter 通过现有冲突检查保存编辑，已发送文本编辑器默认显示七行；原生编辑器保留现有的可扩展尺寸（[文本编辑](text-editing.zh-Hans.md#web-编辑快捷键)）。
+- **Decided（Max，2026-12-11，Xalalau 提出）**：Web 在空输入框按 ↑ 可打开当前时间线内本设备最近的文本，Ctrl/⌘+Enter 通过现有冲突检查保存编辑，已发送文本编辑器默认显示七行；原生编辑器保留现有的可扩展尺寸（[文本编辑](text-editing.zh-Hans.md#web-编辑快捷键)）。
 
 - **Decided（Max，2026-11-30）**：任何已连接设备都可以明确保存已发布文本的编辑，并比较版本。并发修改必须先审阅；编辑保留原发送者、身份和时间线位置（[文本编辑](text-editing.zh-Hans.md)）。
 
