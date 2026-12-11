@@ -427,7 +427,7 @@ const FerryExport = (() => {
   ];
   const otherFile = [null, 'File', 'M5 3h9l5 5v13H5z M14 3v6h5'];
 
-  function downloadButtons(job, request, currentButton, downloadOne) {
+  function downloadButtons(job, request, currentButton, downloadOne, previewThumbnail) {
     let preview;
     function release() {
       if (!preview) return;
@@ -457,19 +457,30 @@ const FerryExport = (() => {
       async function show() {
         if (!thumbnail || !currentButton(button) || preview?.button === button) return;
         release();
-        const visit = preview = {button, controller: new AbortController()};
+        const visit = preview = {id, button, controller: new AbortController()};
         button.setAttribute('aria-busy', 'true');
         try {
-          const blob = await bounded(visit.controller.signal, async s =>
-            boundedPreviewBlob(await request(`/api/v1/files/${id}`, s), size));
-          if (preview !== visit || blob.size !== size) return;
+          let generated = false;
+          const blob = await bounded(visit.controller.signal, async s => {
+            const value = await previewThumbnail?.({id, file:{name, media_type:type, size,
+              presentation:file.presentation, download_url:`/api/v1/files/${id}`}}, s);
+            s.throwIfAborted();
+            if (value != null) {
+              if (!(value instanceof Blob) || !value.size || value.size > 384 * 1024 ||
+                  value.type !== 'image/jpeg') throw new Error('Invalid thumbnail.');
+              generated = true;
+              return value;
+            }
+            return boundedPreviewBlob(await request(`/api/v1/files/${id}`, s), size);
+          });
+          if (preview !== visit || !generated && blob.size !== size) return;
           const header = rasterHeader(new Uint8Array(await blob.slice(0, 65536).arrayBuffer()));
-          if (preview !== visit || !currentButton(button) || header?.type !== type || !header.width || !header.height ||
-              Math.max(header.width, header.height) > 4096) return;
+          if (preview !== visit || !currentButton(button) || header?.type !== (generated ? 'image/jpeg' : type) || !header.width || !header.height ||
+              Math.max(header.width, header.height) > (generated ? 512 : 4096)) return;
           const image = visit.image = document.createElement('img');
           image.alt = ''; // The named download remains the only control.
-          image.src = visit.url = URL.createObjectURL(blob.slice(0, size, type));
-          await image.decode();
+          image.src = visit.url = URL.createObjectURL(blob.slice(0, blob.size, generated ? 'image/jpeg' : type));
+          await decodeImagePreview(image, visit.controller.signal);
           if (preview === visit && currentButton(button)) button.append(image);
         } catch {
           // Keep the file details even when the bytes are unavailable or corrupt.
@@ -492,10 +503,11 @@ const FerryExport = (() => {
       button.onclick = e => { if (e.detail <= 1) downloadOne(button, id ? file : null); };
       return button;
     }
-    return {makeButton, releasePreview: release};
+    return {makeButton, releasePreview: release, invalidatePreview(id) { if (preview?.id === id) release(); },
+      get activePreviewID() { return preview && (preview.button.hasAttribute('aria-busy') || preview.image?.isConnected) ? preview.id : null; }};
   }
 
-  function manager({session, request}) {
+  function manager({session, request, previewThumbnail}) {
     const start = document.querySelector('#export-start'), cancel = document.querySelector('#export-cancel');
     const status = document.querySelector('#export-status');
     const zip = document.querySelector('#export-zip'), zipStatus = document.querySelector('#export-zip-status');
@@ -686,7 +698,8 @@ const FerryExport = (() => {
         const list = await prepareDownloads(pages, signal);
         if (!current()) return;
         if (list.transcript) job.url = URL.createObjectURL(list.transcript);
-        const {makeButton, releasePreview} = downloadButtons(job, request, currentButton, downloadOne);
+        const previewState = job.previews = downloadButtons(job, request, currentButton, downloadOne, previewThumbnail);
+        const {makeButton, releasePreview} = previewState;
         const transcript = job.url ? makeButton({name: 'conversation.txt', size: list.transcript.size}) : document.createElement('button');
         transcript.id = 'export-transcript';
         if (!job.url) {
@@ -728,7 +741,8 @@ const FerryExport = (() => {
         status.textContent = summary;
       } catch (error) { discard(error); }
     });
-    return {stop, reset, get busy() {
+    return {stop, reset, invalidatePreview: id => active?.previews?.invalidatePreview(id),
+      get activePreviewID() { return active?.previews?.activePreviewID ?? null; }, get busy() {
       return !!active && (active.method !== 'separate' || downloads.hidden || individual.hasAttribute('aria-disabled'));
     }};
   }

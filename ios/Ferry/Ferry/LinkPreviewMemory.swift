@@ -75,14 +75,20 @@ import UIKit
 // occupied slot directly to the next waiter, even on failure or cancellation.
 @MainActor final class PreviewReadLane {
     private var occupied = false
-    private var waiters: [(id: UUID, turn: CheckedContinuation<Void, Error>)] = []
+    private var waiters: [(id: UUID, priority: Bool, turn: CheckedContinuation<Void, Error>)] = []
 
-    func read<T>(_ operation: @MainActor () async throws -> T) async throws -> T {
+    func read<T>(priority: Bool = false, _ operation: @MainActor () async throws -> T) async throws -> T {
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (turn: CheckedContinuation<Void, Error>) in
                 if Task.isCancelled { turn.resume(throwing: CancellationError()) }
-                else if occupied { waiters.append((id, turn)) }
+                else if occupied {
+                    // An explicit image selection goes next, without interrupting the active decoder.
+                    // Preserve FIFO within each priority and keep link/cache readers unchanged.
+                    if priority, let index = waiters.firstIndex(where: { !$0.priority }) {
+                        waiters.insert((id, priority, turn), at: index)
+                    } else { waiters.append((id, priority, turn)) }
+                }
                 else { occupied = true; turn.resume() }
             }
         } onCancel: {

@@ -521,6 +521,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     }
     val downloading = state.downloadingMessageId == message.id
     val downloadBusy = state.downloadingMessageId != null
+    if (message is FerryMessage.File && message.file.canPreviewInline) {
+        DisposableEffect(model, message.id) {
+            val release = model.retainImage(message.id)
+            onDispose { release() }
+        }
+    }
     val images = state.images
     val onLoadImage = model::loadImage
     val display = state.display
@@ -596,7 +602,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                             }
                         } else if (message.file.canPreviewInline && (display.automaticImages || tapped)) {
                             ImageAttachment(message, images[message.id], images.containsKey(message.id),
-                                            { onLoadImage(message, tapped) }, downloading, downloadBusy, onDownload, interactive, tile)
+                                            { onLoadImage(message, tapped) }, downloading, downloadBusy, onDownload, interactive, tile, state.phase)
                         } else {
                             FileCard(message, downloading, downloadBusy, onDownload, interactive,
                                 onPreview = if (message.file.canPreviewInline) { { tapped = true } } else null)
@@ -709,7 +715,8 @@ private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadB
 @Composable
 private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolved: Boolean,
                             onLoad: () -> Unit, downloading: Boolean, downloadBusy: Boolean,
-                            onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, tile: Boolean = false) {
+                            onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, tile: Boolean = false,
+                            connection: ConnectionPhase = ConnectionPhase.CONNECTED) {
     val openGallery = LocalGallery.current
     var viewing by remember(message.id) { mutableStateOf(false) }
     when {
@@ -741,9 +748,13 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
                 }
             }
         }
-        resolved -> FileCard(message, downloading, downloadBusy, onDownload, interactive)
+        resolved -> FileCard(message, downloading, downloadBusy, onDownload, interactive,
+            onPreview = openGallery?.let { open -> { open(message.id) } })
         else -> {
-            LaunchedEffect(message.id) { onLoad() }
+            LifecycleResumeEffect(message.id, connection) {
+                onLoad()
+                onPauseOrDispose {}
+            }
             Surface(shape = RoundedCornerShape(18.dp), tonalElevation = 2.dp,
                     modifier = if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(width = 176.dp, height = 118.dp)) {
                 Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }

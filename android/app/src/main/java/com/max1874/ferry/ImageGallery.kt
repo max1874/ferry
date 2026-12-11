@@ -42,8 +42,8 @@ internal fun galleryStep(size: Int, index: Int, delta: Int): Int = if (size < 2)
 /**
  * Browse only the eligible images the originating view already lists, in its order. Previous and
  * next wrap at both ends; a single image has neither. The selected image is always loaded; with
- * automatic previews its two neighbors are too, so at most three originals are read at a time.
- * Tap-to-preview never authorizes reading an image the user has not selected.
+ * automatic previews its two neighbors load only lightweight thumbnails.
+ * An original is read only when the user selects that image.
  */
 @Composable
 internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, state: FerryUiState, model: FerryViewModel,
@@ -59,20 +59,21 @@ internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, s
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val release = model.retainGalleryImages(retained)
             try {
-                requested.forEach { model.loadImage(it, explicitlyRequested = true) }
+                model.loadFullImage(current)
+                requested.filter { it.id != current.id }.forEach { model.loadImage(it, explicitlyRequested = true) }
                 awaitCancellation()
             } finally { release() }
         }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().semantics { contentDescription = current.file.name }) {
-            val bitmap = state.images[current.id]
+            val bitmap = state.fullImages[current.id]
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
                     bitmap != null -> androidx.compose.runtime.key(current.id) {
                         ZoomableImage(bitmap, current.file.name, Modifier.fillMaxSize(), step = step, close = close)
                     }
-                    state.images.containsKey(current.id) -> Text("Could not preview image. Save the original instead.", color = Color.White)
+                    state.fullImages.containsKey(current.id) -> Text("Could not preview image. Save the original instead.", color = Color.White)
                     else -> CircularProgressIndicator(Modifier.size(32.dp).semantics { contentDescription = "Loading image" })
                 }
             }

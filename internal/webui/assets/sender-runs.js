@@ -5,14 +5,16 @@
 // The local profile photo and name are this device's shared photo and display
 // name; the server holds a copy. A run shows the sender's shared name when it
 // has one, else the device name; a message's stored sender never changes.
-function createSenderRuns(list, {request, message, agentIcon, profile: currentProfile, openProfile}) {
+function createSenderRuns(list, {request, message, agentIcon, profile: currentProfile, resolveNode = node => node, suspended = () => false, openProfile}) {
   const photos = new Map(); // `${device}:${revision}` -> {url, failed, waiting: Set<img>}
   let frames = new WeakMap(); // Metadata on every surface, without retaining removed result rows.
   let controller = new AbortController(), generation = 0, viewing = null;
   new MutationObserver(() => refresh()).observe(list, {childList: true});
 
   function senderOf(node) {
-    const article = node.matches('article.message') ? node : node.matches('.file-batch') ? node.querySelector('article.message') : null;
+    const original = resolveNode(node);
+    const article = original.matches('article.message') ? original : original.matches('.file-batch') ?
+      resolveNode(original.querySelector('article.message, [data-timeline-spacer]')) : null;
     const m = article && message(article.dataset.messageId);
     if (!m) return null;
     const device = m.agent === true ? '' : typeof m.sender_id === 'string' && /^[0-9a-f]{32}$/.test(m.sender_id) ? m.sender_id : '';
@@ -36,6 +38,7 @@ function createSenderRuns(list, {request, message, agentIcon, profile: currentPr
       previous = sender.key;
       node.classList.add('sender-row');
       node.classList.toggle('run-start', start);
+      if (node.hasAttribute('data-timeline-spacer') || suspended(node)) continue;
       const host = node.matches('.file-batch') ? node.querySelector(':scope > summary') : node;
       let mark = host.querySelector(':scope > .sender-mark');
       const signature = `${sender.key}\n${sender.photo}\n${sender.name}`;

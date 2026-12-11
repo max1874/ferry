@@ -89,7 +89,7 @@ function createTimelines({session, deviceID = () => null, request, lostSession, 
 
   // The only content paths accepted by the named router. Never prefix catalog,
   // session, device, settings or issued ticket URLs (including ticket status).
-  const content = /^\/api\/v1\/(?:messages(?:\/(?:text|file|tags|[a-f0-9]{32}(?:\/(?:text|favorite|link-preview))?))?|files\/[a-f0-9]{32}(?:\/(?:link|preview))?|search|export(?:\/(?:zip-link|group-zip-link))?)$/;
+  const content = /^\/api\/v1\/(?:messages(?:\/(?:text|file|tags|[a-f0-9]{32}(?:\/(?:text|favorite|link-preview))?))?|files\/[a-f0-9]{32}(?:\/(?:link|preview|thumbnail))?|search|export(?:\/(?:zip-link|group-zip-link))?)$/;
   function route(url) {
     if (!/^\/api\/v1\/(?:messages|files|search|export)(?:\/|$)/.test(url.pathname) ||
         /^\/api\/v1\/export\/downloads\/[\w-]{43}$/.test(url.pathname)) return false;

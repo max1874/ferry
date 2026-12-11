@@ -242,6 +242,12 @@ private enum ImagePolicyFixture {
         return try ImagePolicyFixture.message(id: file.id.uuidString, size: file.size, type: file.mediaType,
                                               presentation: "file", name: file.name, sequence: Int64(uploaded.count))
     }
+    func thumbnail(endpoint: ServerEndpoint, token: String, message: MessagePayload) async throws -> Data {
+        previewReads += 1; parallelReads += 1; maximumParallelReads = max(maximumParallelReads, parallelReads)
+        defer { parallelReads -= 1 }
+        try await Task.sleep(for: .milliseconds(15))
+        return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+    }
     func attachment(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> Data {
         previewReads += 1; parallelReads += 1; maximumParallelReads = max(maximumParallelReads, parallelReads)
         defer { parallelReads -= 1 }

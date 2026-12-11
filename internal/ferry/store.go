@@ -99,6 +99,10 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := store.adoptImagePreviews(ctx, time.Now()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return store, nil
 }
 
@@ -177,6 +181,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		schema,
 		fileLimitSchema,
 		imageLimitSchema,
+		imagePreviewSchema,
 		linkPreviewSettingSchema,
 		deviceNamesSchema,
 		devicePhotosSchema,

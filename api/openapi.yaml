@@ -60,6 +60,7 @@ paths:
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
             X-Ferry-Image-Limit: { schema: { const: "1" }, description: The server-wide maximum image size at /api/v1/settings/image-limit and file.presentation are supported. Without it keep the legacy 8 MiB preview rule and offer no image setting. }
+            X-Ferry-Image-Previews: { schema: { const: "1" }, description: Bounded JPEG thumbnails and global persistent-cache inventory validation are supported. Full-size images remain explicit reads. }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccessClaim" }
@@ -89,6 +90,7 @@ paths:
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
             X-Ferry-Image-Limit: { schema: { const: "1" }, description: The server-wide maximum image size at /api/v1/settings/image-limit and file.presentation are supported. Without it keep the legacy 8 MiB preview rule and offer no image setting. }
+            X-Ferry-Image-Previews: { schema: { const: "1" }, description: Bounded JPEG thumbnails and global persistent-cache inventory validation are supported. Full-size images remain explicit reads. }
           content:
             application/json:
               schema:
@@ -684,10 +686,78 @@ paths:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/image-previews/validate:
+    post:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      description: |
+        Reconcile a client's bounded persistent thumbnail inventory across all timelines, including
+        timelines since deleted. Returns only extant originals eligible under stored image presentation,
+        excluding pending recalls and missing bytes. Clients validate before reading old disk entries on
+        startup/reconnect/foreground, remove omitted IDs, and process live recalls immediately.
+        This is read-only despite POST; no deletion history retention or current-timeline cursor is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  maxItems: 256
+                  items: { type: string, pattern: '^[0-9a-f]{32}$' }
+              additionalProperties: false
+      responses:
+        "200":
+          description: IDs still eligible; all omitted requested IDs must be purged from client caches.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid_ids]
+                properties:
+                  valid_ids:
+                    type: array
+                    maxItems: 256
+                    uniqueItems: true
+                    items: { type: string, pattern: '^[0-9a-f]{32}$' }
+                additionalProperties: false
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+  /api/v1/files/{message_id}/thumbnail:
+    get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      description: |
+        First-frame JPEG thumbnail, at most 512 pixels per edge and 384 KiB. Reads only admitted stored
+        images (presentation=image up to 64 MiB; absent presentation up to 8 MiB; presentation=file never).
+        Rejects sources above 64 million pixels. Original bytes, name and media type never change.
+        The server serializes generation, caches derivatives for 60 days without sliding expiration,
+        and removes them through the original's recall path. A 404 leaves explicit opening/download available.
+        HTTP remains no-store; clients deliberately persist bytes under a server/device namespace, using
+        remaining lifetime from the server rather than assuming their wall clock matches its clock.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{32}$' }
+      responses:
+        "200":
+          description: Bounded thumbnail with fixed expiry.
+          headers:
+            X-Ferry-Preview-Expires-At: { schema: { type: string, format: date-time }, description: Absolute UTC expiration of this generated derivative. }
+            X-Ferry-Preview-Max-Age: { schema: { type: integer, minimum: 0, maximum: 5184000 }, description: Seconds remaining at the server; reading never extends the derivative's lifetime. }
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/Error' }
   /api/v1/files/{message_id}/preview:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
-      description: What a browser can display for an image message. A HEIC or HEIF image comes back as a JPEG rendering, made on the first request and kept until the message is recalled; any other image comes back as its original bytes; a file that is not an image has no preview (404). Downloads use `/api/v1/files/{message_id}`.
+      description: What a browser can display for an image message. A HEIC or HEIF image comes back as a JPEG rendering, made on the first request and cached for at most 60 days or until the message is recalled (also subject to the shared preview disk budget); any other image comes back as its original bytes; a file that is not an image has no preview (404). Downloads use `/api/v1/files/{message_id}`.
       parameters:
         - name: message_id
           in: path
@@ -1150,6 +1220,9 @@ paths:
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
   /api/v1/timelines/{timeline_id}/files/{message_id}:
     $ref: '#/paths/~1api~1v1~1files~1{message_id}'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/files/{message_id}/thumbnail:
+    $ref: '#/paths/~1api~1v1~1files~1{message_id}~1thumbnail'
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
   /api/v1/timelines/{timeline_id}/files/{message_id}/preview:
     $ref: '#/paths/~1api~1v1~1files~1{message_id}~1preview'
