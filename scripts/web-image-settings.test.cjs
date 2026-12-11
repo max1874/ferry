@@ -208,7 +208,7 @@ test('image reads are serial and mounted thumbnails stay when more images load',
     finally { active--; }
   });
   await queueAndSend(page, Array.from({length:13}, (_, i) => photo('preview-' + i + '.png')));
-  await page.waitForFunction(() => imagePreviewMemory.size === 13);
+  await page.waitForFunction(() => messageImages.size === 13);
   assert.equal(await page.locator('#messages .is-deferred').count(), 0, 'previews on screen are kept over the object budget');
   assert.equal(peak, 1, 'timeline fetches use the shared read/decode slot');
   const retained = row(page, 'preview-0.png').locator('.message-image');

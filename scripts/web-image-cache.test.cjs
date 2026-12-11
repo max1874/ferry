@@ -203,10 +203,11 @@ test('authoritative preview validation closes a Search or Favorites gallery and 
     await page.evaluate(()=>imagePreviewCache.reconcile(true));
     assert.ok(!(await (await validated).json()).valid_ids.includes(message.id));
     await page.locator('.image-gallery').waitFor({state:'detached'});
-    await result.waitFor({state:'detached'});
+    // Validation retires the preview only; the feed decides whether the message itself was recalled.
+    await result.locator('.file-card').waitFor();
+    assert.equal(await result.locator('.message-image').count(),0);
     await page.waitForFunction(urls=>urls.every(url=>window.previewRevocations.includes(url)),urls);
     assert.equal((await stored(page)).some(record=>record.id===message.id),false);
-    assert.equal(await page.evaluate(id=>rendered.has(id),message.id),false);
   }
   assert.deepEqual(errors,[]);
 });
