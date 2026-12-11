@@ -1605,6 +1605,47 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun imagePreviewValidationFailureDoesNotStopNewMessagesOrRecalls() = runTest {
+        val first = textMessage(1)
+        val next = textMessage(2)
+        var updated = false
+        val fake = FakeService().apply {
+            joinResult = { AccessClaim(device(), "token") }
+            sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(imagePreviews = true)) }
+            messagesResult = { after, recall ->
+                when {
+                    !updated -> MessagesPage(if (after == 0L) listOf(first) else emptyList(), 1)
+                    else -> MessagesPage(if (after < 2L) listOf(next) else emptyList(), 2,
+                        retractedIds = if (recall == 0L) listOf(first.id) else emptyList(), nextRetractionCursor = 1)
+                }
+            }
+        }
+        val failValidation = CompletableDeferred<Unit>()
+        var reconciliations = 0
+        val service = object : FerryService by fake {
+            override suspend fun reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>): Set<String> {
+                reconciliations++
+                failValidation.await()
+                throw FerryApiException(503, "unavailable", "Preview validation unavailable")
+            }
+        }
+        val model = model(service, this, elapsedMillis = { testScheduler.currentTime })
+        try {
+            model.updateServerAddress("http://10.0.0.2:42817")
+            model.connect(); runCurrent()
+            assertEquals(1, reconciliations)
+            assertEquals(listOf(first.id), model.state.value.messages.map { it.id })
+
+            updated = true
+            failValidation.complete(Unit); runCurrent()
+            advanceTimeBy(2_000); runCurrent()
+            assertEquals(2, reconciliations)
+            assertEquals(listOf(next.id), model.state.value.messages.map { it.id })
+            assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+            assertNull(model.state.value.statusMessage)
+        } finally { model.disconnect() }
+    }
+
     @Test fun manualLockForcesImagePreviewReconciliationBeforeTheMinuteBudgetExpires() = runTest {
         val fake = FakeService().apply {
             joinResult = { AccessClaim(device(), "token") }

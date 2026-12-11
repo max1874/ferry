@@ -69,8 +69,18 @@ final class ImagePreviewCacheTests: XCTestCase {
             }
         }
         while waiter == nil { await Task.yield() }
+        var reconciled = false
+        let reconciliation = Task {
+            _ = try await cache.reconcile(scope: scope, ids: [], force: true) { Set($0) }
+            reconciled = true
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while !reconciled, clock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(reconciled, "Reconciliation must run while the thumbnail response is held.")
         cache.forget(scope: scope, id: id(1))
         waiter?.resume(returning: ImagePreviewDownload(data: bytes, expires: Date().addingTimeInterval(120)))
+        try await reconciliation.value
         do { _ = try await operation.value; XCTFail("A deletion retires an older response.") }
         catch { XCTAssertTrue(error is CancellationError) }
         let result = try await disk.read(scope, id(1))

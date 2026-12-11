@@ -6,12 +6,18 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Encoded previews only. Originals and decoded images never enter this store.
+/** Encoded previews only, accessed serially by the cache on its I/O dispatcher.
  * One private, backup-excluded directory is bounded across all server/device namespaces. */
 internal class ImagePreviewDisk(
     private val directory: File?,
@@ -50,9 +56,15 @@ internal class ImagePreviewDisk(
     private fun delete(file: File) {
         check(!file.exists() || file.delete()) { "Could not remove an image preview cache entry." }
     }
-    @Synchronized fun prune() {
-        val files = directory?.listFiles()?.filter { NAME.matches(it.name) }.orEmpty()
-        val live = files.filter { file -> if (header(file) != null) true else { delete(file); false } }
+    private fun files(): List<File> {
+        val root = directory ?: return emptyList()
+        if (!root.exists()) return emptyList()
+        return checkNotNull(root.listFiles()) { "Could not list the image preview cache." }.asList()
+    }
+    fun prune() {
+        val files = files()
+        val live = files.filter { NAME.matches(it.name) }
+            .filter { file -> if (header(file) != null) true else { delete(file); false } }
             .sortedByDescending { it.lastModified() }
         var bytes = 0L
         live.forEachIndexed { index, file ->
@@ -60,17 +72,19 @@ internal class ImagePreviewDisk(
             if (index >= entryBudget || bytes > byteBudget) delete(file)
         }
         // Interrupted atomic writes have no readable entry and cannot accumulate indefinitely.
-        directory?.listFiles()?.filter { it.name.endsWith(".tmp") && now() - it.lastModified() > 3_600_000 }
-            ?.forEach(::delete)
+        files.filter { it.name.endsWith(".tmp") && now() - it.lastModified() > 3_600_000 }.forEach(::delete)
     }
-    @Synchronized fun ids(scope: String): Set<String> {
+    private fun scopedIds(scope: String): Set<String> =
+        files().filter { NAME.matches(it.name) && it.name.startsWith(scope + "_") }
+            .map { it.name.removePrefix(scope + "_").removeSuffix(".preview") }.toSet()
+
+    fun ids(scope: String): Set<String> {
         prune()
-        return directory?.listFiles()?.filter { NAME.matches(it.name) && it.name.startsWith(scope + "_") }
-            ?.map { it.name.removePrefix(scope + "_").removeSuffix(".preview") }?.toSet().orEmpty()
+        return scopedIds(scope)
     }
-    @Synchronized fun expires(scope: String, id: String): Long? = path(scope, id)?.let { header(it)?.expires }
+    fun expires(scope: String, id: String): Long? = path(scope, id)?.let { header(it)?.expires }
     fun nowMillis(): Long = now()
-    @Synchronized fun read(scope: String, id: String): ByteArray? {
+    fun read(scope: String, id: String): ByteArray? {
         val file = path(scope, id) ?: return null
         val meta = header(file) ?: run { delete(file); return null }
         return try {
@@ -80,7 +94,7 @@ internal class ImagePreviewDisk(
             }
         } catch (_: Exception) { delete(file); null }
     }
-    @Synchronized fun write(scope: String, id: String, bytes: ByteArray, maxAgeSeconds: Long) {
+    fun write(scope: String, id: String, bytes: ByteArray, maxAgeSeconds: Long) {
         require(bytes.size in 1..MAX_ENTRY_BYTES && maxAgeSeconds in 1..MAX_AGE_SECONDS)
         val target = path(scope, id) ?: return
         val root = checkNotNull(directory)
@@ -97,46 +111,89 @@ internal class ImagePreviewDisk(
             prune()
         } finally { temporary.delete() }
     }
-    @Synchronized fun remove(scope: String, id: String) { path(scope, id)?.let(::delete) }
-    @Synchronized fun clear(scope: String) { ids(scope).forEach { remove(scope, it) } }
+    fun remove(scope: String, id: String) { path(scope, id)?.let(::delete) }
+    fun clear(scope: String) { scopedIds(scope).forEach { remove(scope, it) } }
 }
 
 internal data class ImagePreviewBytes(val bytes: ByteArray, val maxAgeSeconds: Long)
 
-/** One cancellable foreground network lane; invalidation cannot be undone by an older response. */
-internal class ImagePreviewCache(private val disk: ImagePreviewDisk) {
-    private val lane = Mutex()
+/** Reads and validation share admission state, but validation never holds a thumbnail's network slot. */
+internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher: CoroutineDispatcher = Dispatchers.IO) {
+    private val reads = Mutex()
+    private val validation = Mutex()
+    private val diskAccess = Mutex()
+    private val cleanup = CoroutineScope(dispatcher)
     private var revision = 0L
+    private var admissionRevision = 0L
     private val validated = mutableSetOf<String>()
     private var activeRead: Pair<String, String>? = null
     private var activeReadRemoved = false
     private val expirations = mutableMapOf<String, MutableMap<String, Long>>()
-    fun maintenance() = disk.prune()
+    private val pendingDeletedIds = mutableMapOf<String, MutableSet<String>>()
+    private val pendingRetirements = mutableMapOf<String, Long>()
+
+    fun maintenance() {
+        cleanup.launch { runCatching { diskAccess.withLock { disk.prune() } } }
+    }
+
     @Synchronized fun pause() { revision++; validated.clear() }
-    @Synchronized fun forget(scope: String, id: String) {
-        validated.remove(scope)
-        expirations[scope]?.remove(id)
-        if (activeRead == (scope to id)) activeReadRemoved = true
-        disk.remove(scope, id)
+    fun forget(scope: String, id: String) {
+        synchronized(this) {
+            admissionRevision++
+            validated.remove(scope)
+            expirations[scope]?.remove(id)
+            if (activeRead == (scope to id)) activeReadRemoved = true
+            pendingDeletedIds.getOrPut(scope) { mutableSetOf() }.add(id)
+        }
+        cleanup.launch { runCatching { flushRemovals(scope) } }
     }
-    @Synchronized fun retire(scope: String) {
-        revision++; validated.remove(scope); expirations.remove(scope); disk.clear(scope)
+    fun retire(scope: String): Deferred<Exception?> {
+        synchronized(this) {
+            pause()
+            pendingRetirements[scope] = revision
+            expirations.remove(scope)
+        }
+        return cleanup.async {
+            try { flushRemovals(scope); null } catch (error: Exception) { error }
+        }
     }
-    @Synchronized private fun ticket() = revision
+
+    private suspend fun flushRemovals(scope: String) = diskAccess.withLock {
+        while (true) {
+            val retirement = synchronized(this) { pendingRetirements[scope] } ?: break
+            disk.clear(scope)
+            synchronized(this) { if (pendingRetirements[scope] == retirement) pendingRetirements.remove(scope) }
+        }
+        while (true) {
+            val ids = synchronized(this) { pendingDeletedIds.remove(scope) } ?: break
+            try { ids.forEach { disk.remove(scope, it) } }
+            catch (error: Exception) {
+                synchronized(this) { pendingDeletedIds.getOrPut(scope) { mutableSetOf() }.addAll(ids) }
+                throw error
+            }
+        }
+    }
+
     @Synchronized private fun beginRead(scope: String, id: String): Long {
         activeRead = scope to id; activeReadRemoved = false
         return revision
     }
     @Synchronized private fun endRead() { activeRead = null; activeReadRemoved = false }
     @Synchronized private fun ready(scope: String) = scope in validated
-    @Synchronized private fun check(ticket: Long, scope: String, id: String? = null) {
-        if (ticket != revision || id != null && activeRead == (scope to id) && activeReadRemoved)
+    @Synchronized private fun isCurrent(ticket: Long, scope: String, id: String? = null) =
+        ticket == revision && !(id != null && activeRead == (scope to id) && activeReadRemoved)
+
+    private fun check(ticket: Long, scope: String, id: String? = null) {
+        if (!isCurrent(ticket, scope, id))
             throw CancellationException("Image preview request was invalidated.")
     }
-    private suspend fun reconcile(scope: String, extra: Set<String>, validate: suspend (List<String>) -> Set<String>): Set<String> {
-        val ticket = ticket()
-        val expired = synchronized(this) { expirations[scope].orEmpty().filterValues { it <= disk.nowMillis() }.keys.toSet() }
-        val ids = disk.ids(scope) + extra
+
+    private suspend fun performReconciliation(scope: String, extra: Set<String>, validate: suspend (List<String>) -> Set<String>): Set<String> {
+        val (ticket, admission) = synchronized(this) { validated.remove(scope); revision to admissionRevision }
+        flushRemovals(scope)
+        val now = disk.nowMillis()
+        val expired = synchronized(this) { expirations[scope].orEmpty().filterValues { it <= now }.keys.toSet() }
+        val ids = diskAccess.withLock { disk.ids(scope) } + extra
         val valid = mutableSetOf<String>()
         for (batch in ids.chunked(256)) {
             currentCoroutineContext().ensureActive()
@@ -146,36 +203,71 @@ internal class ImagePreviewCache(private val disk: ImagePreviewDisk) {
             check(ticket, scope)
         }
         currentCoroutineContext().ensureActive()
+        val missing = ids - valid
+        val removed = missing + expired
         synchronized(this) {
             check(ticket, scope)
-            (ids - valid + expired).forEach { disk.remove(scope, it); expirations[scope]?.remove(it) }
-            expirations[scope]?.keys?.retainAll(ids)
-            validated.add(scope)
+            val read = activeRead
+            if (read != null && read.first == scope && read.second in missing) activeReadRemoved = true
+            if (removed.isNotEmpty()) pendingDeletedIds.getOrPut(scope) { mutableSetOf() }.addAll(removed)
         }
-        return ids - valid + expired
+        // Server-confirmed invalidations still apply to memory if disk cleanup must be retried.
+        val cleaned = try { flushRemovals(scope); true }
+            catch (error: CancellationException) { throw error }
+            catch (_: Exception) { false }
+        currentCoroutineContext().ensureActive()
+        synchronized(this) {
+            check(ticket, scope)
+            expirations[scope]?.keys?.retainAll(ids)
+            expirations[scope]?.keys?.removeAll(removed)
+            if (cleaned && admission == admissionRevision) validated.add(scope)
+        }
+        return removed
     }
+
     suspend fun reconcile(scope: String, ids: Set<String>, validate: suspend (List<String>) -> Set<String>, force: Boolean): Set<String> =
-        lane.withLock { if (force || !ready(scope)) reconcile(scope, ids, validate) else emptySet() }
+        validation.withLock {
+            if (!force && ready(scope)) return@withLock emptySet()
+            val pending = synchronized(this) { activeRead?.takeIf { it.first == scope && !activeReadRemoved }?.second }
+            performReconciliation(scope, if (pending == null) ids else ids + pending, validate)
+        }
 
     suspend fun load(scope: String, id: String, validate: suspend (List<String>) -> Set<String>,
-                     fetch: suspend () -> ImagePreviewBytes): ByteArray = lane.withLock {
-        if (!ready(scope)) reconcile(scope, emptySet(), validate)
+                     fetch: suspend () -> ImagePreviewBytes): ByteArray = reads.withLock {
         val ticket = beginRead(scope, id)
         try {
-            check(ticket, scope, id)
-            disk.read(scope, id)?.let { bytes ->
-                synchronized(this) {
-                    check(ticket, scope, id)
-                    disk.expires(scope, id)?.let { expirations.getOrPut(scope) { mutableMapOf() }[id] = it }
-                }
-                return@withLock bytes
-            }
-            val preview = fetch()
-            currentCoroutineContext().ensureActive()
-            synchronized(this) {
+            val cached = validation.withLock {
                 check(ticket, scope, id)
-                disk.write(scope, id, preview.bytes, preview.maxAgeSeconds)
-                expirations.getOrPut(scope) { mutableMapOf() }[id] = disk.nowMillis() + preview.maxAgeSeconds * 1000
+                if (!ready(scope)) performReconciliation(scope, emptySet(), validate)
+                diskAccess.withLock diskRead@ {
+                    check(ticket, scope, id)
+                    if (!ready(scope)) throw IllegalStateException("Image previews could not be validated.")
+                    val bytes = disk.read(scope, id)
+                    val expires = bytes?.let { disk.expires(scope, id) } ?: return@diskRead null
+                    synchronized(this) {
+                        check(ticket, scope, id)
+                        expirations.getOrPut(scope) { mutableMapOf() }[id] = expires
+                    }
+                    bytes
+                }
+            }
+            if (cached != null) return@withLock cached
+            val preview = fetch()
+            diskAccess.withLock {
+                currentCoroutineContext().ensureActive()
+                check(ticket, scope, id)
+                try {
+                    val expires = disk.nowMillis() + preview.maxAgeSeconds * 1000
+                    disk.write(scope, id, preview.bytes, preview.maxAgeSeconds)
+                    currentCoroutineContext().ensureActive()
+                    synchronized(this) {
+                        check(ticket, scope, id)
+                        expirations.getOrPut(scope) { mutableMapOf() }[id] = expires
+                    }
+                } catch (error: Exception) {
+                    if (error is CancellationException || !isCurrent(ticket, scope, id)) forget(scope, id)
+                    throw error
+                }
             }
             preview.bytes
         } finally { endRead() }

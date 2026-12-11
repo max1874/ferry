@@ -1,6 +1,7 @@
 package com.max1874.ferry
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -122,7 +123,7 @@ interface FerryService {
     suspend fun reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>): Set<String> = emptySet()
     fun pauseImagePreviews() {}
     fun forgetImagePreview(endpoint: ServerEndpoint, token: String, id: String) {}
-    fun retireImagePreviews(endpoint: ServerEndpoint, token: String) {}
+    fun retireImagePreviews(endpoint: ServerEndpoint, token: String): Deferred<Exception?>? = null
 }
 
 class FerryClient(
@@ -131,7 +132,7 @@ class FerryClient(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     imagePreviewDirectory: java.io.File? = null,
 ) : FerryService, ExportApi {
-    private val imagePreviews = ImagePreviewCache(ImagePreviewDisk(imagePreviewDirectory))
+    private val imagePreviews = ImagePreviewCache(ImagePreviewDisk(imagePreviewDirectory), dispatcher)
     override fun pauseImagePreviews() = imagePreviews.pause()
     override fun forgetImagePreview(endpoint: ServerEndpoint, token: String, id: String) =
         imagePreviews.forget(ImagePreviewDisk.scope(endpoint.origin, token), id)
@@ -228,7 +229,7 @@ class FerryClient(
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice = sessionInfo(endpoint, token).device
 
     override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo {
-        withContext(dispatcher) { imagePreviews.maintenance() }
+        imagePreviews.maintenance()
         var features = ServerFeatures()
         val body = jsonRequest(endpoint.route("/api/v1/session"), "GET", token, responseHeaders = { connection ->
             features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1",

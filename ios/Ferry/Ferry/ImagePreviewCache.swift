@@ -66,8 +66,7 @@ actor ImagePreviewDisk {
             if index >= entryBudget || bytes > byteBudget { try remove(file.url) }
         }
     }
-    func ids(_ scope: String) throws -> Set<String> {
-        try prune()
+    private func scopedIDs(_ scope: String) throws -> Set<String> {
         guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return [] }
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         return Set(files.compactMap { file in
@@ -76,6 +75,10 @@ actor ImagePreviewDisk {
             let id = String(name.dropFirst(scope.count + 1).dropLast(8))
             return ProfileIdentity.validID(id) ? id : nil
         })
+    }
+    func ids(_ scope: String) throws -> Set<String> {
+        try prune()
+        return try scopedIDs(scope)
     }
     func expires(_ scope: String, _ id: String) throws -> Date? {
         guard let file = try path(scope, id), let meta = header(file) else { return nil }
@@ -120,8 +123,11 @@ actor ImagePreviewDisk {
     func forget(_ scope: String, _ id: String) throws {
         if let file = try path(scope, id) { try remove(file) }
     }
+    func forget(_ scope: String, _ ids: Set<String>) throws {
+        for id in ids { try forget(scope, id) }
+    }
     func retire(_ scope: String) throws {
-        for id in try ids(scope) { try forget(scope, id) }
+        try forget(scope, scopedIDs(scope))
     }
 }
 
@@ -133,36 +139,49 @@ nonisolated struct ImagePreviewDownload: Sendable {
 /// This main-actor coordinator owns cancellation/generation state; filesystem work runs on its disk actor.
 @MainActor final class ImagePreviewCache {
     private let disk: ImagePreviewDisk
-    private let lane = PreviewReadLane()
+    private let reads = PreviewReadLane()
+    private let validation = PreviewReadLane()
+    private let removals = PreviewReadLane()
     private var revision: UInt64 = 0
+    private var admissionRevision: UInt64 = 0
     private var validated: Set<String> = []
     private var activeRead: (scope: String, id: String)?
     private var activeReadRemoved = false
     private var pendingDeletedIDs: [String: Set<String>] = [:]
+    private var pendingRetirements: [String: UUID] = [:]
     private var expirations: [String: [String: Date]] = [:]
-    private var pendingRemoval: [String: Task<Void, Error>] = [:]
 
     init(disk: ImagePreviewDisk = ImagePreviewDisk(directory: ImagePreviewDisk.defaultDirectory())) { self.disk = disk }
-    func maintenance() async throws { try await disk.prune() }
+    func maintenance() { Task { [disk] in try? await disk.prune() } }
     func pause() { revision &+= 1; validated = [] }
     func forget(scope: String, id: String) {
+        admissionRevision &+= 1
         validated.remove(scope)
         if activeRead?.scope == scope && activeRead?.id == id { activeReadRemoved = true }
         pendingDeletedIDs[scope, default: []].insert(id)
         expirations[scope]?[id] = nil
-        let previous = pendingRemoval[scope]
-        pendingRemoval[scope] = Task {
-            _ = try? await previous?.value
-            try await disk.forget(scope, id)
-            pendingDeletedIDs[scope]?.remove(id)
-        }
+        Task { try? await flushRemovals(scope) }
     }
     func retire(scope: String) {
-        revision &+= 1; validated.remove(scope); pendingDeletedIDs[scope] = nil; expirations[scope] = nil
-        let previous = pendingRemoval[scope]
-        pendingRemoval[scope] = Task {
-            _ = try? await previous?.value
-            try await disk.retire(scope)
+        pause()
+        pendingRetirements[scope] = UUID()
+        expirations[scope] = nil
+        Task { try? await flushRemovals(scope) }
+    }
+    private func flushRemovals(_ scope: String) async throws {
+        try await removals.read {
+            // Do not admit disk bytes while a recall or connection retirement still needs cleanup.
+            while let retirement = pendingRetirements[scope] {
+                try await disk.retire(scope)
+                if pendingRetirements[scope] == retirement { pendingRetirements[scope] = nil }
+            }
+            while let ids = pendingDeletedIDs.removeValue(forKey: scope) {
+                do { try await disk.forget(scope, ids) }
+                catch {
+                    pendingDeletedIDs[scope, default: []].formUnion(ids)
+                    throw error
+                }
+            }
         }
     }
     private func check(_ ticket: UInt64, scope: String, id: String? = nil) throws {
@@ -171,13 +190,12 @@ nonisolated struct ImagePreviewDownload: Sendable {
             throw CancellationError()
         }
     }
-    private func reconcile(scope: String, ids extra: Set<String>,
-                           validate: @MainActor ([String]) async throws -> Set<String>) async throws -> Set<String> {
+    private func performReconciliation(scope: String, ids extra: Set<String>,
+                                       validate: @MainActor ([String]) async throws -> Set<String>) async throws -> Set<String> {
         let ticket = revision
-        let pending = pendingRemoval.removeValue(forKey: scope)
-        try await pending?.value
-        for id in pendingDeletedIDs[scope, default: []] { try await disk.forget(scope, id) }
-        pendingDeletedIDs[scope] = nil
+        let admission = admissionRevision
+        validated.remove(scope)
+        try await flushRemovals(scope)
         let now = await disk.currentDate()
         let expired = Set(expirations[scope, default: [:]].filter { $0.value <= now }.keys)
         let ids = (try await disk.ids(scope)).union(extra)
@@ -191,42 +209,58 @@ nonisolated struct ImagePreviewDownload: Sendable {
             try check(ticket, scope: scope)
         }
         try check(ticket, scope: scope)
-        for id in ids.subtracting(valid).union(expired) {
-            try await disk.forget(scope, id)
-            expirations[scope]?[id] = nil
+        let missing = ids.subtracting(valid)
+        if let activeRead, activeRead.scope == scope, missing.contains(activeRead.id) {
+            activeReadRemoved = true
         }
+        let removed = missing.union(expired)
+        if !removed.isEmpty { pendingDeletedIDs[scope, default: []].formUnion(removed) }
+        // Server-confirmed invalidations still apply to memory if disk cleanup must be retried.
+        let cleaned = (try? await flushRemovals(scope)) != nil
         try check(ticket, scope: scope)
-        expirations[scope] = expirations[scope, default: [:]].filter { ids.contains($0.key) }
-        validated.insert(scope)
-        return ids.subtracting(valid).union(expired)
+        expirations[scope] = expirations[scope, default: [:]].filter { ids.contains($0.key) && !removed.contains($0.key) }
+        if cleaned, admission == admissionRevision { validated.insert(scope) }
+        return removed
     }
     func reconcile(scope: String, ids: Set<String>, force: Bool,
                    validate: @escaping @MainActor ([String]) async throws -> Set<String>) async throws -> Set<String> {
-        try await lane.read {
-            if force || !validated.contains(scope) { return try await reconcile(scope: scope, ids: ids, validate: validate) }
-            return []
+        try await validation.read {
+            guard force || !validated.contains(scope) else { return [] }
+            var inventory = ids
+            if let activeRead, activeRead.scope == scope, !activeReadRemoved { inventory.insert(activeRead.id) }
+            return try await performReconciliation(scope: scope, ids: inventory, validate: validate)
         }
     }
     func load(scope: String, id: String, validate: @escaping @MainActor ([String]) async throws -> Set<String>,
               fetch: @escaping @MainActor () async throws -> ImagePreviewDownload) async throws -> Data {
-        try await lane.read {
-            if !validated.contains(scope) { _ = try await reconcile(scope: scope, ids: [], validate: validate) }
+        try await reads.read {
             let ticket = revision
             activeRead = (scope, id); activeReadRemoved = false
             defer { activeRead = nil; activeReadRemoved = false }
-            try check(ticket, scope: scope, id: id)
-            if let data = try await disk.read(scope, id) {
+            let cached: Data? = try await validation.read {
                 try check(ticket, scope: scope, id: id)
-                expirations[scope, default: [:]][id] = try await disk.expires(scope, id)
+                if !validated.contains(scope) {
+                    _ = try await performReconciliation(scope: scope, ids: [], validate: validate)
+                }
                 try check(ticket, scope: scope, id: id)
+                guard validated.contains(scope) else { throw CancellationError() }
+                guard let data = try await disk.read(scope, id),
+                      let expires = try await disk.expires(scope, id) else { return nil }
+                try check(ticket, scope: scope, id: id)
+                expirations[scope, default: [:]][id] = expires
                 return data
             }
+            if let cached { return cached }
             let preview = try await fetch()
             try check(ticket, scope: scope, id: id)
-            try await disk.write(scope, id, data: preview.data, expires: preview.expires)
+            do {
+                try await disk.write(scope, id, data: preview.data, expires: preview.expires)
+                try check(ticket, scope: scope, id: id)
+            } catch {
+                if (try? check(ticket, scope: scope, id: id)) == nil { forget(scope: scope, id: id) }
+                throw error
+            }
             expirations[scope, default: [:]][id] = preview.expires
-            do { try check(ticket, scope: scope, id: id) }
-            catch { try await disk.forget(scope, id); throw error }
             return preview.data
         }
     }

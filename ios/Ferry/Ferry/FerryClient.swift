@@ -98,10 +98,17 @@ struct FerryClient: FerryServicing {
     }
 
     let session: URLSession
+    let thumbnailSession: URLSession?
     let imagePreviews: ImagePreviewCache
     init(session: URLSession = .shared, imagePreviews: ImagePreviewCache? = nil) {
         self.session = session
         self.imagePreviews = imagePreviews ?? ImagePreviewCache()
+        let config = session.configuration
+        guard config.identifier == nil else { thumbnailSession = nil; return }
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        thumbnailSession = URLSession(configuration: config)
     }
 
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
@@ -115,7 +122,7 @@ struct FerryClient: FerryServicing {
     }
 
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
-        try await imagePreviews.maintenance()
+        imagePreviews.maintenance()
         let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/session"), token: token)
         let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
         var payload: SessionPayload = try decode(data, response, authenticated: true)

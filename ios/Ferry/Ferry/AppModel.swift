@@ -115,6 +115,7 @@ final class AppModel {
     private(set) var fullImages: [String: UIImage?] = [:]
     private var fullImageID: String?
     private var supportsImagePreviews = false
+    private var imageReconciliation: Task<Void, Never>?
     private var nextImageReconciliation: ContinuousClock.Instant?
     private var imageCacheOrder: [String] = []
     static let imageCacheBytes = 32 << 20
@@ -1589,7 +1590,6 @@ final class AppModel {
 
     func disconnect() {
         guard let endpoint else { phase = .setup; return }
-        if let token { client.retireImagePreviews(endpoint: endpoint, token: token) }
         let removalError: String?
         do {
             try credentials.removeToken(for: endpoint.origin)
@@ -1604,8 +1604,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         if !active {
-            client.pauseImagePreviews()
-            nextImageReconciliation = nil
+            pauseImagePreviews()
             fullImages = [:]
         }
         if !active { persistComposerDraft() }
@@ -1659,8 +1658,7 @@ final class AppModel {
         closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
         // Manual locking must invalidate the validated disk set even without a scene transition.
-        client.pauseImagePreviews()
-        nextImageReconciliation = nil
+        pauseImagePreviews()
         cancelServerChange()
         localLock.close()
         foregroundJobs.values.forEach { $0() }
@@ -1779,20 +1777,32 @@ final class AppModel {
         imageCacheOrder.removeAll(where: evicted.contains)
     }
 
-    private func reconcileImagePreviews(generation current: UUID, endpoint: ServerEndpoint, token: String) async throws {
-        guard supportsImagePreviews, nextImageReconciliation.map({ storageClock.now >= $0 }) ?? true else { return }
+    private func pauseImagePreviews() {
+        imageReconciliation?.cancel()
+        imageReconciliation = nil
+        nextImageReconciliation = nil
+        client.pauseImagePreviews()
+    }
+
+    private func reconcileImagePreviewsIfDue(generation current: UUID, endpoint: ServerEndpoint, token: String) {
+        guard supportsImagePreviews, imageReconciliation == nil,
+              nextImageReconciliation.map({ storageClock.now >= $0 }) ?? true else { return }
         let ids = Set(images.keys).union(fullImages.keys)
-        let removed = try await client.reconcileImagePreviews(endpoint: endpoint, token: token, ids: ids)
-        guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
-        for id in removed {
-            cancelImageRead(id); cancelImageRead("full:" + id)
-            images.removeValue(forKey: id)
-            // The open page has resolved as unavailable, rather than loading without a request.
-            if fullImageID == id { fullImages[id] = .some(.none) }
-            else { fullImages.removeValue(forKey: id) }
+        imageReconciliation = Task { [weak self, client] in
+            defer { if !Task.isCancelled { self?.imageReconciliation = nil } }
+            // A failed attempt leaves the disk cache unadmitted and is retried by the poll.
+            guard let removed = try? await client.reconcileImagePreviews(endpoint: endpoint, token: token, ids: ids),
+                  let self, current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
+            for id in removed {
+                cancelImageRead(id); cancelImageRead("full:" + id)
+                images.removeValue(forKey: id)
+                // The open page has resolved as unavailable, rather than loading without a request.
+                if fullImageID == id { fullImages[id] = .some(.none) }
+                else { fullImages.removeValue(forKey: id) }
+            }
+            imageCacheOrder.removeAll(where: removed.contains)
+            nextImageReconciliation = storageClock.now.advanced(by: .seconds(60))
         }
-        imageCacheOrder.removeAll(where: removed.contains)
-        nextImageReconciliation = storageClock.now.advanced(by: .seconds(60))
     }
 
     /// A disk-backed download remains alive only while the native exporter owns it.
@@ -2016,8 +2026,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?, retireDrafts: Bool = false) -> UUID {
-        client.pauseImagePreviews()
-        nextImageReconciliation = nil
+        pauseImagePreviews()
         supportsImagePreviews = false
         if retireDrafts, let previousEndpoint = self.endpoint, let previousToken = self.token {
             client.retireImagePreviews(endpoint: previousEndpoint, token: previousToken)
@@ -2153,8 +2162,8 @@ final class AppModel {
     private func refreshMessages(generation current: UUID) async -> Bool {
         refreshAgentIfDue()
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
+        reconcileImagePreviewsIfDue(generation: current, endpoint: endpoint, token: token)
         do {
-            try await reconcileImagePreviews(generation: current, endpoint: endpoint, token: token)
             if usesPagedHistory && timelineBefore == nil {
                 do {
                     let snapshot = try await client.history(endpoint: endpoint, token: token, favorites: false, before: 0)
@@ -2203,8 +2212,8 @@ final class AppModel {
         } catch let error as URLError where error.code == .cancelled {
             return false
         } catch {
-            client.pauseImagePreviews()
-            nextImageReconciliation = nil
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return false }
+            pauseImagePreviews()
             handle(error, generation: current)
         }
         return false

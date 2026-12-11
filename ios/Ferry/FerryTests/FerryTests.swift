@@ -1112,7 +1112,7 @@ final class FerryTests: XCTestCase {
         service.original = Self.onePixelPNG
         service.holdNextValidation = true
         let model = makeModel(client: service, credentials: MemoryCredentials())
-        defer { service.finishValidation(removed: []); model.setActive(false) }
+        defer { service.finishValidation(.success([])); model.setActive(false) }
         let startup = Task { await model.connect() }
         await waitUntil { service.validationWaiting }
         let message = try decodeImageMessage()
@@ -1120,8 +1120,9 @@ final class FerryTests: XCTestCase {
         XCTAssertNotNil(model.fullImages[message.id] ?? nil)
         XCTAssertEqual(service.originalReads, 1)
         // A persisted inventory may retire this ID while its explicitly opened original is loading.
-        service.finishValidation(removed: [message.id])
+        service.finishValidation(.success([message.id]))
         await startup.value
+        await waitUntil { model.fullImages[message.id] != nil && (model.fullImages[message.id] ?? nil) == nil }
         XCTAssertTrue(model.fullImages.keys.contains(message.id), "Retirement must resolve the page instead of leaving an idle spinner.")
         XCTAssertNil(model.fullImages[message.id] ?? nil)
         await model.loadFullImage(for: message)
@@ -1129,11 +1130,41 @@ final class FerryTests: XCTestCase {
         model.releaseFullImage(message.id)
     }
 
+    func testPreviewValidationFailureDoesNotStopNewMessagesOrRecalls() async throws {
+        let service = PreviewValidationService()
+        let first = try decodeMessage(kind: "text", text: "Before recall", file: "null")
+        let next = try decodeMessage(kind: "text", text: "New message", file: "null", id: "m2", sequence: 2)
+        service.feed = { _, _ in MessagesPage(messages: [first], nextCursor: 1) }
+        service.holdNextValidation = true
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        let startup = Task { await model.connect() }
+        defer { service.finishValidation(.success([])); model.setActive(false) }
+        await waitUntil { service.validationWaiting }
+        await waitUntil { model.messages == [first] }
+        XCTAssertTrue(service.validationWaiting)
+        XCTAssertEqual(model.messages, [first], "The feed must advance while validation is pending.")
+
+        service.feed = { after, recall in
+            MessagesPage(messages: after < 2 ? [next] : [], nextCursor: 2,
+                         retractedIDs: recall == 0 ? [first.id] : [], nextRetractionCursor: 1)
+        }
+        let failure = URLError(.timedOut)
+        service.validationError = failure
+        service.finishValidation(.failure(failure))
+        await startup.value
+        await waitUntil(timeout: .seconds(4)) { service.reconciliations >= 2 && model.messages == [next] }
+        XCTAssertGreaterThanOrEqual(service.reconciliations, 2)
+        XCTAssertEqual(model.messages, [next])
+        XCTAssertEqual(model.phase, .connected)
+        XCTAssertNil(model.statusMessage)
+    }
+
     func testManualLockInvalidatesImagePreviewValidationBeforeUnlock() async throws {
         let service = PreviewValidationService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
         await model.connect()
         defer { model.setActive(false) }
+        await waitUntil { service.reconciliations == 1 }
         XCTAssertEqual(service.reconciliations, 1)
         try await model.localLock.configure(current: "", replacement: "local password")
         let beforeLock = service.pauses
@@ -1142,6 +1173,7 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(service.pauses, beforeLock + 1)
         try await model.localLock.unlock("local password")
         await model.resumeAfterUnlock()
+        await waitUntil { service.reconciliations == 2 }
         XCTAssertEqual(service.reconciliations, 2, "Unlocking must not wait for the old one-minute validation budget.")
     }
 
@@ -1439,9 +1471,9 @@ final class FerryTests: XCTestCase {
         return model
     }
 
-    private func decodeMessage(kind: String, text: String, file: String) throws -> MessagePayload {
+    private func decodeMessage(kind: String, text: String, file: String, id: String = "m1", sequence: Int = 1) throws -> MessagePayload {
         let data = Data("""
-        {"id":"m1","sequence":1,"kind":"\(kind)","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z","text":"\(text)","file":\(file)}
+        {"id":"\(id)","sequence":\(sequence),"kind":"\(kind)","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z","text":"\(text)","file":\(file)}
         """.utf8)
         return try JSONDecoder().decode(MessagePayload.self, from: data)
     }
@@ -1541,6 +1573,8 @@ private final class PreviewValidationService: FerryServicing {
     var original: Data?
     var originalReads = 0
     var holdNextValidation = false
+    var validationError: (any Error)?
+    var feed: ((Int64, Int64) -> MessagesPage)?
     var validationWaiting: Bool { heldValidation != nil }
     private var heldValidation: CheckedContinuation<Set<String>, Error>?
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
@@ -1559,10 +1593,11 @@ private final class PreviewValidationService: FerryServicing {
             holdNextValidation = false
             return try await withCheckedThrowingContinuation { heldValidation = $0 }
         }
+        if let validationError { throw validationError }
         return []
     }
-    func finishValidation(removed: Set<String>) {
-        heldValidation?.resume(returning: removed); heldValidation = nil
+    func finishValidation(_ result: Result<Set<String>, Error>) {
+        heldValidation?.resume(with: result); heldValidation = nil
     }
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         originalReads += 1
@@ -1570,7 +1605,7 @@ private final class PreviewValidationService: FerryServicing {
         return original
     }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
-        MessagesPage(messages: [], nextCursor: after)
+        feed?(after, afterRetraction) ?? MessagesPage(messages: [], nextCursor: after)
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
         throw FerryClient.ClientError.invalidResponse

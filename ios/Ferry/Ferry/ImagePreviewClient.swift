@@ -7,8 +7,9 @@ extension FerryClient {
         let scope = ImagePreviewDisk.scope(origin: endpoint.origin, token: token)
         return try await imagePreviews.load(scope: scope, id: message.id,
             validate: { ids in try await validateImagePreviews(endpoint: endpoint, token: token, ids: ids) }) {
+                guard let thumbnailSession else { throw ClientError.invalidResponse }
                 let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/files/\(message.id)/thumbnail"), token: token)
-                return try await Self.fetchThumbnail(request, session: session)
+                return try await Self.fetchThumbnail(request, session: thumbnailSession)
             }
     }
 
@@ -48,12 +49,7 @@ extension FerryClient {
 
     /// Stream a bounded response without letting URLSession's HTTP cache retain private image bytes.
     @concurrent private static func fetchThumbnail(_ request: URLRequest, session: URLSession) async throws -> ImagePreviewDownload {
-        let config = session.configuration
-        guard config.identifier == nil else { throw ClientError.invalidResponse }
-        config.urlCache = nil; config.urlCredentialStorage = nil; config.httpCookieStorage = nil
-        let transport = URLSession(configuration: config)
-        defer { transport.invalidateAndCancel() }
-        let (bytes, response) = try await transport.bytes(for: request, delegate: NoTransferRedirect())
+        let (bytes, response) = try await session.bytes(for: request, delegate: NoTransferRedirect())
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, http.url == request.url,
               http.expectedContentLength <= Int64(ImagePreviewDisk.maximumEntry) else { throw ClientError.invalidResponse }

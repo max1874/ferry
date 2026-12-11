@@ -61,6 +61,10 @@ class ImagePreviewCacheTest {
             val held = CompletableDeferred<ImagePreviewBytes>()
             val request = async { cache.load(scope, id(1), { it.toSet() }) { held.await() } }
             runCurrent()
+            val reconciliation = async { cache.reconcile(scope, emptySet(), { it.toSet() }, force = true) }
+            runCurrent()
+            assertTrue("Reconciliation must run while the thumbnail response is held.", reconciliation.isCompleted)
+            assertTrue(reconciliation.await().isEmpty())
             cache.forget(scope, id(1))
             held.complete(ImagePreviewBytes(bytes, 120))
             val failure = runCatching { request.await() }.exceptionOrNull()
