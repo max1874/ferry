@@ -1,6 +1,8 @@
 // One action scope per mounted list. An original can be rendered in more than
 // one list; membership in the initiating view, not batch_id alone, grants scope.
-function createGroupActions(list) {
+function createGroupActions(list, {
+  location = article => article, articles = root => root.querySelectorAll('article.message'),
+} = {}) {
   let feedback, manualTicket, busy = false, visit = new AbortController();
   function reset() {
     visit.abort(); visit = new AbortController();
@@ -11,7 +13,7 @@ function createGroupActions(list) {
     const session = authController.signal, opened = visit, batch = line.dataset.batchId;
     const current = () => opened === visit && !session.aborted && localGate.open && !list.closest('[hidden]');
     const items = Array.from(rows, ({message, article}) => ({id: message.id, name: message.file.name, article, before: favorites.version(message.id)}));
-    const live = item => list.contains(item.article) && !retracted.has(item.id);
+    const live = item => list.contains(location(item.article)) && !retracted.has(item.id);
     const allStarred = items.every(item => item.before?.favorite);
     const ids = items.map(item => item.id);
     const valid = ids.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) && new Set(ids).size === ids.length;
@@ -94,8 +96,8 @@ function createGroupActions(list) {
         const eligible = () => surface && confirmationScope(list) === surface && current() && !busy && feedback === previousFeedback &&
           !(list === messagesElement && selectingMessages);
         const sameTargets = () => frozen.every(item => live(item) && (deleting || favorites.version(item.id) === item.before)) &&
-          (retryButton ? retryButton.isConnected : list.contains(line) && line.querySelectorAll('article.message').length === items.length &&
-            items.every(item => line.contains(item.article)));
+          (retryButton ? retryButton.isConnected : list.contains(line) && articles(line).length === items.length &&
+            items.every(item => line.contains(location(item.article))));
         if (!eligible() || !sameTargets()) return;
         const accepted = await requestConfirmation({title: deleting ? 'Delete group files?' : 'Remove group favorites?',
           message: deleting ? `This removes ${scope} in this group from all devices. Copies, downloads and backups outside Ferry will remain.` :

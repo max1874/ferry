@@ -25,7 +25,7 @@ sealed interface LastSeen {
 }
 data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
 class DevicePhoto(val bytes: ByteArray, val revision: String?)
-data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false, val previewDismissal: Boolean = false, val textHistory: Boolean = false, val messageForward: Boolean = false, val imageLimit: Boolean = false)
+data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false, val previewDismissal: Boolean = false, val textHistory: Boolean = false, val messageForward: Boolean = false, val imageLimit: Boolean = false, val imagePreviews: Boolean = false)
 
 data class FerryFile(
     val name: String,

@@ -26,6 +26,7 @@
     <script src="/agent-rich.js" defer></script>
     <script src="/agent-progress.js" defer></script>
     <script src="/preview-bytes.js" defer></script>
+    <script src="/image-cache.js" defer></script>
     <script src="/file-limit.js" defer></script>
     <script src="/file-limit-settings.js" defer></script>
     <script src="/image-limit.js" defer></script>
@@ -52,6 +53,7 @@
   <script src="/message-results.js" defer></script>
   <script src="/favorites.js" defer></script>
   <script src="/message-context.js" defer></script>
+  <script src="/image-zoom.js" defer></script>
   <script src="/image-gallery.js" defer></script>
   <script src="/search.js" defer></script>
   <script src="/timeline-pager.js" defer></script>
@@ -74,6 +76,7 @@
     <script src="/timeline-interactions.js" defer></script>
     <script src="/local-ai.js" defer></script>
     <script src="/selection-actions.js" defer></script>
+    <script src="/timeline-virtualizer.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/composer-layout.js" defer></script>
   </head>
@@ -396,14 +399,14 @@
         <form class="composer is-stacked" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="message-editor-template">
       <form class="message-editor" aria-label="Edit posted text">
-        <label>Edit message<textarea class="edit-text" rows="4" aria-label="Edited text" spellcheck="true"></textarea></label>
+        <label>Edit message<textarea class="edit-text" rows="7" aria-label="Edited text" spellcheck="true"></textarea></label>
         <div class="edit-previews" aria-label="Message previews"></div>
         <div class="edit-history-host"></div>
         <div class="edit-latest" hidden><strong>Latest posted text</strong><p></p></div>
         <p class="edit-status" role="status"></p>
         <div class="edit-buttons">
           <button class="secondary edit-rebase" type="button" hidden>Use this version</button>
-          <button class="secondary edit-save" type="submit">Save</button>
+          <button class="secondary edit-save" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">Save</button>
           <button class="secondary edit-cancel" type="button">Cancel</button>
         </div>
       </form>
@@ -554,7 +557,7 @@
             <div class="export-band">
               <fieldset id="export-individual">
                 <legend><h3 id="export-list-title" tabindex="-1">Individual downloads</h3></legend>
-                <p>Hover over an image to preview it. Choose a file to download it.</p>
+                <p>Choose a file to download the original.</p>
                 <div id="export-transcript-row"></div>
                 <nav id="export-pager" aria-label="Attachment pages" hidden>
                   <button class="secondary" id="export-prev" type="button" aria-controls="export-files">Previous</button>

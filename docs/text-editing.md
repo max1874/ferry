@@ -20,7 +20,19 @@ Dismissal belongs to the shared message and its exact original URL token. Once s
 
 **Decided (Xalalau, 2026-12-05)**: give posted-text editing three times its previous visible-height allowance. Web keeps its native vertical resize handle and raises the ceiling from 50vh to 150vh. Android grows through up to 18 lines instead of six, inside the existing scrollable dialog. iOS adds an accessible height slider from 220 to 660 points. Enlarging the field changes only the local editing view; publishing still requires Save, and Cancel keeps the posted message.
 
-Acceptance: enlarge a multiline draft beyond the previous allowance, reach Save and Cancel through the page/dialog scroll, and confirm resizing preserves both the draft and conflict review.
+**Decided (Xalalau, 2026-12-10)**: Web opens the posted-message editor at seven text rows, three more than its previous four, while keeping the same resize handle and 150vh maximum. **Assessed**: Android already grows with multiline text through 18 lines in a scrollable dialog, and iOS starts at 220 points with its 660-point height control. Retain those native defaults: forcing another three empty lines would reduce the space available to the keyboard and actions without giving either editor a new capability. This is a source-level usability assessment, not real-device acceptance.
+
+Acceptance: the Web editor starts at seven rows; Save and Cancel stay reachable on a narrow viewport. Enlarge a multiline draft beyond the previous allowance and confirm resizing preserves both the draft and conflict review.
+
+## Web editing shortcuts
+
+**Decided (Xalalau, 2026-12-10)**: press **↑** in a completely empty composer to edit the most recent available text sent by this device in the current timeline. Files and other devices' messages are skipped. The lookup includes messages outside the mounted history window and focuses the editor without sending or changing the composer draft. An empty result reports that this device has no editable message in this timeline. The ordinary Edit action still works on any editable text.
+
+A current server is read newest first, in bounded pages. An editing-capable older server uses independent forward pages; neither lookup advances the timeline's live cursors. Typing, moving focus, leaving the view, hiding or locking the app, or changing session invalidates an unfinished lookup. Only the selected original is mounted, so the lookup does not keep the rest of history in memory.
+
+**Ctrl+Enter** (or **⌘+Enter**) in the editor uses the same Save action and version comparison as the button. **Esc** still cancels. Keyboard saving cannot bypass invalid/unchanged text, an in-flight save, or explicit conflict review. Composition and repeated keydown events do not start either shortcut. Closing an editor opened with ↑ returns focus to the composer; editors opened through a message action retain their existing focus return.
+
+Acceptance: exercise an own message older than 50 peer messages in a named timeline, a newer own file, an empty-own timeline, whitespace in the composer, IME, held keys, typing while a lookup is pending, a duplicate save attempt and a concurrent edit requiring review. Confirm that Ctrl+Enter commits one version and Esc publishes none.
 
 ## Read and restore edit history
 

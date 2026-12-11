@@ -48,11 +48,12 @@ enum SenderRuns {
     static func photoKey(device: String, revision: String) -> String { device + ":" + revision }
 }
 
-/// The run start's photo (or fallback) and name. Hidden from assistive technology: the metadata line names the sender.
+/// The run start's shared photo opens independently; its label duplicates message metadata.
 struct SenderMark: View {
     let model: AppModel
     let message: MessagePayload
     let active: Bool
+    @State private var showingPhoto = false
 
     static let avatar: CGFloat = 28
     /// The column the photo occupies beside every bubble of a sender row.
@@ -70,7 +71,16 @@ struct SenderMark: View {
         HStack(spacing: 8) {
             if mine { Spacer(minLength: 0); label(name); avatar(name) } else { avatar(name); label(name); Spacer(minLength: 0) }
         }
-        .accessibilityHidden(true)
+        .fullScreenCover(isPresented: $showingPhoto) {
+            if let image = model.senderPhoto(for: message) {
+                ProfilePhotoViewer(image: image, name: name) { showingPhoto = false }
+            } else {
+                Color.clear.onAppear { showingPhoto = false }
+            }
+        }
+        .onChange(of: key) { _, _ in showingPhoto = false }
+        .onChange(of: active) { _, value in if !value { showingPhoto = false } }
+        .onChange(of: model.localLock.locked) { _, value in if value { showingPhoto = false } }
         .task(id: active ? key : nil) {
             guard active, let key, let device = message.senderID, let revision else { return }
             await model.loadSenderPhoto(for: message)
@@ -78,12 +88,21 @@ struct SenderMark: View {
     }
 
     private func label(_ name: String) -> some View {
-        Text(verbatim: name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+        Text(verbatim: name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1).accessibilityHidden(true)
     }
 
-    private func avatar(_ name: String) -> some View {
-        let image = model.senderPhoto(for: message)
-        return Circle().fill(.quaternary).frame(width: Self.avatar, height: Self.avatar)
+    @ViewBuilder private func avatar(_ name: String) -> some View {
+        if let image = model.senderPhoto(for: message) {
+            Button { showingPhoto = true } label: { avatarImage(name, image: image) }
+                .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "View profile photo of " + name))
+                .disabled(!active || model.localLock.locked)
+        } else {
+            avatarImage(name, image: nil).accessibilityHidden(true)
+        }
+    }
+
+    private func avatarImage(_ name: String, image: UIImage?) -> some View {
+        Circle().fill(.quaternary).frame(width: Self.avatar, height: Self.avatar)
             .overlay {
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
                 else if message.agent {

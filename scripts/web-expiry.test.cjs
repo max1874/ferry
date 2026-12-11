@@ -189,13 +189,21 @@ test('composer timer: menu, Custom and Change default dialogs, wire fields and r
 
 test('expiry badge in Search, Favorites and filter results; one shared minute ticker repaints every badge', async t => {
   const {page, errors} = await startFixture(t, null, null, {contextOptions: {reducedMotion: 'reduce', locale: 'en-US'}});
-  // Count the app's intervals and keep the 60 s one callable.
+  // Record callbacks so the lazily created expiry ticker is distinct from
+  // unrelated startup intervals, such as persistent image-cache validation.
   await page.context().addInitScript(() => {
     const set = window.setInterval; window.__intervals = [];
-    window.setInterval = (fn, ms, ...args) => { window.__intervals.push(ms); if (ms === 60000) window.__tick = fn; return set(fn, ms, ...args); };
+    window.setInterval = (fn, ms, ...args) => { window.__intervals.push({fn, ms}); return set(fn, ms, ...args); };
   });
-  await page.reload(); await page.locator('#composer').waitFor();
+  await page.reload(); await page.locator('#composer-controls:enabled').waitFor({state: 'attached'});
+  const baseline = await page.evaluate(() => window.__intervals.length);
+  const expiryTickerCount = () => page.evaluate(start => window.__intervals.slice(start).filter(timer => timer.ms === 60000).length, baseline);
   await choose(page, '1 day'); await sendText(page, 'needle expiring');
+  await article(page, 'needle expiring').locator('.expiry-badge').waitFor();
+  assert.equal(await expiryTickerCount(), 1, 'The first expiry badge starts one shared minute ticker');
+  await page.evaluate(start => {
+    window.__expiryTick = window.__intervals.slice(start).find(timer => timer.ms === 60000).fn;
+  }, baseline);
   await choose(page, '1 day');
   await page.locator('#file').setInputFiles([txt('needle.txt')]); await page.locator('#send').click();
   await article(page, 'needle.txt').locator('.expiry-badge').waitFor();
@@ -214,15 +222,15 @@ test('expiry badge in Search, Favorites and filter results; one shared minute ti
   assert.match(await filtered.getAttribute('title'), /^Expires at /);
 
   // Advance the clock 23 h 30 min 10 s: the one ticker repaints the filter result and the hidden chat rows alike.
-  assert.equal((await page.evaluate(() => window.__intervals)).filter(ms => ms === 60000).length, 1);
-  const advance = ms => page.evaluate(ms => { const now = Date.now; Date.now = () => now() + ms; window.__tick(); }, ms);
+  assert.equal(await expiryTickerCount(), 1, 'Extra badges and views share the original expiry ticker');
+  const advance = ms => page.evaluate(ms => { const now = Date.now; Date.now = () => now() + ms; window.__expiryTick(); }, ms);
   await advance(84610000);
   assert.equal(await left.innerText(), '29m');
   const chat = await page.locator('#messages .expiry-left').evaluateAll(es => es.map(e => e.textContent));
   assert.deepEqual(chat, ['29m', '29m']);
   await advance(1800000);
   assert.equal(await left.innerText(), '<1m', 'Past due stays until the server recalls it');
-  assert.equal((await page.evaluate(() => window.__intervals)).filter(ms => ms === 60000).length, 1);
+  assert.equal(await expiryTickerCount(), 1, 'Repainting does not schedule another expiry ticker');
 
   // At 320px the set timer keeps its duration as a corner badge and the field stays usable.
   { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value=""]').click(); await page.keyboard.press('Escape'); }

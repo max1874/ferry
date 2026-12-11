@@ -44,7 +44,10 @@ function attachTagPills(head, message) {
   messageTags.paint(pills);
 }
 
-function createTags({session, request, lostSession, room, refreshRooms, recalled, messagesElement, openPage, changed, filterChanged, busyChanged = () => {}}) {
+function createTags({
+  session, request, lostSession, room, refreshRooms, recalled, messagesElement, openPage, changed, filterChanged,
+  busyChanged = () => {}, articles = root => root.querySelectorAll('article.message'), location = article => article,
+}) {
   const $ = id => document.getElementById(id);
   const page = $('tags-page'), button = $('tags-button'), subtitle = $('tags-subtitle'), pageStatus = $('tags-status');
   const retry = $('tags-retry'), empty = $('tags-empty'), addButton = $('tag-add'), copyButton = $('tag-copy'), copyNote = $('tag-copy-note');
@@ -163,7 +166,8 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     container.title = label;
   }
   function paint(container) { render(container, known(idsOf(container.dataset.tagsFor, container.rowTags))); }
-  // A group header shows the union of the members mounted in this view.
+  // A group header shows the union of the originals represented in this view,
+  // including virtualized cells. It never expands a Search/Favorites result.
   function paintGroup(line) {
     const summary = line.querySelector(':scope > summary'), meta = summary?.querySelector(':scope > .batch-meta');
     if (!meta) return;
@@ -172,21 +176,23 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     if (line.classList.contains('is-current-device')) { if (pills.nextElementSibling !== meta) meta.before(pills); }
     else if (meta.nextElementSibling !== pills) meta.after(pills);
     const ids = new Set();
-    for (const article of line.querySelectorAll('article.message')) for (const id of idsFor(article)) ids.add(id);
+    for (const article of articles(line)) for (const id of idsFor(article)) ids.add(id);
     render(pills, known([...ids]));
   }
   function repaint(id) {
     const lines = new Set();
-    for (const container of document.querySelectorAll(`.message-tags[data-tags-for="${CSS.escape(id)}"]`)) {
-      paint(container);
-      const line = container.closest('details.file-batch');
+    for (const article of articles(document)) {
+      if (article.dataset.messageId !== id) continue;
+      const container = pillsOf(article);
+      if (container) paint(container);
+      const line = location(article).closest('details.file-batch');
       if (line) lines.add(line);
     }
     for (const line of lines) paintGroup(line);
     for (const menu of menus) updateMenu(menu);
   }
   function paintAll() {
-    for (const container of document.querySelectorAll('.message-tags[data-tags-for]')) paint(container);
+    for (const article of articles(document)) { const container = pillsOf(article); if (container) paint(container); }
     for (const line of document.querySelectorAll('details.file-batch')) paintGroup(line);
   }
 
@@ -195,7 +201,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     const prior = states.get(c.id);
     if (prior && prior.sequence >= c.sequence) return;
     states.set(c.id, {tags: c.tags, sequence: c.sequence});
-    for (const note of document.querySelectorAll(`article[data-message-id="${CSS.escape(c.id)}"] > .tag-error`)) note.remove();
+    for (const article of articles(document)) if (article.dataset.messageId === c.id) article.querySelector(':scope > .tag-error')?.remove();
     repaint(c.id);
     changed(c.id, c.tags);
   }
@@ -276,7 +282,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     });
     return trigger;
   }
-  function liveTargets(menu) { return menu.targets().filter(target => !recalled.has(target.id) && target.article.isConnected); }
+  function liveTargets(menu) { return menu.targets().filter(target => !recalled.has(target.id) && location(target.article)?.isConnected); }
   function openMenu(trigger, targets, current, report, explicit) {
     const popup = trigger.closest('.message-actions');
     if (!popup) return;
@@ -699,7 +705,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     states.clear(); pending.clear(); asked.clear(); unknown.clear();
     for (const menu of [...menus]) leave(menu, false);
     closeEditor(); closeCopy();
-    for (const note of document.querySelectorAll('.tag-error')) note.remove();
+    for (const article of articles(document)) for (const note of article.querySelectorAll(':scope > .tag-error')) note.remove();
     // A hidden page is not repainted: take the old session's rows and messages off it now.
     for (const list of page.querySelectorAll('.tag-list')) list.replaceChildren();
     sharedSection.hidden = localSection.hidden = empty.hidden = retry.hidden = true;

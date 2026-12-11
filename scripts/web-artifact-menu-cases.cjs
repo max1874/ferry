@@ -9,7 +9,8 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   const {page,peer,id,root,origin,device,claim,result,artifactResult,post,errors} = await enable(t,true);
   await page.setViewportSize({width:390,height:780}); await page.locator('#timeline-switcher').waitFor();
   await sendTurn(page,root,'Two small fixture files, please.'); const leased = await claim();
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=','base64');
+  // The server validates PNG chunk checksums before generating the thumbnail.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64');
   const keys = label => [[{text:label,prompt:`Private follow-up: ${label}`}]];
   const {message_id} = await artifactResult(leased,[{name:'fixture.png',type:'image/png',bytes:png},
     {name:'sibling.txt',type:'text/plain',bytes:'sibling'}],keys('Original choice'));
@@ -17,11 +18,16 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   const choice = name => file.getByRole('button',{name,exact:true});
   const sent = []; page.on('request',r=>{if(r.method()==='POST' && new URL(r.url()).pathname===root+'/interactions') sent.push(r.postDataJSON());});
   await choice('Original choice').waitFor(); const stale = await choice('Original choice').elementHandle();
-  const batch = page.locator('#messages details.file-batch').filter({has:page.locator(tile)});
+  // The collapsed image row may be virtualized; its canonical group remains.
+  const batchID = await page.locator('#messages details.file-batch').filter({has:page.locator(tile)}).getAttribute('data-batch-id');
+  assert.match(batchID,/^[a-f0-9]{32}$/);
+  const batch = page.locator(`#messages details.file-batch[data-batch-id="${batchID}"]`);
   assert.equal(await batch.locator('article').count(),2); assert.equal(await batch.locator('.reply-keyboard').count(),1);
   assert.ok(await file.locator('.message-head > span:not(.message-source-icon)').filter({hasText:'Agent'}).isVisible());
-  await batch.locator('summary').click(); assert.ok(await choice('Original choice').isHidden()); await stale.evaluate(b=>b.click());
-  await batch.locator('summary').click(); await page.locator('#text').fill('local draft'); assert.ok(await choice('Original choice').isDisabled());
+  await batch.locator('summary').click(); assert.equal(await batch.evaluate(group => group.open),false);
+  assert.ok(await choice('Original choice').isHidden()); await stale.evaluate(b=>b.click());
+  await batch.locator('summary').click(); await choice('Original choice').waitFor();
+  await page.locator('#text').fill('local draft'); assert.ok(await choice('Original choice').isDisabled());
   await page.locator('#text').fill('');
 
   // Reparent the row, then replace its image body via the actual preferences.
@@ -29,7 +35,9 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   await page.locator('#timeline-button').click(); assert.equal(await batch.count(),0); await choice('Original choice').waitFor();
   const downloading = page.waitForEvent('download'); await file.locator('.file-card').click();
   const downloaded = await downloading; assert.equal(downloaded.suggestedFilename(),'fixture.png'); assert.deepEqual(await readFile(await downloaded.path()),png);
-  await file.getByRole('button',{name:'Preview image'}).click(); await file.locator('.message-image:not(.is-loading) img').waitFor();
+  await file.getByRole('button',{name:'Preview image'}).click();
+  const preview = file.locator('.message-image:not(.is-loading) img'); await preview.waitFor();
+  assert.deepEqual(await preview.evaluate(image => [image.naturalWidth,image.naturalHeight]),[1,1]);
   assert.ok(await choice('Original choice').isVisible());
   await page.locator('#settings-button').click(); await page.locator('#group-files').check(); await page.locator('#timeline-button').click();
   await batch.locator('.batch-photos .reply-keyboard').waitFor();
