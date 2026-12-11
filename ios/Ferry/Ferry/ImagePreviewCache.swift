@@ -239,7 +239,8 @@ nonisolated struct ImagePreviewDownload: Sendable {
             defer { activeRead = nil; activeReadRemoved = false }
             let cached: Data? = try await validation.read {
                 try check(ticket, scope: scope, id: id)
-                if !validated.contains(scope) {
+                // A recall elsewhere during validation withholds admission; validate once more.
+                for _ in 0..<2 where !validated.contains(scope) {
                     _ = try await performReconciliation(scope: scope, ids: [], validate: validate)
                 }
                 try check(ticket, scope: scope, id: id)

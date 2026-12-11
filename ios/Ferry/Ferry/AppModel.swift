@@ -116,6 +116,7 @@ final class AppModel {
     private var fullImageID: String?
     private var supportsImagePreviews = false
     private var imageReconciliation: Task<Void, Never>?
+    private var imageValidationFailed = false
     private var nextImageReconciliation: ContinuousClock.Instant?
     private var imageCacheOrder: [String] = []
     static let imageCacheBytes = 32 << 20
@@ -1798,9 +1799,17 @@ final class AppModel {
         let ids = Set(images.keys).union(fullImages.keys)
         imageReconciliation = Task { [weak self, client] in
             defer { if !Task.isCancelled { self?.imageReconciliation = nil } }
+            let removed = try? await client.reconcileImagePreviews(endpoint: endpoint, token: token, ids: ids)
+            guard let self, current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
             // A failed attempt leaves the disk cache unadmitted and is retried by the poll.
-            guard let removed = try? await client.reconcileImagePreviews(endpoint: endpoint, token: token, ids: ids),
-                  let self, current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
+            guard let removed else { imageValidationFailed = true; return }
+            if imageValidationFailed {
+                // Images that failed while validation was unavailable load again.
+                let failed = Set(images.filter { $0.value == nil }.keys)
+                failed.forEach { images.removeValue(forKey: $0) }
+                imageCacheOrder.removeAll(where: failed.contains)
+                imageValidationFailed = false
+            }
             for id in removed {
                 cancelImageRead(id); cancelImageRead("full:" + id)
                 images.removeValue(forKey: id)

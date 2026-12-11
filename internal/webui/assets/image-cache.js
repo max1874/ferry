@@ -218,7 +218,7 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
       return remember(record);
     });
   }
-  return {connect, pause, retire, reconcile, read, forget, get capable() { return capable; }};
+  return {connect, pause, retire, reconcile, read, forget, retired: id => dead.has(id), get capable() { return capable; }};
 }
 
 function createImagePreviewStorage() {

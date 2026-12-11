@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -122,7 +123,7 @@ internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher:
     private val reads = Mutex()
     private val validation = Mutex()
     private val diskAccess = Mutex()
-    private val cleanup = CoroutineScope(dispatcher)
+    private val cleanup = CoroutineScope(SupervisorJob() + dispatcher)
     private var revision = 0L
     private var admissionRevision = 0L
     private val validated = mutableSetOf<String>()
@@ -238,7 +239,8 @@ internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher:
         try {
             val cached = validation.withLock {
                 check(ticket, scope, id)
-                if (!ready(scope)) performReconciliation(scope, emptySet(), validate)
+                // A recall elsewhere during validation withholds admission; validate once more.
+                repeat(2) { if (!ready(scope)) performReconciliation(scope, emptySet(), validate) }
                 diskAccess.withLock diskRead@ {
                     check(ticket, scope, id)
                     if (!ready(scope)) throw IllegalStateException("Image previews could not be validated.")

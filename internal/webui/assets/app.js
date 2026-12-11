@@ -109,6 +109,7 @@ const imagePreviewCache = createImagePreviewCache({
   expired: ids => retirePreviews(ids),
   report: text => setAttachmentError(text),
 });
+// An invalidated figure then falls back to a file card in its load; an expired one reloads.
 function retirePreviews(ids) {
   const retired = new Set(ids);
   for (const figure of Array.from(messageImages.keys())) {
@@ -2112,6 +2113,7 @@ async function loadMessageImage(figure) {
       figure.classList.remove("is-loading"); figure.removeAttribute("aria-busy");
     });
   } catch (error) {
+    if (imagePreviewCache.retired(message.id)) return fallBackToFileCard(figure, message);
     // A reconnect aborts every request in flight; the image loads again once
     // it is on screen under the new connection.
     if (!timedOut && (generation !== authGeneration || request.signal.aborted || error.name === "AbortError")) {

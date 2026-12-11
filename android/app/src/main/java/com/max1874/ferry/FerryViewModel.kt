@@ -267,6 +267,7 @@ class FerryViewModel(
     private var imageLane = ImageReadLane()
     private val shownImages = mutableMapOf<String, Int>()
     private var imageReconciliation: Job? = null
+    private var imageValidationFailed = false
     private var nextImageReconciliation = 0L
     private val imageJobs = mutableMapOf<String, Job>()
     private var photoTicket: String? = null
@@ -1563,16 +1564,20 @@ class FerryViewModel(
                     imageJobs.remove(id)?.cancel(); imageJobs.remove("full:$id")?.cancel()
                     loadingImages.remove(id); loadingImages.remove("full:$id")
                 }
+                // Images that failed while validation was unavailable load again.
+                val failed = if (imageValidationFailed) state.value.images.filterValues { it == null }.keys else emptySet()
+                imageValidationFailed = false
                 mutableState.update { state ->
                     val full = state.fullImages - removed
                     val unavailable = galleryImages.firstOrNull()?.takeIf { it in removed }
                     // Keep a resolved failure for the open page: no image remains and no request is pending.
-                    state.copy(images = state.images - removed,
+                    state.copy(images = state.images - removed - failed,
                         fullImages = if (unavailable != null) full + (unavailable to null) else full)
                 }
                 nextImageReconciliation = elapsedMillis() + 60_000L
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Failed validation leaves disk bytes unadmitted. The feed stays live and can retry it.
+                if (error !is CancellationException) imageValidationFailed = true
             } finally {
                 if (imageReconciliation === currentCoroutineContext()[Job]) imageReconciliation = null
             }
