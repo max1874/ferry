@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,8 +77,10 @@ class FerryComponentsUiTest {
         val dark = mutableStateOf(false)
         val enabled = mutableStateOf(true)
         val focus = FocusRequester()
+        lateinit var inputMode: InputModeManager
         var clicks = 0
         compose.setContent {
+            inputMode = LocalInputModeManager.current
             FerryTheme(dark.value) {
                 Surface {
                     FerryOutlinedButton({ clicks++ },
@@ -84,7 +90,12 @@ class FerryComponentsUiTest {
                 }
             }
         }
-        compose.runOnIdle { focus.requestFocus() }
+        compose.runOnIdle {
+            // Native buttons receive keyboard focus only after leaving touch input mode.
+            assertTrue(inputMode.requestInputMode(InputMode.Keyboard))
+        }
+        compose.runOnIdle { assertTrue(focus.requestFocus()) }
+        compose.onNodeWithTag("secondary-action").assertIsFocused()
         for (mode in listOf(false, true)) {
             compose.runOnIdle { dark.value = mode }
             compose.onNodeWithTag("secondary-action").assertIsFocused()
