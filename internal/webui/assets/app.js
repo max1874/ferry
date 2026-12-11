@@ -55,7 +55,6 @@ const connectQR = document.querySelector("#connect-qr");
 const sidebarLayout = createSidebar();
 
 const messageImages = new Map();
-const imagePreviewMemory = new Map();
 const queueImagePreview = createImagePreviewQueue();
 const pendingImages = new WeakMap();
 const imageRequests = new Map();
@@ -100,23 +99,25 @@ let authController = new AbortController();
 const imagePreviewCache = createImagePreviewCache({
   request: authenticatedFetch,
   session: () => currentDevice && localGate.open && !document.hidden && authController.signal,
-  invalidated: ids => { for (const id of ids) removeMessage(id); },
+  // A failed validation retires the preview only: the feed, not the cache, decides whether a message was recalled.
+  invalidated: ids => retirePreviews(ids),
   resident: () => [
     ...Array.from(messageImages.keys(), figure => pendingImages.get(figure)?.id),
     ...(imageGallery?.activeIDs || []),
     ...(exportManager.activePreviewIDs ?? [exportManager.activePreviewID]),
   ].filter(Boolean),
-  expired: ids => {
-    const elapsed = new Set(ids);
-    for (const figure of Array.from(messageImages.keys())) {
-      const message = pendingImages.get(figure), body = figure.closest('.message-body');
-      if (message && body && elapsed.has(message.id)) displayFile(body,message);
-    }
-    if (imageGallery?.activeIDs.some(id => elapsed.has(id))) imageGallery.close();
-    for (const id of ids) exportManager.invalidatePreview?.(id);
-  },
+  expired: ids => retirePreviews(ids),
   report: text => setAttachmentError(text),
 });
+function retirePreviews(ids) {
+  const retired = new Set(ids);
+  for (const figure of Array.from(messageImages.keys())) {
+    const message = pendingImages.get(figure), body = figure.closest('.message-body');
+    if (message && body && retired.has(message.id)) displayFile(body,message);
+  }
+  if (imageGallery?.activeIDs.some(id => retired.has(id))) imageGallery.close();
+  for (const id of ids) exportManager.invalidatePreview?.(id);
+}
 
 let activityStatus = "";
 let connectionError = "";
@@ -685,7 +686,7 @@ function resetTimeline() {
   rendered.clear();
   messageData.clear(); senderProfiles.clear();
   for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
-  messageImages.clear(); imagePreviewMemory.clear();
+  messageImages.clear();
   imageObserver.disconnect();
   for (const request of imageRequests.values()) request.abort();
   imageRequests.clear(); coveredFigures.clear();
@@ -1975,7 +1976,6 @@ function fileCard(message, mediaKind = null) {
 // The bytes need the device token, so an <img src> pointing at the download URL
 // would come back 401. Release the fetch, viewer and URL with their owning figure.
 function disposeFigure(figure, retireGallery = true) {
-  imagePreviewMemory.delete(figure);
   coveredFigures.delete(figure);
   pendingImages.delete(figure);
   imageObserver.unobserve(figure);
@@ -2079,7 +2079,7 @@ async function loadMessageImage(figure) {
       }, IMAGE_LOAD_TIMEOUT_MS);
       if (generation !== authGeneration || !figure.isConnected || !pendingImages.has(figure)) return;
       if (document.hidden || imageGallery || figure.closest('[hidden], details:not([open])')) return retryMessageImage(figure);
-      trimMessageImages(figure, message.file.size);
+      trimMessageImages();
       const blob = await readMessageThumbnail(message, request.signal);
       request.signal.throwIfAborted();
       if (generation !== authGeneration || retracted.has(message.id) || !figure.isConnected || !pendingImages.has(figure)) return;
@@ -2098,9 +2098,8 @@ async function loadMessageImage(figure) {
       await decodeImagePreview(image, request.signal);
       request.signal.throwIfAborted();
       if (generation !== authGeneration || !figure.isConnected || !pendingImages.has(figure)) return;
-      const pixels = imagePreviewPixels(image);
-      trimMessageImages(figure, blob.size, pixels);
-      imagePreviewMemory.set(figure, {bytes:blob.size, pixels});
+      imagePreviewPixels(image); // Throws past the decoded-pixel bound.
+      trimMessageImages();
       image.hidden = false;
       figure.style.removeProperty('width'); figure.style.removeProperty('aspect-ratio');
       figure.classList.remove("is-loading"); figure.removeAttribute("aria-busy");
@@ -2110,7 +2109,7 @@ async function loadMessageImage(figure) {
     // it is on screen under the new connection.
     if (!timedOut && (generation !== authGeneration || request.signal.aborted || error.name === "AbortError")) {
       const url = messageImages.get(figure);
-      if (url) { figure.querySelector('img')?.removeAttribute('src'); URL.revokeObjectURL(url); messageImages.delete(figure); imagePreviewMemory.delete(figure); }
+      if (url) { figure.querySelector('img')?.removeAttribute('src'); URL.revokeObjectURL(url); messageImages.delete(figure); }
       return retryMessageImage(figure);
     }
     fallBackToFileCard(figure, message);
