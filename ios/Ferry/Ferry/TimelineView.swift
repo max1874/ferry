@@ -713,7 +713,7 @@ struct TimelineView: View {
             else { composerFocused = false; model.voice.begin(in: model) { composerUncovered } }
         }
         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-        .tint(recording ? .red : .accentColor)
+        .tint(recording ? .red : FerryTheme.accent)
         .disabled(!recording && (!model.canAddFiles || !composerUncovered || !model.isActive || model.timelineBefore == nil))
         .accessibilityHint("Only Send publishes the queued recording.")
         .accessibilityIdentifier("voice-message")

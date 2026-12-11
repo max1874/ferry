@@ -5,6 +5,7 @@ import UIKit
 /// App-owned surfaces share a neutral hierarchy in either appearance. Native controls and Liquid Glass
 /// keep their system rendering; media viewers, QR codes, tag hues and the playback bar keep their own colors.
 enum FerryTheme {
+    static let accent = Color("AccentColor")
     static let canvasUIColor = adaptive(0xF4F5F7, 0x20242B)
     static let secondaryUIColor = adaptive(0x556173, 0xBEC9D8, increasedLight: 0x394455, increasedDark: 0xE0E7F1)
     static let canvas = Color(uiColor: canvasUIColor)

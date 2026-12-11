@@ -24,7 +24,7 @@ struct RootView: View {
         .background { SwitcherShield(enabled: model.localLock.enabled).frame(width: 0, height: 0) }
         .playbackBar(model.playback)
         .preferredColorScheme(prefs.theme.scheme)
-        .tint(.accentColor)
+        .tint(FerryTheme.accent)
         .onChange(of: model.localLock.locked) { _, locked in
             if !locked { Task { await model.resumeAfterUnlock() } }
         }

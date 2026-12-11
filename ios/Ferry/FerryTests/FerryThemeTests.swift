@@ -22,7 +22,7 @@ import XCTest
                 for background in [FerryTheme.input, FerryTheme.canvas, FerryTheme.inset] {
                     XCTAssertGreaterThanOrEqual(try ratio(UIColor(FerryTheme.outline), UIColor(background), traits), 3)
                 }
-                let accent = try XCTUnwrap(UIColor(named: "AccentColor", in: Bundle(for: AppModel.self), compatibleWith: traits))
+                let accent = UIColor(FerryTheme.accent)
                 XCTAssertGreaterThanOrEqual(try ratio(UIColor(FerryTheme.onAccent), accent, traits), 4.5)
                 XCTAssertGreaterThanOrEqual(try ratio(accent, UIColor(FerryTheme.canvas), traits), 4.5)
             }
