@@ -303,6 +303,7 @@ const composerDraft = createComposerDraft({input:textInput, report(text) {
   composerDraftStatus.textContent = text; composerDraftStatus.hidden = !text;
 }});
 const timelines = createTimelines({
+  deviceID: () => currentDevice?.id,
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => connectionLost(),
   dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved || forwarding.unresolved),

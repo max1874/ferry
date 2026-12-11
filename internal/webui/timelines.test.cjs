@@ -207,3 +207,31 @@ test('old server stays quiet in Default, missing named deep links fail closed (i
   }
   assert.equal(f.calls.filter(c=>c.p === api+'messages').length,baseline); assert.ok(!f.calls.some(c=>c.p.startsWith(catalog))); assert.deepEqual(mutations(f),[]);
 });
+
+
+test('startup restores the last confirmed timeline without changing another tab or loading Default content', async t => {
+  const f = await fixture(t, {query:'?timeline=' + A}), first = f.page;
+  await waitText(first, '#messages', 'Only Work');
+  const before = f.calls.length;
+  const restarted = await f.open('');
+  await waitText(restarted, '#messages', 'Only Work');
+  assert.deepEqual(await selected(restarted), [A, 'Work']);
+  assert.ok(!f.calls.slice(before).some(c => c.p === api + 'messages'));
+  await restarted.goto(origin + '/?timeline=default');
+  await waitText(restarted, '#messages', 'Only Default');
+  assert.deepEqual(await selected(first), [A, 'Work'], 'A preference never reroutes a live tab');
+  const next = await f.open('');
+  await waitText(next, '#messages', 'Only Default');
+});
+
+test('missing saved timeline falls back, while explicit missing links still require a choice', async t => {
+  const f = await fixture(t, {query:'?timeline=' + A}), p = f.page;
+  await waitText(p, '#messages', 'Only Work');
+  f.rooms.delete(A);
+  await p.goto(origin);
+  await waitText(p, '#messages', 'Only Default');
+  assert.equal(await p.evaluate(() => localStorage.getItem('ferry_last_timeline_v1:me')), 'default');
+  await p.goto(origin + '/?timeline=' + A);
+  await waitText(p, '#timeline-problem-status', 'no longer available');
+  assert.ok(await p.locator('#composer').isHidden());
+});
