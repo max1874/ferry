@@ -68,12 +68,13 @@ extension View {
     /// the stable native text view remains transparent instead of drawing a second inner outline.
     func ferryComposer(focused: Bool) -> some View {
         padding(10)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
             .overlay {
                 RoundedRectangle(cornerRadius: 28)
                     .strokeBorder(focused ? FerryTheme.accent : Color.clear, lineWidth: 2)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
+            // Glass captures the styled content for its container; keep appearance modifiers before it.
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
     }
 
     /// Standalone editors need their own field surface and essential boundary.

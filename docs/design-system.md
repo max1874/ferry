@@ -215,6 +215,8 @@ Extend the existing menu selector group for a matching action instead of copying
 
 These context-specific iOS measurements belong to [message presentation](../ios/Ferry/Ferry/MessagePresentation.swift), [composer layout](../ios/Ferry/Ferry/ComposerLayout.swift) and the component source linked above. Preserve Dynamic Type and native minimums; do not extract a universal radius or button height from this table.
 
+Keep the composer modifier order as padding, focus overlay, then `glassEffect`. [Apple's Liquid Glass guidance](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views) places appearance modifiers before the glass effect because it captures their content for its container. Inspect the whole composer subtree after a theme change: glass surface, transparent editor text, Send tint and the keyboard when focused, including the queued/disabled state. Validate those descendants as well as the canvas and token contrast. Keep appearance ownership in the shared composition so its editor, actions and keyboard adapt together.
+
 ### Construction examples
 
 Web styles consume named roles within the existing component rule, rather than declaring another palette:
