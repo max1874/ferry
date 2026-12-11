@@ -69,6 +69,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Recommended**: the UI follows ChatGPT's clear hierarchy, whitespace and composer structure without copying its trademarks, copy or brand assets.
 - **Recommended**: privacy comes before a sense of magic; any future automatic synchronisation must be switched on explicitly and explain its boundaries.
 
+- **Decided (Max, 2026-12-11; proposed by Xalalau)**: Web opens the latest own text in the current timeline with ↑ from an empty composer, saves an edit with Ctrl/⌘+Enter through the existing conflict checks, and starts its posted-text editor at seven rows. Native editors retain their existing expandable sizes ([Text editing](text-editing.md#web-editing-shortcuts)).
+
 - **Decided (Max, 2026-11-30)**: any connected device can edit posted text with an explicit Save and version comparison. Concurrent changes require review; edited text keeps its original sender, identity and timeline position ([Text editing](text-editing.md)).
 
 - **Decided (Max, 2026-11-30)**: an explicit Paste over 64 KiB can ask before queuing a .txt, queue directly or remain ordinary paste. It preserves the existing draft and never sends before Send ([Settings](settings.md#long-text-pasted-as-a-file)).
@@ -168,6 +170,7 @@ Current-source user behavior and feature boundaries are recorded in the [history
 - **Decided (Max, 2026-12-08; proposed by Xalalau)**: Settings keeps its task groups. Maximum file size and Link previews move to **Timeline & sending**, alongside Maximum image size. Scope labels sit in smaller, muted text beside section subtitles or server-wide controls; top-level task headings do not contain scope labels ([Settings](settings.md)).
 - **Decided (Max, 2026-12-08; proposed by Xalalau)**: Web, Android and iOS Select messages exposes eligible Copy, Forward, Favorites and Tags actions alongside Delete. Edit remains in the individual message context menu. The Forward picker shows destination timelines without a message preview. Copy preserves literal text; Forward copies text, files, photos and mixed selections in conversation order, retains the current draft, and never automatically replays confirmed or ambiguous writes. File copies remain available after deleting the source and require the server forwarding capability; Agent destinations accept only all-text selections. Selection actions remain reachable on phones, and feedback has a distinct surface that leaves the composer visible ([Selected message actions](message-selection.md)).
 
+- **Decided (Max, 2026-12-11; proposed by Xalalau)**: Web, Android and iOS restore the last locally selected timeline after authentication, scoped to this server and device. A fresh catalog admits the saved target; an unavailable saved target falls back to Default. Explicit links and running views keep their own destination, and no draft is moved or sent ([Last timeline](last-timeline.md)).
 - **Decided (Max, 2026-12-11; proposed by Xalalau)**: clicking a loaded timeline avatar opens its existing shared profile photo on Web, Android and iOS. Image viewers support bounded pinch zoom and panning; Web also supports the mouse wheel. Changing images or reopening a viewer restores fit, and Save still returns the original attachment ([Image inspection](image-inspection.md)).
 
 ## Explicitly not doing now
