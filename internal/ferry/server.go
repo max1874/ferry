@@ -838,7 +838,7 @@ func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) previewFile(w http.ResponseWriter, r *http.Request) {
-	mediaType, file, err := s.store.OpenPreview(r.Context(), r.PathValue("message_id"))
+	mediaType, file, err := s.store.openPreview(r.Context(), r.PathValue("message_id"), s.now)
 	if err != nil {
 		s.fileError(w, err)
 		return
@@ -893,11 +893,14 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 }
 
 func (s *server) fileError(w http.ResponseWriter, err error) {
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+	default:
+		s.internalError(w, err)
 	}
-	s.internalError(w, err)
 }
 
 func (s *server) domainError(w http.ResponseWriter, err error) {

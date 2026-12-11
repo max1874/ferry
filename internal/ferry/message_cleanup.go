@@ -147,14 +147,14 @@ func (s *Store) runSweeper(ctx context.Context, logger *log.Logger, now func() t
 		case <-timer.C:
 		}
 		at := now()
+		if _, err := s.sweep(ctx, at); err != nil && ctx.Err() == nil {
+			logger.Printf("message cleanup failed: %v", err)
+		}
 		if !at.Before(nextPreviewSweep) {
 			if err := s.pruneImagePreviews(ctx, at); err != nil && ctx.Err() == nil {
 				logger.Printf("image preview cleanup failed: %v", err)
 			}
 			nextPreviewSweep = at.Add(time.Hour)
-		}
-		if _, err := s.sweep(ctx, at); err != nil && ctx.Err() == nil {
-			logger.Printf("message cleanup failed: %v", err)
 		}
 		// Its own record keeps this to once a month; asking each round costs one indexed read.
 		if removed, err := s.removeStaleDevices(ctx, at); err != nil && ctx.Err() == nil {

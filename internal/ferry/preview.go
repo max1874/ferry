@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
 	"image/jpeg"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,6 +24,24 @@ var renderedTypes = map[string]bool{"image/heic": true, "image/heif": true}
 // The clients' own decode bound. Larger HEIC originals stay download-only rather
 // than costing the server gigabytes of RAM for a preview.
 const maxRenderedPixels = 64_000_000
+
+// Use the existing 8-bit RGBA allocation budget for wide color models too.
+func renderedPixelLimit(model color.Model) int {
+	switch model {
+	case color.RGBA64Model, color.NRGBA64Model:
+		return maxRenderedPixels / 2
+	default:
+		return maxRenderedPixels
+	}
+}
+
+func withinRenderLimit(width, height, limit int) bool {
+	return width > 0 && height > 0 && width <= limit/height
+}
+
+func decodeHEIC(original io.Reader, limit int) (image.Image, error) {
+	return heic.Decode(original, heic.Options{AutoRotate: true, FrameSizeLimit: limit, Threads: 1})
+}
 
 // The files a message owns in the blobs directory, keyed by its id: the
 // original and the rendering, finished or interrupted.
@@ -41,6 +60,10 @@ func blobOwner(name string) (string, bool) {
 // media type: the rendering for HEIC and HEIF, the original for other images.
 // Other files have no preview, so none is ever served inline.
 func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, error) {
+	return s.openPreview(ctx, id, time.Now)
+}
+
+func (s *Store) openPreview(ctx context.Context, id string, now func() time.Time) (string, *os.File, error) {
 	message, original, err := s.OpenFile(ctx, id)
 	if err != nil {
 		return "", nil, err
@@ -54,49 +77,37 @@ func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, e
 		return mediaType, original, nil
 	}
 	defer original.Close()
-	rendering, err := s.render(ctx, id, original)
+	rendering, _, err := s.openImagePreview(ctx, id, "preview", now, func() ([]byte, error) {
+		return render(id, original)
+	})
 	return "image/jpeg", rendering, err
 }
 
-func (s *Store) render(ctx context.Context, id string, original io.ReadSeeker) (*os.File, error) {
-	select {
-	case s.rendering <- struct{}{}:
-		defer func() { <-s.rendering }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	now := time.Now()
-	if file, _, err := s.cachedImagePreview(ctx, id, "preview", now); err != nil || file != nil {
-		return file, err
-	}
+func render(id string, original io.ReadSeeker) ([]byte, error) {
 	config, err := heic.DecodeConfig(original)
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", id, err)
 	}
-	if config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > maxRenderedPixels {
+	limit := renderedPixelLimit(config.ColorModel)
+	if !withinRenderLimit(config.Width, config.Height, limit) {
 		return nil, ErrNotFound
 	}
 	if _, err := original.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	img, err := heic.Decode(original, heic.Options{AutoRotate: true, FrameSizeLimit: maxRenderedPixels, Threads: 1})
+	img, err := decodeHEIC(original, limit)
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", id, err)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	b := img.Bounds()
+	if !withinRenderLimit(b.Dx(), b.Dy(), renderedPixelLimit(img.ColorModel())) {
+		return nil, ErrNotFound
 	}
 	var encoded boundedRendering
 	if err := jpeg.Encode(&encoded, img, &jpeg.Options{Quality: 85}); err != nil {
 		return nil, err
 	}
-	if err := s.publishImagePreview(ctx, id, "preview", encoded.Bytes(), now); err != nil {
-		return nil, err
-	}
-	if err := s.pruneImagePreviewsLocked(ctx, now, previewDiskBytes, previewDiskEntries); err != nil {
-		return nil, err
-	}
-	return os.Open(filepath.Join(s.blobsDir, id+".preview.jpg"))
+	return encoded.Bytes(), nil
 }
 
 type boundedRendering struct{ bytes.Buffer }

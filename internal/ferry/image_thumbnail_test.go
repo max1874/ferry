@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -100,7 +101,12 @@ func TestThumbnailExpiryDiskBudgetAndRecall(t *testing.T) {
 		file.Close()
 	}
 	read(m.ID, now.Add(-previewLifetime))
-	if err := s.pruneImagePreviews(t.Context(), now); err != nil {
+	s.rendering <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err := s.pruneImagePreviews(ctx, now)
+	<-s.rendering
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(s.blobsDir, m.ID+".thumbnail.jpg")); !errors.Is(err, os.ErrNotExist) {
@@ -114,7 +120,7 @@ func TestThumbnailExpiryDiskBudgetAndRecall(t *testing.T) {
 	read(m.ID, now)
 	other := thumbnailMessage(t, s, t.Context(), d, data, "image/png")
 	read(other.ID, now.Add(time.Second))
-	if err := s.pruneImagePreviewsLocked(t.Context(), now.Add(2*time.Second), previewDiskBytes, 1); err != nil {
+	if err := s.pruneImagePreviewsToBudget(t.Context(), now.Add(2*time.Second), previewDiskBytes, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(s.blobsDir, m.ID+".thumbnail.jpg")); !errors.Is(err, os.ErrNotExist) {
@@ -130,7 +136,7 @@ func TestThumbnailExpiryDiskBudgetAndRecall(t *testing.T) {
 		}
 	}
 	// This is the publication boundary reached by a decode finishing after recall.
-	if err := s.publishImagePreview(t.Context(), m.ID, "thumbnail", data, now); !errors.Is(err, ErrNotFound) {
+	if _, err := s.publishImagePreview(t.Context(), m.ID, "thumbnail", data, time.Now); !errors.Is(err, ErrNotFound) {
 		t.Fatal("late publication", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.blobsDir, m.ID+".thumbnail.jpg")); !errors.Is(err, os.ErrNotExist) {
@@ -216,27 +222,45 @@ func TestThumbnailStoredImagePolicy(t *testing.T) {
 func TestThumbnailDecoderFormatsAndPixelBound(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 64, 32))
 	for _, tc := range []struct {
-		typ    string
+		format string
 		encode func(io.Writer) error
 	}{
-		{"image/heic", func(w io.Writer) error { return heic.Encode(w, img) }},
-		{"image/avif", func(w io.Writer) error { return avif.Encode(w, img) }},
+		{"heic", func(w io.Writer) error { return heic.Encode(w, img) }},
+		{"avif", func(w io.Writer) error { return avif.Encode(w, img) }},
 	} {
-		t.Run(tc.typ, func(t *testing.T) {
+		t.Run(tc.format, func(t *testing.T) {
 			var data bytes.Buffer
 			if err := tc.encode(&data); err != nil {
 				t.Fatal(err)
 			}
-			got, err := decodeThumbnailSource(bytes.NewReader(data.Bytes()), tc.typ)
-			if err != nil || got.Bounds().Dx() != 64 || got.Bounds().Dy() != 32 {
-				t.Fatalf("decode %v %v", got, err)
+			width, height := 64, 32
+			if tc.format == "heic" {
+				// Reuse the associated colr property's box and offsets for a quarter turn.
+				i := bytes.Index(data.Bytes(), []byte("colrnclx"))
+				if i < 0 {
+					t.Fatal("missing HEIC color property")
+				}
+				copy(data.Bytes()[i:], "irot\x01")
+				width, height = height, width
+			}
+			got, format, err := decodeThumbnailSource(bytes.NewReader(data.Bytes()), "image/png")
+			if err != nil || format != tc.format || got.Bounds().Dx() != width || got.Bounds().Dy() != height {
+				t.Fatalf("decode %s %v %v", format, got, err)
 			}
 		})
 	}
-	data := thumbnailPNG(t, 1, 1)
-	binary.BigEndian.PutUint32(data[16:20], 64000001)
-	// PNG DecodeConfig checks the CRC, so make a valid header with an excessive area.
-	// The JPEG fixture below avoids decompressing any claimed huge bitmap.
+	var widePNG bytes.Buffer
+	if err := png.Encode(&widePNG, image.NewNRGBA64(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	p := widePNG.Bytes()
+	binary.BigEndian.PutUint32(p[16:20], 8000)
+	binary.BigEndian.PutUint32(p[20:24], 4001)
+	binary.BigEndian.PutUint32(p[29:33], crc32.ChecksumIEEE(p[12:29]))
+	if _, _, err := decodeThumbnailSource(bytes.NewReader(p), "image/png"); !errors.Is(err, ErrTooLarge) {
+		t.Fatal("16-bit raster size guard", err)
+	}
+	// Only the JPEG header is needed to reject an oversized 8-bit source.
 	var jpegData bytes.Buffer
 	if err := jpeg.Encode(&jpegData, img, nil); err != nil {
 		t.Fatal(err)
@@ -255,7 +279,7 @@ func TestThumbnailDecoderFormatsAndPixelBound(t *testing.T) {
 		}
 		p += 2 + length
 	}
-	if _, err := decodeThumbnailSource(bytes.NewReader(j), "image/jpeg"); !errors.Is(err, ErrTooLarge) {
+	if _, _, err := decodeThumbnailSource(bytes.NewReader(j), "image/jpeg"); !errors.Is(err, ErrTooLarge) {
 		t.Fatal("pixel guard", err)
 	}
 }
@@ -277,6 +301,71 @@ func TestThumbnailOrientationAndCancellation(t *testing.T) {
 		t.Fatal("cancelled decoder started", err)
 	}
 	<-s.rendering
+}
+
+func TestImagePreviewCacheKeepsFinishedDecodeAfterCancellation(t *testing.T) {
+	s := openTestStore(t)
+	d := syntheticDevice(t, s)
+	img := image.NewRGBA(image.Rect(0, 0, 32, 16))
+	var input bytes.Buffer
+	if err := heic.Encode(&input, img); err != nil {
+		t.Fatal(err)
+	}
+	m := thumbnailMessage(t, s, t.Context(), d, input.Bytes(), "image/heic")
+	for _, variant := range []string{"thumbnail", "preview"} {
+		t.Run(variant, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			file, _, err := s.openImagePreview(ctx, m.ID, variant, time.Now, func() ([]byte, error) {
+				cancel()
+				if variant == "thumbnail" {
+					return makeThumbnail(bytes.NewReader(input.Bytes()), "image/heic")
+				}
+				return render(m.ID, bytes.NewReader(input.Bytes()))
+			})
+			if !errors.Is(err, context.Canceled) || file != nil {
+				t.Fatalf("cancelled request: file=%v, err=%v", file, err)
+			}
+			s.rendering <- struct{}{}
+			defer func() { <-s.rendering }()
+			hit, stop := context.WithTimeout(t.Context(), time.Second)
+			defer stop()
+			if variant == "thumbnail" {
+				file, _, err = s.OpenThumbnail(hit, m.ID, time.Now())
+			} else {
+				_, file, err = s.OpenPreview(hit, m.ID)
+			}
+			if err != nil {
+				t.Fatalf("cached read with busy decoder: %v", err)
+			}
+			defer file.Close()
+			if cfg, err := jpeg.DecodeConfig(file); err != nil || cfg.Width != 32 || cfg.Height != 16 {
+				t.Fatalf("cached JPEG = %+v, %v", cfg, err)
+			}
+		})
+	}
+}
+
+func TestImagePreviewPublicationRejectsDueMessageBeforeSweep(t *testing.T) {
+	s := openTestStore(t)
+	d := syntheticDevice(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	expires := now.Add(time.Minute)
+	data := thumbnailPNG(t, 32, 16)
+	m := thumbnailMessage(t, s, t.Context(), d, data, "image/png")
+	if _, err := s.db.Exec("UPDATE messages SET expires_at=? WHERE id=?", expires.Format(expiresAtLayout), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	file, _, err := s.openImagePreview(t.Context(), m.ID, "thumbnail", func() time.Time { return now }, func() ([]byte, error) {
+		now = expires
+		return makeThumbnail(bytes.NewReader(data), "image/png")
+	})
+	if file != nil || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired during generation: file=%v, err=%v", file, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.blobsDir, m.ID+previewSuffix("thumbnail"))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("expired message retained a thumbnail", err)
+	}
 }
 
 func TestThumbnailStartupRecoversUnindexedDerivativeAndExpiresIt(t *testing.T) {

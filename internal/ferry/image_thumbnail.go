@@ -1,8 +1,10 @@
 package ferry
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,12 +30,13 @@ import (
 )
 
 const (
-	thumbnailEdge                = 512
-	thumbnailBytes               = 384 << 10
-	previewLifetime              = 60 * 24 * time.Hour
-	previewDiskBytes       int64 = 512 << 20
-	previewDiskEntries           = 4096
-	previewValidationBatch       = 256
+	thumbnailEdge                 = 512
+	thumbnailBytes                = 384 << 10
+	previewLifetime               = 60 * 24 * time.Hour
+	previewDiskBytes        int64 = 512 << 20
+	previewDiskEntries            = 4096
+	previewValidationBatch        = 256
+	legacyImagePreviewBytes       = 8 << 20
 )
 
 const imagePreviewSchema = `
@@ -51,7 +54,7 @@ func imagePreviewEligible(file *FileInfo) bool {
 	if file == nil || !strings.HasPrefix(strings.ToLower(file.MediaType), "image/") || file.Size <= 0 {
 		return false
 	}
-	limit := int64(8 << 20)
+	limit := int64(legacyImagePreviewBytes)
 	switch file.Presentation {
 	case ImagePresentationImage:
 		limit = MaxImageBytes
@@ -69,11 +72,11 @@ func previewSuffix(variant string) string {
 	return ".preview.jpg"
 }
 
-// Reads and maintenance share the existing single decode slot. A cache hit
-// never decodes the original, and a view cannot make several 64M-pixel decodes
-// contend for memory. Durable metadata bounds disk use without rescanning all
-// originals on each request.
 func (s *Store) OpenThumbnail(ctx context.Context, id string, now time.Time) (*os.File, time.Time, error) {
+	return s.openThumbnail(ctx, id, func() time.Time { return now })
+}
+
+func (s *Store) openThumbnail(ctx context.Context, id string, now func() time.Time) (*os.File, time.Time, error) {
 	message, original, err := s.OpenFile(ctx, id)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -82,25 +85,62 @@ func (s *Store) OpenThumbnail(ctx context.Context, id string, now time.Time) (*o
 	if !imagePreviewEligible(message.File) {
 		return nil, time.Time{}, ErrNotFound
 	}
+	file, created, err := s.openImagePreview(ctx, id, "thumbnail", now, func() ([]byte, error) {
+		return makeThumbnail(original, message.File.MediaType)
+	})
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return file, created.Add(previewLifetime), nil
+}
+
+func (s *Store) openImagePreview(ctx context.Context, id, variant string, now func() time.Time, generate func() ([]byte, error)) (*os.File, time.Time, error) {
+	if file, created, err := s.cachedImagePreview(ctx, id, variant, now()); err != nil || file != nil {
+		return file, created, err
+	}
 	select {
 	case s.rendering <- struct{}{}:
 		defer func() { <-s.rendering }()
 	case <-ctx.Done():
 		return nil, time.Time{}, ctx.Err()
 	}
-	if file, created, err := s.cachedImagePreview(ctx, id, "thumbnail", now); err != nil || file != nil {
-		return file, created.Add(previewLifetime), err
-	}
-	img, err := decodeThumbnailSource(original, message.File.MediaType)
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("%w: image thumbnail unavailable", ErrNotFound)
+	if file, created, err := s.cachedImagePreview(ctx, id, variant, now()); err != nil || file != nil {
+		return file, created, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
-	b := img.Bounds()
-	if b.Dx() < 1 || b.Dy() < 1 || int64(b.Dx())*int64(b.Dy()) > maxRenderedPixels {
+	// Once decoding starts, keep its result even if the reader disconnects.
+	work := context.WithoutCancel(ctx)
+	data, err := generate()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	created, err := s.publishImagePreview(work, id, variant, data, now)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if err := s.pruneImagePreviews(work, created); err != nil {
+		return nil, time.Time{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
+	file, err := os.Open(filepath.Join(s.blobsDir, id+previewSuffix(variant)))
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, time.Time{}, ErrNotFound
+	}
+	return file, created, err
+}
+
+func makeThumbnail(original io.ReadSeeker, mediaType string) ([]byte, error) {
+	img, format, err := decodeThumbnailSource(original, mediaType)
+	if err != nil {
+		return nil, fmt.Errorf("%w: image thumbnail unavailable", ErrNotFound)
+	}
+	b := img.Bounds()
+	if !withinRenderLimit(b.Dx(), b.Dy(), renderedPixelLimit(img.ColorModel())) {
+		return nil, ErrNotFound
 	}
 	width, height := b.Dx(), b.Dy()
 	if width > thumbnailEdge || height > thumbnailEdge {
@@ -115,21 +155,14 @@ func (s *Store) OpenThumbnail(ctx context.Context, id string, now time.Time) (*o
 	small := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(small, small.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
 	draw.ApproxBiLinear.Scale(small, small.Bounds(), img, b, draw.Over, nil)
-	if strings.EqualFold(message.File.MediaType, "image/jpeg") {
+	if format == "jpeg" {
 		small = orientThumbnail(small, jpegOrientation(original))
 	}
 	var encoded thumbnailBuffer
 	if err := jpeg.Encode(&encoded, small, &jpeg.Options{Quality: 72}); err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
-	if err := s.publishImagePreview(ctx, id, "thumbnail", encoded.data, now); err != nil {
-		return nil, time.Time{}, err
-	}
-	if err := s.pruneImagePreviewsLocked(ctx, now, previewDiskBytes, previewDiskEntries); err != nil {
-		return nil, time.Time{}, err
-	}
-	file, err := os.Open(filepath.Join(s.blobsDir, id+previewSuffix("thumbnail")))
-	return file, now.Add(previewLifetime), err
+	return encoded.data, nil
 }
 
 type thumbnailBuffer struct{ data []byte }
@@ -144,56 +177,99 @@ func (b *thumbnailBuffer) Write(p []byte) (int, error) {
 
 // Inspect dimensions before allocating pixels. Decode only the first frame of
 // animated originals; animation and metadata remain in the explicit download.
-func decodeThumbnailSource(r io.ReadSeeker, mediaType string) (image.Image, error) {
-	var config image.Config
-	var err error
-	switch strings.ToLower(mediaType) {
-	case "image/heic", "image/heif":
-		config, err = heic.DecodeConfig(r)
-	case "image/avif":
-		config, err = avif.DecodeConfig(r)
-	default:
-		config, _, err = image.DecodeConfig(r)
+func decodeThumbnailSource(r io.ReadSeeker, mediaType string) (image.Image, string, error) {
+	reader := bufio.NewReader(r)
+	genericAVIF := hasGenericAVIFBrand(reader)
+	config, format, err := image.DecodeConfig(reader)
+	// The HEIC registration also accepts generic MIAF brands and can report
+	// "heic" for a config it obtained from the AVIF decoder.
+	if genericAVIF {
+		format = "avif"
+	}
+	// Preserve direct ISO BMFF decoding for files whose brand is not registered.
+	if errors.Is(err, image.ErrFormat) {
+		if _, err := r.Seek(0, io.SeekStart); err != nil {
+			return nil, "", err
+		}
+		switch strings.ToLower(mediaType) {
+		case "image/heic", "image/heif":
+			config, err = heic.DecodeConfig(r)
+			format = "heic"
+		case "image/avif":
+			config, err = avif.DecodeConfig(r)
+			format = "avif"
+		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > maxRenderedPixels {
-		return nil, ErrTooLarge
+	limit := renderedPixelLimit(config.ColorModel)
+	if !withinRenderLimit(config.Width, config.Height, limit) {
+		return nil, "", ErrTooLarge
 	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	switch strings.ToLower(mediaType) {
-	case "image/heic", "image/heif":
-		return heic.Decode(r, heic.Options{AutoRotate: true, FrameSizeLimit: maxRenderedPixels, Threads: 1})
-	case "image/avif":
-		return avif.Decode(r, avif.Options{AutoRotate: true, FrameSizeLimit: maxRenderedPixels, MaxFrames: 1})
+	var img image.Image
+	switch format {
+	case "heic":
+		img, err = decodeHEIC(r, limit)
+	case "avif":
+		img, err = avif.Decode(r, avif.Options{AutoRotate: true, FrameSizeLimit: limit, MaxFrames: 1})
 	default:
-		img, _, err := image.Decode(r)
-		return img, err
+		img, _, err = image.Decode(r)
 	}
+	return img, format, err
 }
 
-// Called only after the owner was checked through OpenFile, and with the
-// decode slot held. No sliding expiration: reads never rewrite created_at.
-func (s *Store) cachedImagePreview(ctx context.Context, id, variant string, now time.Time) (*os.File, time.Time, error) {
-	var seconds, size int64
-	err := s.db.QueryRowContext(ctx, "SELECT created_at,size FROM image_preview_cache WHERE message_id=? AND variant=?", id, variant).Scan(&seconds, &size)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, time.Time{}, nil
+func hasGenericAVIFBrand(r *bufio.Reader) bool {
+	header, err := r.Peek(12)
+	if err != nil || string(header[4:8]) != "ftyp" || (string(header[8:12]) != "mif1" && string(header[8:12]) != "msf1") {
+		return false
 	}
+	size := binary.BigEndian.Uint32(header)
+	if size < 16 || size > 4096 {
+		return false
+	}
+	brands, err := r.Peek(int(size))
 	if err != nil {
+		return false
+	}
+	var avif bool
+	for i := 16; i+4 <= len(brands); i += 4 {
+		switch string(brands[i : i+4]) {
+		case "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs":
+			return false
+		case "avif", "avis":
+			avif = true
+		}
+	}
+	return avif
+}
+
+// Hold the catalog connection until the file is open so publication and prune
+// cannot replace the file between reading its metadata and opening it.
+func (s *Store) cachedImagePreview(ctx context.Context, id, variant string, now time.Time) (*os.File, time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT created_at,size FROM image_preview_cache WHERE message_id=? AND variant=?", id, variant)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, time.Time{}, rows.Err()
+	}
+	var seconds, size int64
+	if err := rows.Scan(&seconds, &size); err != nil {
 		return nil, time.Time{}, err
 	}
 	created := time.Unix(seconds, 0).UTC()
 	path := filepath.Join(s.blobsDir, id+previewSuffix(variant))
 	if !now.Before(created.Add(previewLifetime)) || created.After(now.Add(time.Minute)) {
-		return nil, time.Time{}, s.removeImagePreview(ctx, id, variant)
+		return nil, time.Time{}, nil
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, time.Time{}, s.removeImagePreview(ctx, id, variant)
+		return nil, time.Time{}, nil
 	}
 	if err != nil {
 		return nil, time.Time{}, err
@@ -204,7 +280,7 @@ func (s *Store) cachedImagePreview(ctx context.Context, id, variant string, now 
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		return nil, time.Time{}, s.removeImagePreview(ctx, id, variant)
+		return nil, time.Time{}, nil
 	}
 	return file, created, nil
 }
@@ -212,66 +288,75 @@ func (s *Store) cachedImagePreview(ctx context.Context, id, variant string, now 
 // The writer reservation fences rename/metadata publication against recall.
 // A deletion that starts during decode either wins here or unlinks everything
 // after this transaction; it can never leave a resurrected cache file behind.
-func (s *Store) publishImagePreview(ctx context.Context, id, variant string, data []byte, now time.Time) error {
+func (s *Store) publishImagePreview(ctx context.Context, id, variant string, data []byte, now func() time.Time) (time.Time, error) {
 	path := filepath.Join(s.blobsDir, id+previewSuffix(variant))
 	part := strings.TrimSuffix(path, ".jpg") + ".part"
 	if err := os.WriteFile(part, data, 0o600); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer os.Remove(part)
 	tx, err := s.beginCatalogWrite(ctx)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer tx.Rollback()
-	var live bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m JOIN timelines t ON t.id=m.timeline_id
-		WHERE m.id=? AND m.kind='file' AND NOT EXISTS(SELECT 1 FROM retractions r WHERE r.message_id=m.id))`, id).Scan(&live); err != nil {
-		return err
+	at := now().UTC().Truncate(time.Second)
+	var created string
+	var retention int64
+	err = tx.QueryRowContext(ctx, `SELECT m.created_at, COALESCE(t.retention_seconds,0) FROM messages m JOIN timelines t ON t.id=m.timeline_id
+		WHERE m.id=? AND m.kind='file' AND (m.expires_at IS NULL OR m.expires_at>?)
+		AND NOT EXISTS(SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, id, at.Format(expiresAtLayout)).Scan(&created, &retention)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrNotFound
 	}
-	if !live {
-		return ErrNotFound
+	if err != nil {
+		return time.Time{}, err
+	}
+	if retention > 0 && created < retentionCutoff(at, retention) {
+		return time.Time{}, ErrNotFound
 	}
 	if _, err := os.Stat(filepath.Join(s.blobsDir, id+".blob")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return ErrNotFound
+			return time.Time{}, ErrNotFound
 		}
-		return err
+		return time.Time{}, err
 	}
 	if err := os.Rename(part, path); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO image_preview_cache(message_id,variant,created_at,size) VALUES(?,?,?,?)
-		ON CONFLICT(message_id,variant) DO UPDATE SET created_at=excluded.created_at,size=excluded.size`, id, variant, now.Unix(), len(data))
+		ON CONFLICT(message_id,variant) DO UPDATE SET created_at=excluded.created_at,size=excluded.size`, id, variant, at.Unix(), len(data))
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
 		os.Remove(path)
 	}
-	return err
+	return at, err
 }
 
-func (s *Store) removeImagePreview(ctx context.Context, id, variant string) error {
+func (s *Store) removeImagePreview(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, id, variant string) error {
 	if err := os.Remove(filepath.Join(s.blobsDir, id+previewSuffix(variant))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, "DELETE FROM image_preview_cache WHERE message_id=? AND variant=?", id, variant)
+	_, err := db.ExecContext(ctx, "DELETE FROM image_preview_cache WHERE message_id=? AND variant=?", id, variant)
 	return err
 }
 
 func (s *Store) pruneImagePreviews(ctx context.Context, now time.Time) error {
-	select {
-	case s.rendering <- struct{}{}:
-		defer func() { <-s.rendering }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return s.pruneImagePreviewsLocked(ctx, now, previewDiskBytes, previewDiskEntries)
+	return s.pruneImagePreviewsToBudget(ctx, now, previewDiskBytes, previewDiskEntries)
 }
 
-func (s *Store) pruneImagePreviewsLocked(ctx context.Context, now time.Time, maxBytes int64, maxEntries int) error {
-	rows, err := s.db.QueryContext(ctx, "SELECT message_id,variant,created_at,size FROM image_preview_cache ORDER BY created_at,message_id,variant")
+func (s *Store) pruneImagePreviewsToBudget(ctx context.Context, now time.Time, maxBytes int64, maxEntries int) error {
+	// Keep the inventory and unlinks under the same reservation as publication.
+	tx, err := s.beginCatalogWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, "SELECT message_id,variant,created_at,size FROM image_preview_cache ORDER BY created_at,message_id,variant")
 	if err != nil {
 		return err
 	}
@@ -299,14 +384,14 @@ func (s *Store) pruneImagePreviewsLocked(ctx context.Context, now time.Time, max
 	for _, e := range entries {
 		expired := !now.Before(time.Unix(e.created, 0).Add(previewLifetime)) || time.Unix(e.created, 0).After(now.Add(time.Minute))
 		if expired || total > maxBytes || count > maxEntries {
-			if err := s.removeImagePreview(ctx, e.id, e.variant); err != nil {
+			if err := s.removeImagePreview(ctx, tx, e.id, e.variant); err != nil {
 				return err
 			}
 			total -= e.size
 			count--
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // Recover unindexed renderings and thumbnails using their original timestamps;
@@ -331,7 +416,7 @@ func (s *Store) adoptImagePreviews(ctx context.Context, now time.Time) error {
 			return err
 		}
 		if info.Size() <= 0 || info.Size() > MaxImageBytes || variant == "thumbnail" && info.Size() > thumbnailBytes {
-			if err := s.removeImagePreview(ctx, id, variant); err != nil {
+			if err := s.removeImagePreview(ctx, s.db, id, variant); err != nil {
 				return err
 			}
 			continue
@@ -346,16 +431,18 @@ func (s *Store) adoptImagePreviews(ctx context.Context, now time.Time) error {
 }
 
 func (s *server) thumbnailFile(w http.ResponseWriter, r *http.Request) {
-	now := s.now().UTC().Truncate(time.Second)
-	file, expires, err := s.store.OpenThumbnail(r.Context(), r.PathValue("message_id"), now)
+	w.Header().Set("Cache-Control", "no-store")
+	file, expires, err := s.store.openThumbnail(r.Context(), r.PathValue("message_id"), s.now)
 	if err != nil {
 		s.fileError(w, err)
 		return
 	}
 	defer file.Close()
+	now := s.now().UTC().Truncate(time.Second)
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("X-Ferry-Preview-Expires-At", expires.UTC().Format(time.RFC3339))
-	w.Header().Set("X-Ferry-Preview-Max-Age", strconv.FormatInt(max(0, int64(expires.Sub(now)/time.Second)), 10))
+	remaining := min(previewLifetime, max(0, expires.Sub(now)))
+	w.Header().Set("X-Ferry-Preview-Max-Age", strconv.FormatInt(int64(remaining/time.Second), 10))
 	http.ServeContent(w, r, "", time.Time{}, file)
 }
 
@@ -405,10 +492,11 @@ func (s *server) validImagePreviews(ctx context.Context, ids []string) ([]string
 		args[i] = id
 		marks[i] = "?"
 	}
+	args = append(args, ImagePresentationImage, MaxImageBytes, legacyImagePreviewBytes)
 	rows, err := s.store.db.QueryContext(ctx, `SELECT m.id,m.file_size FROM messages m JOIN timelines t ON t.id=m.timeline_id
 		WHERE m.id IN (`+strings.Join(marks, ",")+`) AND m.kind='file' AND substr(lower(m.media_type),1,6)='image/'
-		AND m.file_size>0 AND ((m.file_presentation='image' AND m.file_size<=67108864)
-			OR (m.file_presentation IS NULL AND m.file_size<=8388608))
+		AND m.file_size>0 AND ((m.file_presentation=? AND m.file_size<=?)
+			OR (m.file_presentation IS NULL AND m.file_size<=?))
 		AND NOT EXISTS(SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, args...)
 	if err != nil {
 		return nil, err
