@@ -178,6 +178,12 @@ App-owned typography distinguishes body content, headings and metadata through t
 
 Use the existing [adaptive composer contract](composer-layout.md): changes to width or text size preserve the same editor, draft, focus and selection. Theme changes recompose or repaint the existing view; they do not recreate an input, reset an IME composition or replace navigation state. Menus and dialogs preserve their existing action order, cancel/default focus, keyboard behavior and screen-reader names.
 
+### Mobile navigation identity
+
+**Decided (Xalalau, 2026-12-11)**: on phones, the native app name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and hides the repeated timeline title in the compact horizontal size class. Regular-width iOS keeps its existing title. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
+
+Web keeps its existing **Ferry** identity in the expanded sidebar. The compact rail hides the brand until the navigation drawer is opened; do not add a second brand to the conversation toolbar or rename the Web app to match native store names. Keep the menu toggle's accessible name and expanded state, and preserve drafts, focus, selection and the desktop sidebar preference when opening or closing the mobile drawer.
+
 ### Role-specific component contracts
 
 The definitions below own the current measurements; use their named tokens or primitives for matching components. A change to a contract also updates this section in both languages.
@@ -272,7 +278,7 @@ For a visual change, check Light and Dark, manual appearance against the opposit
 
 Browser color probes must wait for the effective palette and paint, not just a changed `data-theme` attribute. Bring the target tab forward and assert the expected surface colors before sampling text, hover, focus or alpha composites.
 
-Compare the previous implementation and the refined implementation with matching synthetic content, theme, viewport and state. Include selected navigation, a selected menu under hover/focus, decorative card boundaries, and the focused and unfocused composer. Reuse older evidence only when its source tree or unaffected behavior is identified; never relabel an earlier run as a test of a later commit.
+For a pull-request Before/After gallery, compare an explicitly identified commit from the base repository with the proposed implementation using matching synthetic content, theme, viewport and state. An intermediate revision of the proposal is not the upstream baseline; label any internal refinement comparison separately. Include selected navigation, a selected menu under hover/focus, decorative card boundaries, and the focused and unfocused composer. Reuse older evidence only when its source tree or unaffected behavior is identified; never relabel an earlier run as a test of a later commit.
 
 Use real synthetic captures from the relevant implementation. Identify browser, Android test renderer, simulator or physical device accurately. Static palettes, Robolectric captures and simulator runs do not establish acceptance on physical hardware. Public screenshots must contain no personal reference images, credentials or user data.
 

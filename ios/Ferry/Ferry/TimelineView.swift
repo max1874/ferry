@@ -42,6 +42,7 @@ struct TimelineView: View {
     @State private var confirmingRecall = false
     @State private var dropTargeted = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var editingMessage: MessagePayload?
     @State private var pendingPaste: LongTextPaste?
     @State private var pasteSession: UUID?
@@ -216,7 +217,7 @@ struct TimelineView: View {
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .ferryScreen()
-            .navigationTitle("FerryDrop")
+            .navigationTitle(horizontalSizeClass == .compact ? "" : "FerryDrop")
             .toolbar { navigationToolbar }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {

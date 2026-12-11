@@ -14,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -29,6 +31,9 @@ internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Bo
     ModalDrawerSheet(Modifier.widthIn(max = 320.dp), drawerContainerColor = LocalFerryColors.current.navigation,
         drawerContentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+            Text(stringResource(R.string.app_name),
+                Modifier.padding(horizontal = 24.dp, vertical = 12.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge)
             ServerProfileHeader(state, model, visible = open) { close(); model.openSettings() }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             TimelineNavigation(state, model, open, close)
