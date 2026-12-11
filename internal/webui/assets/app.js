@@ -104,7 +104,7 @@ const imagePreviewCache = createImagePreviewCache({
   resident: () => [
     ...Array.from(messageImages.keys(), figure => pendingImages.get(figure)?.id),
     ...(imageGallery?.activeIDs || []),
-    ...(exportManager.activePreviewIDs ?? [exportManager.activePreviewID]),
+    ...exportManager.activePreviewIDs,
   ].filter(Boolean),
   expired: ids => retirePreviews(ids),
   report: text => setAttachmentError(text),

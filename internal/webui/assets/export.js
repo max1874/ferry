@@ -531,9 +531,7 @@ const FerryExport = (() => {
       // focus gesture. Queued rows belong to the reconciliation inventory too.
       startPreviews() { for (const visit of previews.values()) void show(visit); },
       invalidatePreview(id) { const visit = previews.get(id); if (visit) release(visit, true); },
-      get activePreviewIDs() { return [...previews.keys()]; },
-      // Compatibility with the cache branch before its multi-row inventory hook.
-      get activePreviewID() { return previews.keys().next().value ?? null; }};
+      get activePreviewIDs() { return [...previews.keys()]; }};
   }
 
   function manager({session, request, previewThumbnail}) {
@@ -772,8 +770,7 @@ const FerryExport = (() => {
       } catch (error) { discard(error); }
     });
     return {stop, reset, invalidatePreview: id => active?.previews?.invalidatePreview(id),
-      get activePreviewIDs() { return active?.previews?.activePreviewIDs ?? []; },
-      get activePreviewID() { return active?.previews?.activePreviewID ?? null; }, get busy() {
+      get activePreviewIDs() { return active?.previews?.activePreviewIDs ?? []; }, get busy() {
       return !!active && (active.method !== 'separate' || downloads.hidden || individual.hasAttribute('aria-disabled'));
     }};
   }
