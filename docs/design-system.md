@@ -180,7 +180,7 @@ Use the existing [adaptive composer contract](composer-layout.md): changes to wi
 
 ### Mobile navigation identity
 
-**Decided (Xalalau, 2026-12-11)**: on phones, the native app name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and hides the repeated timeline title in the compact horizontal size class. Regular-width iOS keeps its existing title. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
+**Decided (Xalalau, 2026-12-11)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
 
 Web keeps its existing **Ferry** identity in the expanded sidebar. The compact rail hides the brand until the navigation drawer is opened; do not add a second brand to the conversation toolbar or rename the Web app to match native store names. Keep the menu toggle's accessible name and expanded state, and preserve drafts, focus, selection and the desktop sidebar preference when opening or closing the mobile drawer.
 
