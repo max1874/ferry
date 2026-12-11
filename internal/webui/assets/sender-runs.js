@@ -5,10 +5,10 @@
 // The local profile photo and name are this device's shared photo and display
 // name; the server holds a copy. A run shows the sender's shared name when it
 // has one, else the device name; a message's stored sender never changes.
-function createSenderRuns(list, {request, message, agentIcon, profile: currentProfile}) {
+function createSenderRuns(list, {request, message, agentIcon, profile: currentProfile, openProfile}) {
   const photos = new Map(); // `${device}:${revision}` -> {url, failed, waiting: Set<img>}
   let frames = new WeakMap(); // Metadata on every surface, without retaining removed result rows.
-  let controller = new AbortController(), generation = 0;
+  let controller = new AbortController(), generation = 0, viewing = null;
   new MutationObserver(() => refresh()).observe(list, {childList: true});
 
   function senderOf(node) {
@@ -50,6 +50,7 @@ function createSenderRuns(list, {request, message, agentIcon, profile: currentPr
     // Release photos no run start shows any more (older revisions, recalled rows, switched timeline).
     for (const [key, entry] of photos) {
       if (used.has(key)) continue;
+      if (viewing?.key === key) { viewing.viewer?.close(); viewing = null; }
       if (entry.url) URL.revokeObjectURL(entry.url);
       entry.controller?.abort();
       photos.delete(key);
@@ -58,8 +59,19 @@ function createSenderRuns(list, {request, message, agentIcon, profile: currentPr
   function build(sender) {
     const mark = document.createElement('div');
     mark.className = 'sender-mark';
-    mark.setAttribute('aria-hidden', 'true'); // The metadata line already names the sender for assistive technology.
-    const avatar = document.createElement('span');
+    // The label duplicates message metadata; the photo is an independently named action.
+    const avatar = document.createElement(sender.photo ? 'button' : 'span');
+    if (sender.photo) {
+      avatar.type = 'button'; avatar.disabled = true; avatar.setAttribute('aria-hidden', 'true');
+      avatar.setAttribute('aria-label', `View profile photo of ${sender.name}`);
+      avatar.addEventListener('click', event => {
+        event.preventDefault(); event.stopPropagation(); // A batch summary must not toggle.
+        const key = `${sender.device}:${sender.photo}`, entry = photos.get(key);
+        if (!entry?.url || avatar.disabled) return;
+        const viewer = openProfile?.(entry.url, `${sender.name} — profile photo`, avatar);
+        if (viewer) viewing = {key, viewer};
+      });
+    } else avatar.setAttribute('aria-hidden', 'true');
     avatar.className = 'sender-avatar';
     if (sender.agent) { avatar.classList.add('is-agent'); avatar.append(agentIcon()); }
     else {
@@ -69,7 +81,7 @@ function createSenderRuns(list, {request, message, agentIcon, profile: currentPr
       avatar.append(initial);
     }
     const label = document.createElement('span');
-    label.className = 'sender-label';
+    label.className = 'sender-label'; label.setAttribute('aria-hidden', 'true');
     label.textContent = sender.name;
     mark.append(avatar, label);
     if (sender.photo) show(avatar, sender.device, sender.photo);
@@ -83,7 +95,7 @@ function createSenderRuns(list, {request, message, agentIcon, profile: currentPr
     if (entry?.failed) return;
     const image = document.createElement('img');
     image.alt = '';
-    image.addEventListener('load', () => avatar.classList.add('has-photo'), {once: true});
+    image.addEventListener('load', () => { avatar.classList.add('has-photo'); avatar.disabled = false; avatar.removeAttribute('aria-hidden'); }, {once: true});
     image.addEventListener('error', () => image.remove(), {once: true});
     avatar.append(image);
     if (entry?.url) { image.src = entry.url; return; }
@@ -127,6 +139,7 @@ function createSenderRuns(list, {request, message, agentIcon, profile: currentPr
   // The existing profile settings owner supplies the latest shared profile.
   // This module owns presentation and decoded images only.
   function reset() {
+    viewing?.viewer?.close(); viewing = null;
     generation++;
     controller.abort(); controller = new AbortController();
     for (const entry of photos.values()) if (entry.url) URL.revokeObjectURL(entry.url);

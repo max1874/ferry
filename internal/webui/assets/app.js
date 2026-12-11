@@ -208,7 +208,7 @@ const replyQuote = createReplyQuote({context:replyContext, currentRow:id => rend
 const contextActions = batches.context;
 const senderRuns = createSenderRuns(messagesElement, {
   request:authenticatedFetch, message:id => rendered.get(id)?.message, profile:id => senderProfiles.get(id),
-  agentIcon:() => createIcon(AGENT_ICON_PATHS, 'device-icon agent-icon'),
+  agentIcon:() => createIcon(AGENT_ICON_PATHS, 'device-icon agent-icon'), openProfile:openProfileViewer,
 });
 const searchButton = document.querySelector('#chat-search'), searchPage = document.querySelector('#search-page');
 const messageSearch = createMessageSearch({
@@ -2110,28 +2110,37 @@ function openMessageGallery(trigger) {
   syncLinkPreviews();
 }
 
-// Local profile inspection only. It never joins a message gallery.
+// Shared profile inspection only. It never joins a message gallery or changes its original.
 function openProfileViewer(source, name, trigger) {
   if (!localGate.open || !trigger.isConnected || trigger.closest('[hidden]') || document.querySelector('.viewer')) return;
-  const overlay = document.createElement("dialog");
-  overlay.className = 'viewer profile-viewer';
-  overlay.setAttribute("aria-label", name);
-  const image = document.createElement("img");
-  image.src = source;
-  image.alt = name;
-  overlay.append(image);
+  const overlay = document.createElement('dialog');
+  overlay.className = 'viewer image-gallery profile-viewer';
+  overlay.setAttribute('aria-label', name);
+  const header = document.createElement('header'), caption = document.createElement('span');
+  header.className = 'gallery-header'; caption.className = 'gallery-caption'; caption.textContent = name;
   const close = document.createElement('button');
-  close.className = 'viewer-action'; close.type = 'button'; close.textContent = 'Close';
-  overlay.append(close);
+  close.className = 'gallery-control gallery-close'; close.type = 'button'; close.textContent = 'Close'; close.autofocus = true;
+  close.setAttribute('aria-label', 'Close profile photo');
+  header.append(caption, close);
+  const stage = document.createElement('div'), image = document.createElement('img');
+  stage.className = 'gallery-stage'; image.className = 'gallery-image';
+  image.src = source; image.alt = name; stage.append(image); overlay.append(header, stage);
+  const zoom = createImageZoom(stage, image);
+  let closed = false;
   const dismiss = () => {
-    overlay.close();
-    overlay.remove(); syncLinkPreviews();
+    if (closed) return;
+    closed = true; zoom.dispose(); image.removeAttribute('src');
+    overlay.close(); overlay.remove(); syncLinkPreviews();
     if (localGate.open && trigger.isConnected && !trigger.closest('[hidden]')) trigger.focus({preventScroll: true});
   };
-  overlay.addEventListener('click', dismiss);
+  close.addEventListener('click', dismiss);
+  overlay.addEventListener('click', event => {
+    if (event.target === overlay || event.target === stage || event.target === image) dismiss();
+  });
   overlay.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
   document.querySelector('#app-shell').append(overlay);
   overlay.showModal(); syncLinkPreviews();
+  return {close:dismiss};
 }
 
 function actionButton(label, paths) {

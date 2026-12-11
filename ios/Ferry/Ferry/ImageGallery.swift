@@ -78,7 +78,7 @@ struct ImageGallery: View {
         Group {
             switch model.images[message.id] {
             case .some(.some(let decoded)):
-                Image(uiImage: decoded).resizable().scaledToFit().accessibilityLabel(Text(verbatim: name))
+                ZoomableImage(image: decoded, name: name, step: { select(index, delta: $0) }, close: { current = nil })
             case .some(.none):
                 Text("Could not preview image. Save the original instead.").foregroundStyle(.white)
             case .none:
@@ -89,13 +89,6 @@ struct ImageGallery: View {
         .onAppear { model.showImage(message.id) }
         .onDisappear { model.hideImage(message.id) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(.rect)
-        .onTapGesture { current = nil }
-        .gesture(DragGesture(minimumDistance: 24).onEnded { drag in
-            let dx = drag.translation.width
-            guard entries.count > 1, abs(dx) > 72, abs(dx) > abs(drag.translation.height) else { return }
-            select(index, delta: dx < 0 ? 1 : -1)
-        })
         .overlay(alignment: .top) {
             HStack(spacing: 12) {
                 Text(verbatim: "\(index + 1) / \(entries.count) · \(name)").font(.callout.weight(.semibold)).lineLimit(1)

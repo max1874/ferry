@@ -1,9 +1,6 @@
 package com.max1874.ferry
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,10 +23,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +32,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlin.math.abs
 import kotlinx.coroutines.awaitCancellation
 
 /** Opens the originating view's gallery at a message ID. Absent outside a view that lists images. */
@@ -72,19 +64,14 @@ internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, s
             } finally { release() }
         }
     }
-    val threshold = with(LocalDensity.current) { 72.dp.toPx() }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().semantics { contentDescription = current.file.name }) {
             val bitmap = state.images[current.id]
-            var drag = 0f
-            val gestures = Modifier.fillMaxSize().pointerInput(entries.size) {
-                detectHorizontalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {
-                    if (abs(drag) > threshold) step(if (drag < 0) 1 else -1)
-                }) { change, amount -> change.consume(); drag += amount }
-            }.clickable(onClickLabel = "Close image viewer", onClick = close)
-            Box(gestures, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
-                    bitmap != null -> Image(bitmap.asImageBitmap(), current.file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    bitmap != null -> androidx.compose.runtime.key(current.id) {
+                        ZoomableImage(bitmap, current.file.name, Modifier.fillMaxSize(), step = step, close = close)
+                    }
                     state.images.containsKey(current.id) -> Text("Could not preview image. Save the original instead.", color = Color.White)
                     else -> CircularProgressIndicator(Modifier.size(32.dp).semantics { contentDescription = "Loading image" })
                 }
