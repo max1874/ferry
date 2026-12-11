@@ -333,7 +333,10 @@ test('notification switches review unsaved attachments and retain the local text
   await page.locator('#messages .message-text').filter({hasText:'Reply two'}).waitFor();
   assert.equal(await page.locator('#text').inputValue(), '');
   await page.locator('#timeline-select').selectOption('default');
-  await page.waitForURL(`${localhost}/`); await page.locator('#composer').waitFor();
+  await page.waitForURL(url => url.origin === localhost && url.pathname === '/' &&
+    [null, 'default'].includes(url.searchParams.get('timeline')));
+  await page.locator('#composer').waitFor();
+  assert.equal(await page.locator('#timeline-select').inputValue(), 'default');
   assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
   assert.deepEqual(f.interactions, [], 'restoring a draft never invokes the Agent');
 });

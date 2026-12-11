@@ -3,6 +3,7 @@ package com.max1874.ferry
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +20,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -112,7 +124,19 @@ private fun SenderAvatar(mark: SenderMark, state: FerryUiState, model: FerryView
     val key = mark.photoKey
     if (key != null) LaunchedEffect(key) { model.requestSenderPhoto(checkNotNull(mark.device), checkNotNull(mark.photo)) }
     val photo: Bitmap? = key?.let { state.senderPhotos[it] }
-    Box(Modifier.size(AVATAR).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer).clearAndSetSemantics { },
+    var showingPhoto by remember(key) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, key) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) showingPhoto = false }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(state.locked, photo) { if (state.locked || photo == null) showingPhoto = false }
+    if (showingPhoto && photo != null && !state.locked) ProfilePhotoViewer(photo, mark.name) { showingPhoto = false }
+    val action = if (photo != null) Modifier.clickable(enabled = !state.locked, role = Role.Button,
+        onClickLabel = "View profile photo") { showingPhoto = true }.semantics { contentDescription = "View profile photo of ${mark.name}" }
+    else Modifier.clearAndSetSemantics { }
+    Box(Modifier.size(AVATAR).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer).then(action),
         contentAlignment = Alignment.Center) {
         when {
             photo != null -> Image(photo.asImageBitmap(), null, Modifier.size(AVATAR), contentScale = ContentScale.Crop)

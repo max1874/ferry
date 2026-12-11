@@ -318,7 +318,11 @@ class FerryViewModel(
             mutableState.update { it.copy(statusMessage = readable(error), phase = ConnectionPhase.SETUP) }
             return
         } ?: return
+        // onCreate can deliver a notification before start(). Its origin was
+        // checked against the saved connection; only this cold start preserves it.
+        val notification = noticeTarget
         resetSession(parsed, storedToken)
+        if (notification != null) openFromNotification(parsed.origin, notification)
         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTING, statusMessage = null) }
         startRestoring()
     }
@@ -2118,9 +2122,32 @@ class FerryViewModel(
         mutableState.update { it.copy(currentDevice = device, timeline = next, timelines = catalog, messages = emptyList(),
             draft = "", pendingTimeline = null, timelineEditor = null, clearHistory = null, timelineError = null,
             phase = ConnectionPhase.CONNECTED, statusMessage = null, sendError = null) }
+        rememberTimeline(server.origin, device.id, next.id)
         restoreComposerDraft()
         readSessionInfo(generation)
         startPolling()
+    }
+
+    private fun rememberTimeline(origin: String, device: String, timeline: String) {
+        runCatching { settings.rememberTimeline(origin, device, timeline) }.exceptionOrNull()?.let { error ->
+            mutableState.update { it.copy(timelineError = readable(error)) }
+        }
+    }
+
+    /** Resolve startup before admitting a draft, feed or Send to the selected room. */
+    private suspend fun restoreLastTimeline(server: ServerEndpoint, credential: String, device: String, current: Long) {
+        val saved = runCatching { settings.lastTimeline(server.origin, device) }.getOrNull()
+        if (saved == null || saved == ServerEndpoint.DEFAULT_TIMELINE || draftDirty || noticeTarget != null) return
+        val rows = try { service.timelines(server, credential) }
+            catch (error: FerryApiException) { if (error.status == 404) emptyList() else throw error }
+        if (current != generation || !active || state.value.locked) throw CancellationException()
+        // Typing or a notification received while the catalog was loading owns
+        // the next destination; do not move that newer work to a remembered room.
+        if (draftDirty || noticeTarget != null) return
+        val selected = rows.firstOrNull { it.id == saved }
+            ?: rows.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default")
+        endpoint = server.scoped(selected.id)
+        mutableState.update { it.copy(timeline = selected, timelines = rows) }
     }
 
     fun openClearHistory() {
@@ -4192,6 +4219,9 @@ class FerryViewModel(
                         val previewRevision = linkPreviewRevision
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
+                        restoreLastTimeline(parsed, credential, session.device.id, current)
+                        if (current != generation) return@launch
+                        rememberTimeline(parsed.origin, session.device.id, state.value.timelineId)
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
                             sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, maxImageBytes = session.maxImageBytes,
                             features = session.features, statusMessage = null) }

@@ -7,6 +7,7 @@ function showImageGallery({origin, entries, initial, trigger, read, thumbnail, c
   const photo = find('.gallery-image'), save = find('.viewer-save'), strip = find('.gallery-strip');
   const previous = find('.gallery-prev'), next = find('.gallery-next'), closeButton = find('.gallery-close');
   const caption = find('.gallery-caption'), notice = find('.gallery-notice span'), retry = find('.gallery-retry');
+  const zoom = createImageZoom(find('.gallery-stage'), photo);
   const slots = new Map(), radius = 2;
   let index = initial, closed = false, full = null;
 
@@ -25,6 +26,7 @@ function showImageGallery({origin, entries, initial, trigger, read, thumbnail, c
   function dismiss() {
     if (closed) return;
     closed = true;
+    zoom.dispose();
     dialog.close(); dialog.remove(); releaseFull();
     for (const [entry, slot] of slots) release(entry, slot);
     onClose();
@@ -38,6 +40,7 @@ function showImageGallery({origin, entries, initial, trigger, read, thumbnail, c
     save.hidden = !url;
     notice.textContent = url ? '' : state?.error || 'Loading image…';
     retry.hidden = !state?.error;
+    zoom.refresh();
   }
   function loadFull(entry) {
     if (full?.entry === entry) return;
@@ -110,6 +113,7 @@ function showImageGallery({origin, entries, initial, trigger, read, thumbnail, c
     const selectionChanged = dialog.dataset.messageId !== entry.message.id;
     // A new explicit selection takes the shared read slot before unfinished
     // strip work. Completed thumbnails retain their element and owned URL.
+    if (selectionChanged) zoom.reset();
     if (selectionChanged) for (const [item,slot] of slots) {
       if (slot.started && !slot.settled) release(item,slot);
     }
