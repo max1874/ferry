@@ -30,6 +30,7 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { model.changingServer }, set: { if !$0 { model.cancelServerChange() } })) {
             ChangeServerView(model: model)
+                .tint(FerryTheme.accent)
         }
         .task { await model.start() }
     }
