@@ -1460,17 +1460,22 @@ function renderEditPreviews(e) {
   }
 }
 
-function openEditor(message, article) {
+function openEditor(message, article, returnFocus = null) {
   if (!localGate.open || document.hidden || activeView !== 'timeline' || editor || !currentDevice || !supportsEdit || selectingMessages || messageData.get(message.id) !== message) return;
   const form = document.querySelector('#message-editor-template').content.firstElementChild.cloneNode(true);
   const input = form.querySelector('textarea');
   const e = editor = {message, article, form, input, base: editVersion(message), generation: authGeneration,
-    request: null, conflict: false, deleted: false, dismissed: new Set(), note: '', save: form.querySelector('.edit-save'), cancel: form.querySelector('.edit-cancel'),
+    returnFocus, request: null, conflict: false, deleted: false, dismissed: new Set(), note: '', save: form.querySelector('.edit-save'), cancel: form.querySelector('.edit-cancel'),
     rebase: form.querySelector('.edit-rebase'), status: form.querySelector('.edit-status'), latest: form.querySelector('.edit-latest')};
   input.value = message.text;
   e.cancel.addEventListener('click', () => { if (editor === e && !e.request) closeEditor(true); });
   form.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.isComposing && !e.request && editor === e) { event.preventDefault(); closeEditor(true); }
+    if (event.isComposing || event.keyCode === 229 || event.repeat || editor !== e) return;
+    if (event.key === 'Escape' && !e.request) { event.preventDefault(); closeEditor(true); }
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      if (!e.save.disabled && !e.request) form.requestSubmit(e.save);
+    }
   });
   e.rebase.addEventListener('click', () => {
     if (editor !== e || e.request || e.deleted || editVersion(message) <= e.base) return;
@@ -1534,7 +1539,8 @@ function closeEditor(restoreFocus = false) {
   welcome.hidden = rendered.size !== 0;
   renderRecallToolbar();
   if (restoreFocus && hadFocus && activeView === 'timeline') {
-    (e.article.querySelector('.edit-action')?.isConnected ? e.article.querySelector('.edit-action') : textInput).focus({preventScroll: true});
+    (e.returnFocus?.isConnected ? e.returnFocus :
+      e.article.querySelector('.edit-action')?.isConnected ? e.article.querySelector('.edit-action') : textInput).focus({preventScroll: true});
   }
 }
 
@@ -3046,9 +3052,97 @@ textInput.addEventListener("paste", async (event) => {
   stageAttachments([new File([text], `Pasted-${stamp}.txt`, {type: "text/plain;charset=utf-8"})]);
 });
 
+// This explicit shortcut searches newest-first metadata, not just the rows
+// still mounted by virtualization. It never changes a poll cursor or sends text.
+let lastOwnEditRequest = null;
+async function editLastOwnMessage() {
+  if (lastOwnEditRequest) return;
+  const identity = currentDevice, visit = confirmationVisit, owner = authController.signal;
+  const controller = new AbortController(), {signal} = controller;
+  const allowed = () => currentDevice === identity && identity && localGate.open && timelines.ready && supportsEdit &&
+    !document.hidden && chatVisible() && confirmationVisit === visit && !textInput.value &&
+    document.activeElement === textInput && !editor && !selectingMessages && !recallingSelection &&
+    !sendProgress && !sendingText && !voice.busy && !document.querySelector('dialog[open]');
+  if (!allowed()) return;
+  lastOwnEditRequest = controller;
+  const abort = () => controller.abort(), hide = () => { if (document.hidden) abort(); };
+  owner.addEventListener('abort', abort, {once:true});
+  textInput.addEventListener('input', abort); textInput.addEventListener('blur', abort);
+  document.addEventListener('visibilitychange', hide);
+  const own = message => message.kind === 'text' && typeof message.text === 'string' &&
+    message.is_current_device === true && !retracted.has(message.id);
+  try {
+    let found;
+    if (supportsHistory) {
+      let before = 0;
+      while (allowed()) {
+        const page = await FerryTransfer.bounded(signal, s => readCurrentOriginals(
+          '/api/v1/messages?history=timeline&limit=50' + (before ? '&before=' + before : ''), s));
+        signal.throwIfAborted();
+        if (!allowed()) return;
+        validateResultPage(page, before, 'editable message history');
+        currentEdits.commit(page);
+        found = page.messages.find(own);
+        if (found || !page.has_more) break;
+        before = page.next_before;
+      }
+    } else {
+      // An older editing-capable server has only a forward feed. Walk it
+      // independently so an unsuccessful read cannot drain/retry the pager.
+      let after = 0;
+      while (allowed()) {
+        const page = await FerryTransfer.bounded(signal, s => readCurrentOriginals(
+          '/api/v1/messages?after=' + after + '&limit=50', s));
+        signal.throwIfAborted();
+        if (!allowed()) return;
+        if (!Array.isArray(page?.messages) || page.messages.length > 50 ||
+            !Number.isSafeInteger(page.next_cursor) || page.next_cursor < after) throw new Error('Invalid message feed.');
+        let previous = after;
+        for (const message of page.messages) {
+          if (!validSearchMessage(message) || message.sequence <= previous || message.sequence > page.next_cursor) {
+            throw new Error('Invalid message feed order.');
+          }
+          previous = message.sequence;
+        }
+        currentEdits.commit(page);
+        for (const message of page.messages) if (own(message)) found = message;
+        if (page.messages.length < 50) break;
+        if (page.next_cursor <= after) throw new Error('Invalid message feed cursor.');
+        after = page.next_cursor;
+      }
+    }
+    signal.throwIfAborted();
+    if (!allowed()) return;
+    if (!found) { setRecallResult('No editable message from this device in this timeline.'); return; }
+    followSenderProfiles([found]);
+    renderMessage(found);
+    const row = rendered.get(found.id);
+    if (!row || !own(row.message)) return;
+    // Focus now deliberately leaves the composer; earlier user focus/input
+    // changes cancel the lookup instead of stealing the user's new context.
+    textInput.removeEventListener('blur', abort);
+    focusTimelineMessage(found.id);
+    openEditor(row.message, row.article, textInput);
+    editor?.input.scrollIntoView({block:'nearest', behavior:'instant'});
+  } catch (error) {
+    if (!signal.aborted && allowed()) { sendError = 'Could not open the last message: ' + error.message; renderStatus(); }
+  } finally {
+    owner.removeEventListener('abort', abort);
+    textInput.removeEventListener('input', abort); textInput.removeEventListener('blur', abort);
+    document.removeEventListener('visibilitychange', hide);
+    if (lastOwnEditRequest === controller) lastOwnEditRequest = null;
+  }
+}
+
 textInput.addEventListener("keydown", (event) => {
   if (interactions.keydown(event)) return;
   if (document.querySelector("dialog[open]")) return;
+  if (event.key === "ArrowUp" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      !event.isComposing && event.keyCode !== 229 && !event.repeat && textInput.value === "") {
+    event.preventDefault();
+    void editLastOwnMessage();
+    return;
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
       (preferences["enter-mode"] === "enter" || event.ctrlKey || event.metaKey)) {
     event.preventDefault();
