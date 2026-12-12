@@ -18,7 +18,7 @@ On Web, right-click or long-press a message to open its menu; with the message f
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
 
-Favorites, Search, tag filters and type filters offer these menus and **Select messages** directly in their current results, including older originals outside the loaded chat. The header's selection action starts selection; a message or file-group menu can preselect its represented members. Copy and Forward use conversation order. Removing favorites, tags or messages reconciles the visible selection. Changing its query, filter, view or session retires decisions. Reply explicitly opens the original composer; Web Edit opens its existing editor. See [Selected message actions](message-selection.md#result-contexts) for scope and retry rules.
+Favorites, Search, tag filters and type filters offer these menus and **Select messages** directly in their current results, including older originals outside the loaded chat. The header's selection action starts selection; a message or file-group menu can preselect its represented members. Copy and Forward use conversation order. Removing favorites, tags or messages reconciles the visible selection. Changing its query, filter, view or session retires decisions. Reply on an individual result explicitly opens the original composer; whole-group Reply remains in the timeline. Web Edit opens its existing editor. See [Selected message actions](message-selection.md#result-contexts) for scope and retry rules.
 
 ## Forward to another timeline
 
@@ -233,7 +233,7 @@ Android asks before downloading an attachment, file-group ZIP or exported ZIP. O
 
 ## Reply with a quote
 
-Choose **Reply** in a message's menu, or in a file group's menu to quote the whole send. Web, Android and iOS keep the chosen original above the text composer until you send or cancel it. The preview names the sender's shared profile name when available. Choosing Reply never sends anything, and a quoted text reply is separate from queued attachments.
+Choose **Reply** in a message's menu, or in a timeline file group's menu to quote the whole send. Filtered results offer Reply on individual messages; a partial group never silently expands the quote to hidden siblings. Web, Android and iOS keep the chosen original above the text composer until you send or cancel it. The preview names the sender's shared profile name when available. Choosing Reply never sends anything, and a quoted text reply is separate from queued attachments.
 
 A sent reply stores a reference in the same timeline. Activate its quote to open the exact original, loading older history if needed; a group quote highlights the represented send. An edited original updates its quote. A deleted original, or a group that can no longer be resolved, becomes unavailable instead of linking to a different message. A group reply gives the connector its first original when used in a compatible Agent timeline.
 
