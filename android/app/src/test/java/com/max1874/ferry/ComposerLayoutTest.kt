@@ -261,8 +261,12 @@ class ComposerLayoutTest {
     private fun assertCollapsed() {
         assertInline(enforceWritingWidth = false)
         compose.runOnIdle {
-            assertFalse(editor().hasFocus())
-            assertEquals(1, editor().maxLines)
+            val field = editor()
+            assertFalse(field.hasFocus())
+            val font = field.paint.fontMetricsInt
+            val textHeight = field.height - field.compoundPaddingTop - field.compoundPaddingBottom
+            assertTrue("The rendered hint and draft must fit within one native text row",
+                textHeight <= font.bottom - font.top)
         }
     }
 

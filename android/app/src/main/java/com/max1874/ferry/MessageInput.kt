@@ -114,9 +114,14 @@ internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: 
     val metrics by rememberUpdatedState(onTextMetrics)
     AndroidView(modifier = modifier, factory = { PasteEditor(it, model).apply { setOnFocusChangeListener { _, has -> focus(has) } } }, update = {
         metrics(it.textSize, it.totalPaddingLeft + it.totalPaddingRight)
-        // Only the resting compact viewport shrinks; keep multiline input, selection and the same editor.
-        val visibleLines = if (collapsed) 1 else 5
-        if (it.maxLines != visibleLines) it.maxLines = visibleLines
+        // Cap the resting viewport by native font metrics: maxLines alone does not constrain a wrapped hint.
+        // This changes measurement only; multiline input, selection and the same editor stay intact.
+        if (collapsed) {
+            val font = it.paint.fontMetricsInt
+            val line = if (it.includeFontPadding) font.bottom - font.top else font.descent - font.ascent
+            val height = line + it.compoundPaddingTop + it.compoundPaddingBottom
+            if (it.maxHeight != height) it.maxHeight = height
+        } else if (it.maxLines != 5) it.maxLines = 5
         it.isEnabled = !state.locked && state.files.isEmpty()
         it.hint = if (state.reply != null) "Write your reply" else if (state.timelineProtected) { if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption" else "Message the AI connector" } else "Send to other devices"
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())
