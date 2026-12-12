@@ -41,7 +41,7 @@
       lastEditorWidth = width;
       lastFont = font;
       // app.js owns auto-height and its existing scroll/clearance behavior.
-      resizeComposer();
+      resizeComposer(collapsed !== wasCollapsed);
     }
   }
 

@@ -1201,13 +1201,16 @@ function updateComposer() {
   conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
 }
 
-function resizeComposer() {
+function resizeComposer(preserveEndZone = false) {
   textInput.style.height = "auto";
   // The folded narrow composer uses the textarea's existing single row.
   // Focus restores the same editor and its normal content-driven height.
   if (!composer.classList.contains('is-collapsed')) {
     textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
   }
+  // Opening the resting narrow row must not turn the existing end zone into
+  // an older reading position solely by adding composer clearance.
+  if (preserveEndZone === true) updateComposerClearance(true);
 }
 
 function formatSize(bytes) {
@@ -3507,15 +3510,16 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) compo
 window.addEventListener("resize", resizeComposer);
 window.addEventListener("scroll", () => { historyMotion.scrolled(); readerTravelled(); updateJumpToBottom(); }, { passive: true });
 window.addEventListener("resize", updateJumpToBottom);
+function updateComposerClearance(preserveEndZone = false) {
+  const root = document.documentElement;
+  const oldHeight = root.scrollHeight;
+  const atEnd = preserveEndZone ? nearChatBottom() : nearChatBottom(1);
+  conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
+  if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
+}
 const chatLayout = new ResizeObserver((entries) => {
   // Keep the last message above even a multiline draft or attachment preview.
-  for (const entry of entries) if (entry.target === composerShell && !composerShell.hidden) {
-    const root = document.documentElement;
-    const oldHeight = root.scrollHeight;
-    const atEnd = nearChatBottom(1);
-    conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
-    if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
-  }
+  for (const entry of entries) if (entry.target === composerShell && !composerShell.hidden) updateComposerClearance();
   lastScroll = scrollPlace(); // Layout changed, not the reader's intent.
   updateJumpToBottom();
 });
