@@ -260,11 +260,48 @@ import XCTest
         XCTAssertNil(MessageSelection.text(model.selectedMessages), "Copy cannot silently omit a file")
     }
 
-    private func connected() async throws -> ResultTestFixture {
+    func testFilteredGroupReplyCannotQuoteHiddenSiblingsButIndividualReplyKeepsDraft() async throws {
+        let all = try [ResultTestData.file(3), ResultTestData.file(4), ResultTestData.file(5)]
+        let fixture = try await connected(chat: Array(all.reversed()))
+        defer { fixture.close() }
+        let (model, service) = (fixture.model, fixture.service)
+        service.originals = Array(all.prefix(2).reversed())
+        let view = try await ResultTestView(surface: .types, model: model, service: service)
+        let source = view.context(model), shown = source.rows(in: model)
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(model.groupReplyTarget(all)?.count, 3, "The ordinary timeline keeps whole-send Reply")
+        XCTAssertNil(model.groupReplyTarget(shown, in: source),
+                     "Two filtered siblings cannot authorize the protocol's whole-send quote")
+        XCTAssertNil(model.groupReplyTarget(all, in: source),
+                     "Even a caller's hidden chat copy cannot expand the result's Reply scope")
+        model.draft = "Keep the original composer draft"
+        model.startGroupReply(shown, in: source)
+        XCTAssertNil(model.replyDraft, "Execution must retain the result context instead of falling back to chat")
+        let member = try XCTUnwrap(shown.first)
+        XCTAssertTrue(model.canReply(to: member, in: source))
+        let original = try await model.locate(member)
+        model.startReply(to: original)
+        XCTAssertEqual(model.replyDraft?.id, member.id)
+        XCTAssertEqual(model.replyDraft?.group, 0)
+        XCTAssertEqual(model.draft, "Keep the original composer draft")
+        model.cancelReply()
+        model.startGroupReply(all)
+        XCTAssertEqual(model.replyDraft?.group, 3)
+        model.cancelReply()
+        view.revision = UUID()
+        XCTAssertFalse(model.canReply(to: member, in: source), "A late result callback cannot start a reply")
+        XCTAssertNil(model.groupReplyTarget(shown, in: source))
+        model.startGroupReply(all, in: source)
+        XCTAssertNil(model.replyDraft, "A late group callback cannot discard its expired result context")
+        XCTAssertEqual(model.draft, "Keep the original composer draft")
+    }
+
+    private func connected(chat: [MessagePayload]? = nil) async throws -> ResultTestFixture {
         let suite = "MessageResultActionTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
         let service = try ResultTestService()
+        if let chat { service.chat = chat }
         let model = AppModel(client: service, credentials: ResultTestCredentials(), defaults: defaults)
         model.serverAddress = "http://127.0.0.1:8080"
         await model.connect()
@@ -343,7 +380,7 @@ private enum ResultTestData {
 @MainActor private final class ResultTestService: FerryServicing {
     let device = Device(id: ResultTestData.id(600), name: "Test iPhone", createdAt: "2026-12-12T00:00:00Z")
     let destination = TimelineInfo(id: ResultTestData.id(500), name: "Work")
-    let chat: [MessagePayload]
+    var chat: [MessagePayload]
     var originals: [MessagePayload]
     var deletes: [String] = []
     var favoriteWrites: [(String, Bool)] = []
@@ -362,7 +399,7 @@ private enum ResultTestData {
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
         var info = SessionPayload(device: device)
-        info.supportsHistory = true; info.supportsMessageForward = true; info.replies = true
+        info.supportsHistory = true; info.supportsMessageForward = true; info.replies = true; info.replyGroups = true
         return info
     }
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo] { [.defaultTimeline, destination] }

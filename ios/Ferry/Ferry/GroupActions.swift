@@ -195,7 +195,6 @@ struct GroupMenuContext {
     let surface: GroupSurface
     let shown: @MainActor () -> [MessagePayload]
     var source: MessageActionContext? = nil
-    var reply: (@MainActor ([MessagePayload]) -> Void)? = nil
 
     var liveRows: [MessagePayload] {
         guard source?.isCurrent(in: model) ?? true else { return [] }
@@ -213,10 +212,9 @@ struct GroupMenuItems: View {
         let model = context.model, groups = model.groups
         let files = members.filter { $0.file != nil }
         let idle = !groups.busy
-        if model.groupReplyTarget(files, in: context.source) != nil {
+        if context.surface == .timeline, model.groupReplyTarget(files, in: context.source) != nil {
             Button("Reply", systemImage: "arrowshape.turn.up.left") {
-                if let reply = context.reply { reply(files) }
-                else if context.surface == .timeline { model.startGroupReply(files) }
+                model.startGroupReply(files, in: context.source)
             }
         }
         Button("Save group", systemImage: "square.and.arrow.down") {

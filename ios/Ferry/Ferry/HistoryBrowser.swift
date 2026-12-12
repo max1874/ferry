@@ -224,8 +224,6 @@ struct HistoryBrowser: View {
         guard members.allSatisfy({ context.contains($0, in: model) }) else { return }
         if members.count == 1, let message = members.first, model.canReply(to: message, in: context) {
             locate(message, replyCount: 0, replyMembers: members)
-        } else if let target = model.groupReplyTarget(members, in: context) {
-            locate(target.first, replyCount: target.count, replyMembers: members)
         }
     }
 
@@ -240,7 +238,8 @@ struct HistoryBrowser: View {
                 guard !Task.isCancelled, current == revision else { return }
                 guard model.recallSelection == nil, context.contains(message, in: model) else { return }
                 if let replyCount {
-                    guard replyMembers.allSatisfy({ context.contains($0, in: model) }), model.canReply(to: original) else {
+                    guard replyCount == 0, replyMembers.count == 1,
+                          replyMembers.allSatisfy({ context.contains($0, in: model) }), model.canReply(to: original) else {
                         throw TransferIssue("Reply is no longer available. Your draft was kept.")
                     }
                     model.startReply(to: original, group: replyCount)
