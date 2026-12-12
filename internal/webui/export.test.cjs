@@ -89,6 +89,7 @@ async function fixture(t, {insecure = false, redeem, previewLoader = 'thumbnail'
       return route.fulfill(await state.data.get(p)());
     }
     if (req.method() === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
+    if (req.method() === 'GET' && p === '/api/v1/settings/time-zone') return route.fulfill({json:{time_zone:'UTC'}});
     if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
     if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json: {token: 'test', device: {id:'export-fixture', name: 'PC'}}});
     if (p === '/api/v1/messages') return route.fulfill({json: {messages: [], next_cursor: 0}});

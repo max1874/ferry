@@ -78,6 +78,7 @@ async function fixture(t, {site = localhost, permission = 'granted', answer = 'g
     if (p === `${api}settings/access`) return json({password_required:false});
     if (p === `${api}settings/file-limit`) return json({max_file_bytes:536870912});
     if (p === `${api}settings/integrations`) return json({tokens:[]});
+    if (p === `${api}settings/time-zone` && method === 'GET') return json({time_zone:'UTC'});
     const scoped = p.match(/^\/api\/v1\/timelines\/(default|[a-f0-9]{32})(?:\/(.+))?$/);
     const id = scoped ? scoped[1] : 'default', rest = scoped ? scoped[2] || '' : p.slice(api.length);
     if (f.fail.has(id) && rest === 'messages') return json({error:{message:'Rejected'}}, {status:f.fail.get(id)});

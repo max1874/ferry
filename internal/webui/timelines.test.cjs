@@ -32,6 +32,7 @@ async function fixture(t, {query='', capable=true, width=1280} = {}) {
     if (call.auth !== 'Bearer fixture-token') f.errors.push('Missing authorization: '+p);
     if (p === `${api}server/storage` && method === 'GET') return route.fulfill({status:404});
     if (p === `${api}session`) return route.fulfill({headers,json:{device}});
+    if (p === `${api}settings/time-zone` && method === 'GET') return route.fulfill({json:{time_zone:'UTC'}});
     const [,id,suffix] = p.match(/^\/api\/v1\/timelines\/(default|[a-f0-9]{32})(?:\/(.*))?$/) || [,'default',p.slice(api.length)];
     let result;
     if (f.intercept) result = await f.intercept(call,id,suffix);
