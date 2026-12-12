@@ -15,6 +15,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,17 +33,22 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w500dp-h1400dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ActionMenuIconsTest {
     @get:Rule val compose = createComposeRule()
+    private val scheduler = TestCoroutineScheduler()
+    private val dispatcher = StandardTestDispatcher(scheduler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val peer = FerryViewModelTest.FakeService()
     private val model = FerryViewModel(
-        FerryViewModelTest.FakeService(),
+        peer,
         FerryViewModelTest.MemoryCredentials(),
         FerryViewModelTest.MemorySettings(),
         FerryViewModelTest.MemoryContentStore(),
-        "Pixel",
+        "Pixel", scope, dispatcher,
     )
     private val state = FerryUiState(
         deviceName = "Pixel",
@@ -45,6 +57,25 @@ class ActionMenuIconsTest {
         favorites = Favorites(pollCursor = 0),
         tags = Tags(catalog = TagCatalog("initial", emptyList()), pollCursor = 0),
     )
+
+    /** Action admission needs the same connected session and visible originals as the rendered row. */
+    private fun connected(rows: List<FerryMessage>): FerryUiState {
+        val device = FerryDevice("d".repeat(32), "Pixel", DeviceKind.ANDROID, "2026-12-06T13:17:00Z")
+        peer.joinResult = { AccessClaim(device, "synthetic-test-token") }
+        peer.sessionInfoResult = { SessionInfo(device) }
+        peer.historyResult = { _, _ -> HistoryPage(SearchPage(rows, 0), rows.maxOf { it.sequence }, 0, 0, 0, 0, "initial") }
+        peer.tagsResult = { TagCatalog("initial", emptyList()) }
+        peer.taggedFeedResult = { after, retract, edit, favorite, tag -> MessagesPage(emptyList(), after,
+            nextRetractionCursor = retract, nextEditCursor = edit, nextFavoriteCursor = favorite,
+            nextTagCursor = tag, tagsRevision = "initial") }
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect(); scheduler.runCurrent()
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        assertEquals(rows, model.state.value.messages)
+        return model.state.value
+    }
+
+    @After fun close() { model.disconnect(); scope.cancel() }
 
     @Test fun attachmentAndCameraMenusHaveIconsAndKeepTheirPickerCallbacks() {
         var photos = 0
@@ -80,11 +111,12 @@ class ActionMenuIconsTest {
     @Test fun messageActionsKeepTheirOrderCopyTextAndDeleteConfirmation() {
         val message = FerryMessage.Text("0123456789abcdef0123456789abcdef", 1, "Pixel", DeviceKind.ANDROID,
             "2026-12-06T13:17:00Z", "A message with selectable text")
+        val shown = connected(listOf(message))
         compose.setContent {
-            FerryTheme { MessageRow(message, state, model, onDownload = { _, _ -> }) }
+            FerryTheme { MessageRow(message, shown, model, onDownload = { _, _ -> }) }
         }
         compose.onNodeWithText(message.text).performTouchInput { longClick() }
-        assertActionIcons("Copy", "Select text", "Add to favorites", "Tags", "Edit", "Delete")
+        assertActionIcons("Copy", "Select text", "Add to favorites", "Tags", "Edit", "Select messages", "Delete")
         compose.onNode(isPopup()).saveUiScreenshot("android-message-actions.png")
         compose.onNodeWithText("Copy").performClick()
         compose.runOnIdle {
@@ -102,11 +134,12 @@ class ActionMenuIconsTest {
             FerryMessage.File("file-$it", it.toLong(), "Pixel", DeviceKind.ANDROID, "2026-12-06T13:17:00Z",
                 FerryFile("document-$it.txt", "text/plain", 10, "/file-$it"), batchId = "batch")
         }
+        val shown = connected(files)
         compose.setContent {
-            FerryTheme { BatchBubble(TimelineEntry.Batch("batch", files), state, model, save = { _, _ -> }) }
+            FerryTheme { BatchBubble(TimelineEntry.Batch("batch", files), shown, model, save = { _, _ -> }) }
         }
         compose.onNodeWithText("2 files").performTouchInput { longClick() }
-        assertActionIcons("Save group", "Favorite group", "Tags", "Delete group")
+        assertActionIcons("Save group", "Favorite group", "Tags", "Select messages", "Delete group")
     }
 
     @Test fun timelineActionsKeepIconsEvenWhenAnActionIsDisabled() {

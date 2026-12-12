@@ -12,6 +12,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.longClick
@@ -117,37 +120,40 @@ class ResultMessageActionsUiTest {
         assertEquals(listOf(head), state.messages)
     }
 
+    private fun menu(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(isPopup()))
+
     private fun review(context: String, dark: Boolean) {
         show(context, dark)
         compose.onNodeWithText(first.text).performScrollTo().assertIsDisplayed()
         capture(context, "list", dark)
         compose.onNodeWithText(first.text).performMouseInput { click(center, MouseButton.Secondary) }
-        compose.onNodeWithText("Copy").assertIsDisplayed()
-        compose.onNodeWithText("Forward").assertIsDisplayed()
+        menu("Copy").assertIsDisplayed()
+        menu("Forward").assertIsDisplayed()
         assertStillIn(context)
         compose.runOnIdle { assertNull(model.state.value.bulkRecall) }
         capture(context, "message-menu", dark, popup = true)
         if (baseline) {
-            compose.onNodeWithText("Select messages").assertDoesNotExist()
+            menu("Select messages").assertDoesNotExist()
             if (context == "tags" || context == "types") {
-                compose.onNodeWithText("Edit").assertDoesNotExist()
-                compose.onNodeWithText("Delete").assertDoesNotExist()
+                menu("Edit").assertDoesNotExist()
+                menu("Delete").assertDoesNotExist()
             }
             return
         }
 
         val star = if (context == "favorites") "Remove from favorites" else "Add to favorites"
         val ordered = listOf("Reply", "Copy", "Forward", star, "Tags", "Edit", "Select messages", "Delete")
-        val bounds = ordered.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        val bounds = ordered.map { menu(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (a, b) -> a.top < b.top })
-        compose.onNodeWithText("Select messages").performClick()
+        menu("Select messages").performClick()
         compose.runOnIdle { assertEquals(setOf(first.id), model.state.value.bulkRecall!!.selectedIds) }
         assertStillIn(context)
         compose.onNodeWithText("Cancel").performClick()
 
         // The header command is available independently of a context menu in all four lists.
-        compose.onNodeWithContentDescription("More options").performClick()
-        compose.onNodeWithText("Select messages").performClick()
+        val headerMenu = hasContentDescription("More options")
+        compose.onNode(if (context == "search") headerMenu and hasAnyAncestor(isDialog()) else headerMenu).performClick()
+        menu("Select messages").performClick()
         compose.onNodeWithText("0 selected").assertIsDisplayed()
         val selectFirst = "Select message from ${first.senderName}: ${first.text}"
         val selectSecond = "Select message from ${second.senderName}: ${second.text}"
@@ -158,10 +164,10 @@ class ResultMessageActionsUiTest {
         assertStillIn(context)
         capture(context, "selection", dark)
         compose.onNodeWithContentDescription("Selected message actions").performClick()
-        compose.onNodeWithText("Copy").assertIsEnabled()
-        compose.onNodeWithText("Forward").assertIsEnabled()
-        compose.onNodeWithText(star).assertIsEnabled()
-        compose.onNodeWithText("Tags").assertIsEnabled()
+        menu("Copy").assertIsEnabled()
+        menu("Forward").assertIsEnabled()
+        menu(star).assertIsEnabled()
+        menu("Tags").assertIsEnabled()
         capture(context, "selection-actions", dark, popup = true)
         compose.runOnIdle {
             assertEquals(first.text + "\n\n" + second.text, model.selectedTextToCopy())
@@ -181,12 +187,12 @@ class ResultMessageActionsUiTest {
     @Test fun touchHoldOpensTheSameResultActionsWithoutStartingSelection() {
         show("tags", false)
         compose.onNodeWithText(first.text).performScrollTo().performTouchInput { longClick() }
-        compose.onNodeWithText("Copy").assertIsDisplayed()
+        menu("Copy").assertIsDisplayed()
         compose.runOnIdle { assertNull(model.state.value.bulkRecall) }
         assertStillIn("tags")
-        if (baseline) compose.onNodeWithText("Select messages").assertDoesNotExist()
+        if (baseline) menu("Select messages").assertDoesNotExist()
         else {
-            compose.onNodeWithText("Select messages").performClick()
+            menu("Select messages").performClick()
             compose.runOnIdle { assertEquals(setOf(first.id), model.state.value.bulkRecall!!.selectedIds) }
             assertStillIn("tags")
         }
