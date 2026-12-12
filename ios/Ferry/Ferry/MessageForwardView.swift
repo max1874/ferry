@@ -59,6 +59,8 @@ struct MessageForwardView: View {
     let session: UUID
     let source: String
     let onForwarded: @MainActor (String) -> Void
+    let isSourceCurrent: @MainActor () -> Bool
+    let permitsSource: @MainActor (MessagePayload) -> Bool
     @State private var batch: MessageSelectionBatch
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -74,15 +76,22 @@ struct MessageForwardView: View {
     @State private var submittedTarget: TimelineInfo?
     @State private var operation: Task<Void, Never>?
 
-    init(model: AppModel, message: MessagePayload) {
-        self.init(model: model, messages: [message])
+    init(model: AppModel, message: MessagePayload, context: MessageActionContext? = nil) {
+        self.init(model: model, messages: [message],
+                  isSourceCurrent: { context?.isCurrent(in: model) ?? true },
+                  permitsSource: { context?.contains($0, in: model) ?? model.isCurrentHit($0) })
     }
 
-    init(model: AppModel, messages: [MessagePayload], onForwarded: @escaping @MainActor (String) -> Void = { _ in }) {
+    init(model: AppModel, messages: [MessagePayload],
+         isSourceCurrent: @escaping @MainActor () -> Bool = { true },
+         permitsSource: (@MainActor (MessagePayload) -> Bool)? = nil,
+         onForwarded: @escaping @MainActor (String) -> Void = { _ in }) {
         self.model = model
         self.messages = MessageSelection.ordered(messages, ids: Set(messages.map(\.id)))
         session = model.sessionID; source = model.timeline.id
         self.onForwarded = onForwarded
+        self.isSourceCurrent = isSourceCurrent
+        self.permitsSource = permitsSource ?? { model.isCurrentHit($0) }
         _batch = State(initialValue: MessageSelectionBatch(messages))
     }
 
@@ -92,7 +101,7 @@ struct MessageForwardView: View {
     private var destination: TimelineInfo? { destinations.first { $0.id == destinationID } }
     private var resultDestination: TimelineInfo? { submittedTarget ?? destination }
     private var current: Bool {
-        session == model.sessionID && batch.remaining.allSatisfy { model.currentHistoryRow($0) != nil }
+        session == model.sessionID && isSourceCurrent() && batch.remaining.allSatisfy(permitsSource)
     }
     private var canSubmit: Bool {
         guard current, operation == nil, batch.unknown == 0, !batch.remaining.isEmpty, !loadingDestinations,
@@ -245,14 +254,15 @@ struct MessageForwardView: View {
                 // Nothing reached the destination: the user may pick another one.
                 if batch.confirmed == 0 && batch.unknown == 0 { submittedTarget = nil }
             }
-            await batch.run(isCurrent: { session == model.sessionID }) { members in
+            await batch.run(isCurrent: { session == model.sessionID && isSourceCurrent() }) { members in
                 let message = members[0]
-                guard model.isActive, !model.localLock.locked else {
-                    return [message.id: .failed("Forward stopped when this app left the foreground.")]
+                guard model.isActive, !model.localLock.locked, permitsSource(message) else {
+                    return [message.id: .failed("The source view or message changed. Close and review it again.")]
                 }
                 let requestID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
                 do {
-                    let result = try await model.forwardMessage(message, to: target, requestID: requestID, expectedBinding: binding)
+                    let result = try await model.forwardMessage(message, to: target, requestID: requestID, expectedBinding: binding,
+                                                                isCurrent: { isSourceCurrent() && permitsSource(message) })
                     guard session == model.sessionID else { return [:] }
                     outcomes[message.id] = result
                     switch result {

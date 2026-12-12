@@ -58,6 +58,10 @@ struct FilteredTimeline: View {
         }
     }
     private var title: String { query.title(query.tags.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" }) }
+    private var actionContext: MessageActionContext {
+        let current = revision, session = model.sessionID
+        return MessageActionContext(id: current, session: session, current: { revision == current }, shown: { rows })
+    }
 
     var body: some View {
         ScrollView {
@@ -71,11 +75,11 @@ struct FilteredTimeline: View {
                     if changedSinceRead || rows.count != hits.count { Text("Some results changed."); Button("Refresh") { load(more: false) } }
                     ForEach(rows) { message in
                         VStack(alignment: .leading, spacing: 6) {
-                            MessageRow(model: model, message: message, history: true, tagActions: false, playerActive: galleryID == nil, image: model.images[message.id],
+                            MessageRow(model: model, message: message, history: true, playerActive: galleryID == nil, image: model.images[message.id],
                                 senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                 loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
-                                recalling: false, recall: {}, edit: nil, selection: nil, toggleSelection: {})
-                            Button("Go to message") { locate(message) }.font(.caption).disabled(locating != nil)
+                                recalling: model.retracting.contains(message.id), edit: nil, selection: model.recallSelection, toggleSelection: { model.toggleRecallSelection(message.id) })
+                            Button("Go to message") { locate(message) }.font(.caption).disabled(locating != nil || model.recallSelection != nil)
                         }
                     }
                     if before > 0 { Button("Show more") { load(more: true) }.disabled(job != nil) }
@@ -88,6 +92,7 @@ struct FilteredTimeline: View {
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID).playbackBar(model.playback)
             }
+            .modifier(MessageResultPresentation(model: model, context: actionContext, selectionControls: false, reply: reply))
             .onChange(of: query, initial: true) { load(more: false) }
             .onChange(of: model.tags.states) { old, new in
                 if loaded && !query.tags.isEmpty && new.contains(where: { id, state in
@@ -95,12 +100,16 @@ struct FilteredTimeline: View {
                 }) { changedSinceRead = true }
             }
             .onChange(of: model.sessionID) { close() }
-            .onDisappear { job?.cancel(); locating?.cancel(); galleryID = nil; model.releaseHistoryRows() }
+            .onDisappear {
+                model.leaveRecallSelection(context: revision)
+                revision = UUID(); hits = []
+                job?.cancel(); locating?.cancel(); galleryID = nil; model.releaseHistoryRows()
+            }
     }
 
     private func load(more: Bool) {
         if more { guard before > 0, job == nil else { return } }
-        else { job?.cancel(); locating?.cancel(); locating = nil; revision = UUID(); hits = []; before = 0; loaded = false; changedSinceRead = false; model.releaseHistoryRows() }
+        else { model.leaveRecallSelection(context: revision); job?.cancel(); locating?.cancel(); locating = nil; revision = UUID(); hits = []; before = 0; loaded = false; changedSinceRead = false; model.releaseHistoryRows() }
         let current = revision, session = model.sessionID, filter = query, cursor = more ? before : 0
         issue = nil
         job = Task {
@@ -115,7 +124,7 @@ struct FilteredTimeline: View {
         }
     }
     private func locateQuote(_ ref: ReplyRef) {
-        guard ref.live, locating == nil else { return }
+        guard ref.live, locating == nil, model.recallSelection == nil else { return }
         let current = revision
         locating = Task {
             defer { if current == revision { locating = nil } }
@@ -126,14 +135,26 @@ struct FilteredTimeline: View {
             } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
-    private func locate(_ message: MessagePayload) {
-        guard locating == nil, rows.contains(message) else { return }
+    private func reply(_ members: [MessagePayload]) {
+        guard members.count == 1, let message = members.first,
+              model.canReply(to: message, in: actionContext) else { return }
+        locate(message, replying: true)
+    }
+
+    private func locate(_ message: MessagePayload, replying: Bool = false) {
+        let context = actionContext
+        guard locating == nil, model.recallSelection == nil, context.contains(message, in: model) else { return }
         let current = revision
         locating = Task {
             defer { if current == revision { locating = nil } }
             do {
                 let original = try await model.locate(message)
                 guard !Task.isCancelled, current == revision else { return }
+                guard model.recallSelection == nil, context.contains(message, in: model) else { return }
+                if replying {
+                    guard model.canReply(to: original) else { throw TransferIssue("Reply is no longer available. Your draft was kept.") }
+                    model.startReply(to: original)
+                }
                 jump(original, false)
             } catch { if !Task.isCancelled, current == revision { issue = error.localizedDescription } }
         }

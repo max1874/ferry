@@ -11,6 +11,8 @@ final class AppModel {
     /// a revoked device ends it.
     struct RecallSelection {
         enum Phase: Equatable { case selecting, recalling, stopping }
+        let id = UUID()
+        var context: MessageActionContext? = nil
         var ids: Set<String> = []
         var phase: Phase = .selecting
         /// Size of the last confirmed batch. Zero before the first confirmation
@@ -19,6 +21,10 @@ final class AppModel {
         var attempted = 0
         /// Why each failed recall failed. A failed item stays selected.
         var failures: [String: String] = [:]
+        /// Retain the reviewed IDs after a filter removes a row, so its in-flight ACK still counts.
+        var reviewedIDs: Set<String> = []
+        var confirmedIDs: Set<String> = []
+        var confirmed: Int { confirmedIDs.count }
         var isBusy: Bool { phase != .selecting }
     }
 
@@ -552,16 +558,18 @@ final class AppModel {
     }
 
     /// Reply is offered on a live, confirmed chat row when the server supports replies and no files are queued.
-    func canReply(to message: MessagePayload) -> Bool {
+    func canReply(to message: MessagePayload, in context: MessageActionContext? = nil) -> Bool {
+        let listed = context.map { $0.contains(message, in: self) } ?? messages.contains(message)
         guard supportsReplies, isActive, !localLock.locked, phase == .connected, timelineBefore != nil,
-              messages.contains(message), !isRecalled(message.id), recallSelection == nil, !preparingFiles, !voice.busy, !camera.busy,
+              listed, !isRecalled(message.id), recallSelection == nil, !preparingFiles, !voice.busy, !camera.busy,
               TimelineJSON.hex(message.id), message.sequence > 0, files.isEmpty, !isSending else { return false }
         return !timeline.protected || agentReady && agent.pending == nil && agent.media == nil
     }
 
     /// A file group's Reply quotes its whole send through its first file, as on Web; nil when the group offers none.
-    func groupReplyTarget(_ members: [MessagePayload]) -> GroupReply? {
-        guard supportsReplyGroups, let target = GroupReply(members), canReply(to: target.first) else { return nil }
+    func groupReplyTarget(_ members: [MessagePayload], in context: MessageActionContext? = nil) -> GroupReply? {
+        guard supportsReplyGroups, let target = GroupReply(members), canReply(to: target.first, in: context),
+              context.map({ source in members.allSatisfy { source.contains($0, in: self) } }) ?? true else { return nil }
         return target
     }
 
@@ -585,8 +593,10 @@ final class AppModel {
         replyDraft = nil
     }
 
-    func retract(_ message: MessagePayload) async {
-        guard isActive, !localLock.locked, recallSelection == nil, !retracting.contains(message.id), let endpoint, let token else { return }
+    func retract(_ message: MessagePayload, in context: MessageActionContext? = nil) async {
+        guard isActive, !localLock.locked, recallSelection == nil, !retracting.contains(message.id),
+              context.map({ $0.contains(message, in: self) }) ?? isCurrentHit(message),
+              let endpoint, let token else { return }
         let current = generation
         retracting.insert(message.id)
         sendError = nil
@@ -604,17 +614,67 @@ final class AppModel {
         }
     }
 
-    func startRecallSelection() {
-        guard isActive, !localLock.locked, recallSelection == nil, !messages.isEmpty, retracting.isEmpty, !isSending else { return }
-        recallSelection = RecallSelection()
+    /// Results supply their own live rows; nil is the ordinary chat. IDs never fall back across surfaces.
+    func startRecallSelection(in context: MessageActionContext? = nil, selecting ids: Set<String> = []) {
+        let rows = context.map { $0.rows(in: self) } ?? messages
+        guard isActive, !localLock.locked, recallSelection == nil, !rows.isEmpty,
+              retracting.isEmpty, !isSending else { return }
+        recallSelection = RecallSelection(context: context, ids: ids.intersection(rows.map(\.id)))
+    }
+
+    var recallRows: [MessagePayload] {
+        guard let selection = recallSelection else { return [] }
+        return selection.context.map { $0.rows(in: self) } ?? messages
+    }
+
+    var selectedMessages: [MessagePayload] {
+        MessageSelection.ordered(recallRows, ids: recallSelection?.ids ?? [])
+    }
+
+    func selectionIsCurrent(_ id: UUID) -> Bool {
+        guard let selection = recallSelection, selection.id == id else { return false }
+        return selection.context?.isCurrent(in: self) ?? true
+    }
+
+    func selectionContains(_ message: MessagePayload, selection id: UUID) -> Bool {
+        selectionIsCurrent(id) && recallSelection?.ids.contains(message.id) == true &&
+            recallRows.contains { MessageForwardCopy.matchesSource($0, original: message) }
+    }
+
+    func reconcileRecallSelection() {
+        guard var selection = recallSelection else { return }
+        guard selectionIsCurrent(selection.id) else { recallSelection = nil; return }
+        let visible = Set(recallRows.map(\.id))
+        selection.ids.formIntersection(visible)
+        selection.failures = selection.failures.filter { selection.ids.contains($0.key) }
+        recallSelection = selection
+    }
+
+    /// A query or view exit retires even a running batch. Its in-flight request may settle, but no next ID starts.
+    func leaveRecallSelection(context id: UUID) {
+        if recallSelection?.context?.id == id { recallSelection = nil }
     }
 
     func toggleRecallSelection(_ id: String) {
-        guard var selection = recallSelection, !selection.isBusy, messages.contains(where: { $0.id == id }) else { return }
-        if selection.ids.remove(id) == nil { selection.ids.insert(id) }
-        selection.failures[id] = nil
-        selection.attempted = 0
+        toggleRecallSelection([id])
+    }
+
+    func toggleRecallSelection(_ ids: Set<String>) {
+        reconcileRecallSelection()
+        guard var selection = recallSelection, !selection.isBusy else { return }
+        let eligible = ids.intersection(recallRows.map(\.id))
+        guard !eligible.isEmpty else { return }
+        if eligible.isSubset(of: selection.ids) { selection.ids.subtract(eligible) }
+        else { selection.ids.formUnion(eligible) }
+        for id in eligible { selection.failures[id] = nil }
+        selection.attempted = 0; selection.reviewedIDs = []; selection.confirmedIDs = []
         recallSelection = selection
+    }
+
+    func recallReview() -> MessageRecallReview? {
+        reconcileRecallSelection()
+        guard let selection = recallSelection, !selection.isBusy, !selection.ids.isEmpty else { return nil }
+        return MessageRecallReview(selection: selection.id, ids: selection.ids)
     }
 
     /// Before a batch, Cancel changes nothing. During one it stops after the
@@ -633,20 +693,27 @@ final class AppModel {
     /// Recalls the confirmed selection one message at a time through the same
     /// request as `retract`. A success leaves the selection with its row; a
     /// failure stays selected with its reason, so a retry sends only those.
-    func recallSelected() async {
+    func recallSelected(confirming review: MessageRecallReview? = nil) async {
+        reconcileRecallSelection()
         guard var selection = recallSelection, !selection.isBusy, !selection.ids.isEmpty,
-              let endpoint, let token else { return }
-        let current = generation
-        // Freeze IDs, not row positions: polling can add or remove rows between requests.
-        let ids = messages.map(\.id).filter { selection.ids.contains($0) }
+              isActive, !localLock.locked, let endpoint, let token else { return }
+        if let review {
+            guard review.selection == selection.id, review.ids == selection.ids else { return }
+        }
+        let current = generation, selectionID = selection.id
+        // Freeze visible originals in conversation order, never row positions or hidden chat copies.
+        let ids = selectedMessages.map(\.id)
         selection.ids = Set(ids)
         selection.phase = .recalling
         selection.attempted = ids.count
+        selection.reviewedIDs = Set(ids); selection.confirmedIDs = []
         selection.failures = [:]
         recallSelection = selection
         for id in ids {
-            guard current == generation, let live = recallSelection, live.phase == .recalling else { break }
-            guard live.ids.contains(id) else { continue } // Recalled by another device meanwhile.
+            reconcileRecallSelection()
+            guard current == generation, selectionIsCurrent(selectionID),
+                  let live = recallSelection, live.phase == .recalling else { break }
+            guard live.ids.contains(id) else { continue } // Removed from the originating result meanwhile.
             do {
                 try await client.retract(endpoint: endpoint, token: token, id: id)
                 guard current == generation else { return }
@@ -659,14 +726,14 @@ final class AppModel {
                     handle(error, generation: current)
                     return
                 }
-                if recallSelection?.ids.contains(id) == true {
+                if recallSelection?.id == selectionID, recallSelection?.ids.contains(id) == true {
                     recallSelection?.failures[id] = error.localizedDescription
                 }
             }
         }
-        guard current == generation, var finished = recallSelection else { return }
+        guard current == generation, var finished = recallSelection, finished.id == selectionID else { return }
         finished.phase = .selecting
-        recallSelection = finished.ids.isEmpty ? nil : finished
+        recallSelection = finished.ids.isEmpty && finished.context == nil ? nil : finished
     }
 
     private func removeMessage(_ id: String) {
@@ -686,8 +753,9 @@ final class AppModel {
         // batch, selection ends once nothing is left to act on.
         if var selection = recallSelection {
             let wasSelected = selection.ids.remove(id) != nil
+            if selection.reviewedIDs.contains(id) { selection.confirmedIDs.insert(id) }
             selection.failures[id] = nil
-            if !selection.isBusy, messages.isEmpty || (wasSelected && selection.ids.isEmpty) {
+            if !selection.isBusy, selection.context == nil, messages.isEmpty || (wasSelected && selection.ids.isEmpty) {
                 recallSelection = nil
             } else {
                 recallSelection = selection
@@ -1146,8 +1214,8 @@ final class AppModel {
 
     /// Explicit forwarding has its own operation; it never borrows or clears either timeline's draft.
     func forwardMessage(_ original: MessagePayload, to destination: TimelineInfo, requestID: String,
-                        expectedBinding: String?) async throws -> MessageForwardOutcome {
-        guard !forwardingMessage, canForward(original), MessageForwardCopy.validSource(original),
+                        expectedBinding: String?, isCurrent: @escaping @MainActor () -> Bool = { true }) async throws -> MessageForwardOutcome {
+        guard isCurrent(), !forwardingMessage, canForward(original), MessageForwardCopy.validSource(original),
               destination.id != timeline.id, original.kind == .text || !destination.protected else {
             throw TransferIssue("This message cannot be forwarded now.")
         }
@@ -1187,6 +1255,7 @@ final class AppModel {
         var dispatched = false
         do {
             let outcome: MessageForwardOutcome = try await foreground { client, endpoint, token in
+                guard isCurrent() else { throw TransferIssue("The source view changed. Close and review the message again.") }
                 let scoped = try endpoint.scoped(target.id)
                 dispatched = true
                 if let body {
@@ -2307,6 +2376,9 @@ final class AppModel {
                 fresh.append(pending.flatMap { $0.sequence == message.sequence && $0.editSequence > message.editSequence ? $0 : nil } ?? message)
             case nil:
                 if message.editSequence > (pendingEdits[message.id]?.editSequence ?? -1) { pendingEdits[message.id] = message }
+                if let old = historyRecords[message.id], message.editSequence > old.editSequence {
+                    historyRecords[message.id] = message
+                }
             case .visible:
                 // Seen again (a send confirmation, a poll, an edit receipt): keep the newest text.
                 guard let index = messages.firstIndex(where: { $0.id == message.id }) else { continue }
@@ -2344,16 +2416,21 @@ final class AppModel {
         FavoriteRemoval(messageID: message.id, star: favorites[message.id], session: sessionID)
     }
 
-    func setFavorite(_ message: MessagePayload, value: Bool, confirmation: FavoriteRemoval? = nil) async {
-        guard supportsFavorites, !starring.contains(message.id), messageStates[message.id] != .retracted else { return }
+    func setFavorite(_ message: MessagePayload, value: Bool, confirmation: FavoriteRemoval? = nil,
+                     in context: MessageActionContext? = nil) async {
+        guard supportsFavorites, !starring.contains(message.id), messageStates[message.id] != .retracted,
+              context.map({ $0.contains(message, in: self) }) ?? isCurrentHit(message) else { return }
         if !value {
-            guard let confirmation, confirmation.applies(star: favorites[message.id], listed: messages.contains { $0.id == message.id } || historyRecords[message.id] != nil, session: sessionID) else { return }
+            guard let confirmation, confirmation.applies(star: favorites[message.id], listed: context.map({ $0.contains(message, in: self) }) ?? (messages.contains { $0.id == message.id } || historyRecords[message.id] != nil), session: sessionID) else { return }
         }
         let current = generation
         starring.insert(message.id)
         defer { if current == generation { starring.remove(message.id) } }
         do {
-            let change = try await foreground { try await $0.setFavorite(endpoint: $1, token: $2, id: message.id, value: value) }
+            let change = try await foreground { client, endpoint, token in
+                guard context.map({ $0.contains(message, in: self) }) ?? self.isCurrentHit(message) else { throw CancellationError() }
+                return try await client.setFavorite(endpoint: endpoint, token: token, id: message.id, value: value)
+            }
             guard current == generation else { return }
             mergeFavorite(change)
         } catch {
@@ -2477,7 +2554,9 @@ final class AppModel {
 
     func favoriteRows(ids: Set<String>, before: Int64, since firstSnapshot: Int64) -> [MessagePayload] {
         var loaded = historyRecords
-        for row in messages { loaded[row.id] = row }
+        for row in messages + Array(pendingEdits.values) {
+            if row.editSequence >= (loaded[row.id]?.editSequence ?? -1) { loaded[row.id] = row }
+        }
         return favorites.values.compactMap { change -> MessagePayload? in
             guard change.favorite, !isRecalled(change.id), let row = loaded[change.id],
                   ids.contains(row.id) || (change.sequence > firstSnapshot && row.sequence >= before) else { return nil }
@@ -2549,9 +2628,12 @@ final class AppModel {
     }
 
     /// A group action already reviewed the displayed IDs and owns its confirmation.
-    func setFavorite(_ id: String, value: Bool) async throws {
-        guard supportsFavorites, !isRecalled(id) else { throw TransferIssue("The message is no longer available.") }
-        let receipt = try await foreground { try await $0.setFavorite(endpoint: $1, token: $2, id: id, value: value) }
+    func setFavorite(_ id: String, value: Bool, isCurrent: @escaping @MainActor () -> Bool = { true }) async throws {
+        guard isCurrent(), supportsFavorites, !isRecalled(id) else { throw TransferIssue("The message is no longer available.") }
+        let receipt = try await foreground { client, endpoint, token in
+            guard isCurrent() else { throw TransferIssue("The source view changed. Review the messages again.") }
+            return try await client.setFavorite(endpoint: endpoint, token: token, id: id, value: value)
+        }
         mergeFavorite(receipt)
     }
 
@@ -2562,9 +2644,10 @@ final class AppModel {
         return try await foreground { try await $0.groupZip(endpoint: $1, token: $2, batch: batch, ids: members.map(\.id)) }
     }
 
-    func editText(_ original: MessagePayload, text: String, dismissedPreviews: [String] = []) async throws {
+    func editText(_ original: MessagePayload, text: String, dismissedPreviews: [String] = [],
+                  isCurrent: @escaping @MainActor () -> Bool = { true }) async throws {
         try Task.checkCancellation()
-        guard isActive, !localLock.locked, original.kind == .text, let endpoint, let token else { throw CancellationError() }
+        guard isCurrent(), isActive, !localLock.locked, original.kind == .text, let endpoint, let token else { throw CancellationError() }
         guard supportsTextEdits else { throw TransferIssue("This server does not support text editing yet.") }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else {
             throw TransferIssue("Enter text up to 64 KiB.")
@@ -2575,14 +2658,15 @@ final class AppModel {
             throw TransferIssue("This server does not support removing previews yet.")
         }
         guard messageStates[original.id] != .retracted else { throw TransferIssue("This message was deleted.") }
-        if let latest = messages.first(where: { $0.id == original.id }), latest.editSequence != original.editSequence {
+        if !isCurrentHit(original) {
             throw FerryAPIError(status: 409, code: "edit_conflict", message: "Another device edited this message.")
         }
         guard editTasks[original.id] == nil else { throw TransferIssue("Wait for the current edit to finish.") }
         let current = generation
         // A submitted edit remains owned by the session when its sheet disappears; it is never replayed.
         let task = Task { [client] in
-            try await client.editText(endpoint: endpoint, token: token, original: original, text: text, dismissedPreviews: dismissedPreviews)
+            guard isCurrent() else { throw TransferIssue("The source view changed. Your edit draft was kept.") }
+            return try await client.editText(endpoint: endpoint, token: token, original: original, text: text, dismissedPreviews: dismissedPreviews)
         }
         editTasks[original.id] = task
         defer { if current == generation { editTasks[original.id] = nil } }

@@ -13,7 +13,7 @@ struct SelectionActionsMenu: View {
     }
 
     private var selected: [MessagePayload] {
-        MessageSelection.ordered(model.messages, ids: model.recallSelection?.ids ?? [])
+        model.selectedMessages
     }
     private var valid: Bool {
         !selected.isEmpty && selected.count == model.recallSelection?.ids.count
@@ -57,22 +57,27 @@ struct SelectionActionsMenu: View {
         .sheet(item: $review) { action in
             switch action.kind {
             case .forward:
-                MessageForwardView(model: model, messages: action.messages) { id in
-                    guard action.session == model.sessionID, model.recallSelection?.ids.contains(id) == true else { return }
+                MessageForwardView(model: model, messages: action.messages,
+                                   isSourceCurrent: { model.selectionIsCurrent(action.selection) },
+                                   permitsSource: { model.selectionContains($0, selection: action.selection) }) { id in
+                    guard action.session == model.sessionID, model.selectionIsCurrent(action.selection),
+                          model.recallSelection?.ids.contains(id) == true else { return }
                     model.toggleRecallSelection(id)
                 }
             case .favorite, .unfavorite:
-                SelectionFavoritesView(model: model, messages: action.messages, removing: action.kind == .unfavorite)
+                SelectionFavoritesView(model: model, messages: action.messages, removing: action.kind == .unfavorite, selection: action.selection)
             case .tags:
-                SelectionTagsView(model: model, messages: action.messages)
+                SelectionTagsView(model: model, messages: action.messages, selection: action.selection)
             }
         }
+        .onChange(of: model.recallSelection?.id) { review = nil }
     }
 
     private func present(_ kind: SelectionActionReview.Kind) {
-        guard valid else { return }
+        model.reconcileRecallSelection()
+        guard valid, let selection = model.recallSelection else { return }
         copied = false
-        review = SelectionActionReview(kind: kind, messages: selected, session: model.sessionID)
+        review = SelectionActionReview(kind: kind, messages: selected, session: model.sessionID, selection: selection.id)
     }
 }
 
@@ -82,6 +87,7 @@ private struct SelectionActionReview: Identifiable {
     let kind: Kind
     let messages: [MessagePayload]
     let session: UUID
+    let selection: UUID
 }
 
 /// A receipt summary remains separate from the live selection, so other actions keep their scope.
@@ -123,6 +129,7 @@ private struct SelectionFavoritesView: View {
     let model: AppModel
     let removing: Bool
     let session: UUID
+    let selection: UUID
     let removals: [String: FavoriteRemoval]
     @State private var batch: MessageSelectionBatch
     @State private var operation: Task<Void, Never>?
@@ -130,15 +137,15 @@ private struct SelectionFavoritesView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
-    init(model: AppModel, messages: [MessagePayload], removing: Bool) {
-        self.model = model; self.removing = removing; session = model.sessionID
+    init(model: AppModel, messages: [MessagePayload], removing: Bool, selection: UUID) {
+        self.model = model; self.removing = removing; session = model.sessionID; self.selection = selection
         removals = Dictionary(uniqueKeysWithValues: messages.compactMap { message in
             model.favoriteRemoval(for: message).map { (message.id, $0) }
         })
         _batch = State(initialValue: MessageSelectionBatch(messages))
     }
 
-    private var current: Bool { session == model.sessionID && model.recallSelection != nil }
+    private var current: Bool { session == model.sessionID && model.selectionIsCurrent(selection) }
     private var title: String { removing ? "Remove from favorites" : "Add to favorites" }
 
     var body: some View {
@@ -195,19 +202,19 @@ private struct SelectionFavoritesView: View {
                 let message = members[0], id = members[0].id
                 guard model.isActive, !model.localLock.locked, model.featureEnabled("ferry.display.favorites"),
                       model.supportsFavorites, !model.isRecalled(id), !model.retracting.contains(id),
-                      !model.starring.contains(id), model.recallSelection?.ids.contains(id) == true else {
+                      !model.starring.contains(id), model.selectionContains(message, selection: selection) else {
                     return [id: .failed("The selection or feature changed. Close and review it again.")]
                 }
                 if model.isFavorite(id) == value { return [id: .confirmed] }
                 if removing {
                     guard let decision = removals[id],
-                          decision.applies(star: model.favorites[id], listed: model.messages.contains { $0.id == message.id },
+                          decision.applies(star: model.favorites[id], listed: model.selectionContains(message, selection: selection),
                                            session: model.sessionID) else {
                         return [id: .failed("This favorite changed. Close and review its new star before removing it.")]
                     }
                 }
                 do {
-                    try await model.setFavorite(id, value: value)
+                    try await model.setFavorite(id, value: value, isCurrent: { model.selectionContains(message, selection: selection) })
                     return [id: .confirmed]
                 } catch {
                     return [id: MessageSelectionBatch.favoriteFailure(error)]
@@ -221,6 +228,7 @@ private struct SelectionTagsView: View {
     let model: AppModel
     let messages: [MessagePayload]
     let session: UUID
+    let selection: UUID
     @State private var batch: MessageSelectionBatch?
     @State private var chosenTag: TagInfo?
     @State private var adding = true
@@ -228,14 +236,15 @@ private struct SelectionTagsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
-    init(model: AppModel, messages: [MessagePayload]) {
-        self.model = model; self.messages = messages; session = model.sessionID
+    init(model: AppModel, messages: [MessagePayload], selection: UUID) {
+        self.model = model; self.messages = messages; session = model.sessionID; self.selection = selection
     }
 
-    private var current: Bool { session == model.sessionID && model.recallSelection != nil }
+    private var current: Bool { session == model.sessionID && model.selectionIsCurrent(selection) }
     private var available: [TagInfo] { model.tags.available(in: model.timeline.id) }
+    private var selectable: [MessagePayload] { messages.filter { model.selectionContains($0, selection: selection) } }
     private var canChoose: Bool {
-        current && operation == nil && model.isActive && !model.localLock.locked
+        current && !selectable.isEmpty && operation == nil && model.isActive && !model.localLock.locked
             && model.featureEnabled("ferry.display.tags") && (batch?.unknown ?? 0) == 0
     }
 
@@ -290,7 +299,7 @@ private struct SelectionTagsView: View {
     }
 
     private func tagRow(_ tag: TagInfo) -> some View {
-        let mark = model.tags.mark(tag.id, members: messages)
+        let mark = model.tags.mark(tag.id, members: selectable)
         return Menu {
             Button("Apply to all selected", systemImage: "plus") { choose(tag, add: true) }
                 .disabled(mark == .all)
@@ -318,7 +327,7 @@ private struct SelectionTagsView: View {
     private func choose(_ tag: TagInfo, add: Bool) {
         guard canChoose else { return }
         chosenTag = tag; adding = add
-        let affected = messages.filter { model.tags.ids(of: $0).contains(tag.id) != add }
+        let affected = selectable.filter { model.tags.ids(of: $0).contains(tag.id) != add }
         batch = MessageSelectionBatch(affected)
         submit()
     }
@@ -335,12 +344,15 @@ private struct SelectionTagsView: View {
                 guard model.isActive, !model.localLock.locked, model.featureEnabled("ferry.display.tags"),
                       available.contains(where: { $0.id == tag.id }), members.allSatisfy({
                           !model.isRecalled($0.id) && !model.retracting.contains($0.id) && !model.tags.pending.contains($0.id)
-                              && model.recallSelection?.ids.contains($0.id) == true
+                              && model.selectionContains($0, selection: selection)
                       }) else { return Dictionary(uniqueKeysWithValues: ids.map { ($0, refusal) }) }
                 do {
-                    let changes = try await model.settingsRequest {
-                        try await $0.setMessageTags(endpoint: $1, token: $2, ids: ids,
-                                                    add: add ? [tag.id] : [], remove: add ? [] : [tag.id])
+                    let changes = try await model.settingsRequest { client, endpoint, token in
+                        guard current, members.allSatisfy({ model.selectionContains($0, selection: selection) }) else {
+                            throw TransferIssue("The selection changed. Close and review it again.")
+                        }
+                        return try await client.setMessageTags(endpoint: endpoint, token: token, ids: ids,
+                                                               add: add ? [tag.id] : [], remove: add ? [] : [tag.id])
                     }
                     guard current else { return [:] }
                     model.tags.apply(changes, model: model)
