@@ -25,9 +25,9 @@ internal fun RemoveFavoriteDialog(dismiss: () -> Unit, confirm: () -> Unit) = Al
 @Composable
 internal fun FavoriteButton(message: FerryMessage, state: FerryUiState, model: FerryViewModel) {
     val starred = state.favorites.starred(message.id)
-    var unstar by remember(message.id) { mutableStateOf<FavoriteChange?>(null) }
-    unstar?.let { asked -> RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, asked) } }
-    IconButton({ if (starred) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true) },
+    var unstar by remember(message.id, state.messageActionContext) { mutableStateOf<FavoriteChange?>(null) }
+    unstar?.let { asked -> RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, asked, state.messageActionContext) } }
+    IconButton({ if (starred) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true, state.messageActionContext) },
         enabled = state.bulkRecall == null && state.favorites.canSet(message.id) && message.id !in state.recalling,
         modifier = Modifier.semantics { contentDescription = if (starred) "Remove from favorites" else "Add to favorites" }) {
         StrokeIcon(starIconPaths, if (starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp)
@@ -38,25 +38,25 @@ internal fun FavoriteButton(message: FerryMessage, state: FerryUiState, model: F
 @Composable
 internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
     BackHandler(onBack = model::closeFavorites)
+    BackHandler(enabled = state.bulkRecall != null, onBack = model::cancelBulkRecall)
     val rows = timelineEntries(state.favoriteRows, state.display.groupFiles)
     GallerySurface(state.favoriteRows, state, model, save, PreviewSurface.Favorites) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Favorites", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                TextButton(model::closeFavorites) { Text("Back to timeline") }
-            }
+            ResultSelectionHeader("Favorites", state, model, model::closeFavorites)
             Text("Shared across this Ferry server. Removing a favorite keeps the original message.", style = MaterialTheme.typography.bodySmall)
             if (state.favoritePage.loading && rows.isEmpty()) Text("Loading favorites…")
             if (rows.isEmpty() && state.favoritePage.before == 0L) Text("No favorites yet. Star a message in the timeline to find it here.")
             state.group?.takeUnless { it.confirming }?.let { GroupFeedback(it, model) }
-            LazyColumn(Modifier.fillMaxWidth().layoutBounds(LocalPreviewViewport.current!!), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().layoutBounds(LocalPreviewViewport.current!!), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
                 items(rows, key = { it.key }) { TimelineEntryRow(it, state, model, save) }
                 if (state.favoritePage.before != 0L) item {
                     state.favoritePage.error?.let { ErrorText(it) }
                     FerryOutlinedButton(model::loadMoreFavorites, enabled = !state.favoritePage.loading) { Text(if (state.favoritePage.error == null) "Load more favorites" else "Retry favorites") }
                 }
             }
+            state.sendError?.let { ErrorText(it) }
+            if (state.bulkRecall != null) SelectionFeedback(state)
         }
     }
 }

@@ -165,7 +165,7 @@ internal fun TagMenu(members: List<FerryMessage>, key: String, surface: PreviewS
         for (tag in allowed) {
             val have = members.count { tag.id in tags.ids(it) }
             val all = have > 0 && have == members.size
-            DropdownMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { model.toggleTag(members, tag.id, surface, key) },
+            DropdownMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { model.toggleTag(members, tag.id, surface, key, state.messageActionContext) },
                 leadingIcon = { TagDot(tag.color) },
                 trailingIcon = { Text(if (all) "✓" else if (have > 0) "–" else "", Modifier.clearAndSetSemantics { }) },
                 enabled = idle,

@@ -144,7 +144,9 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 } else if (state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
                     SetupScreen(state, model)
                 } else {
-                    key(state.serverAddress, state.currentDevice?.id) { TimelineScreen(
+                    key(state.serverAddress, state.currentDevice?.id) {
+                    Box(Modifier.fillMaxSize().then(if (state.viewingFavorites && state.display.favorites) Modifier.clearAndSetSemantics { } else Modifier)) {
+                    TimelineScreen(
                         state = state,
                         model = model,
                         dropTargetVisible = dropTargetVisible,
@@ -153,11 +155,13 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         onCamera = onCamera,
                         onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
                     ) }
+                    }
                 }
                 if (!state.locked && state.viewingFavorites && state.display.favorites) FavoritesScreen(state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) }
                 if (!state.locked) state.voice?.let { VoiceDialog(it, model) }
                 if (!state.locked) state.export?.let { ExportDialog(it, model, { pickers.launch(PickKind.Folder) }, pickers::launchExport) }
                 if (!state.locked) state.search?.takeUnless { it.filter }?.let { SearchDialog(it, state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) } }
+                if (!state.locked) SelectionDeleteDialog(state, model)
                 if (!state.locked) state.group?.takeIf { it.confirming }?.let { GroupConfirmDialog(it, model) }
                 if (!state.locked) state.downloadAsk?.let { DownloadConfirmDialog(it, model::cancelDownloadAsk, pickers::confirmDownload) }
                 if (!state.locked) state.autoCleanup?.let { AutoCleanupDialog(it, model) }
@@ -307,7 +311,7 @@ private fun TimelineScreen(
         onDispose { model.rememberReadingPosition(device, origin,
             ReadingPosition(chatState.firstVisibleItemIndex, chatState.firstVisibleItemScrollOffset, !chatState.canScrollForward)) }
     }
-    val batch = state.bulkRecall
+    val batch = state.bulkRecall.takeUnless { state.viewingFavorites || state.search?.filter == false }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
@@ -352,16 +356,6 @@ private fun TimelineScreen(
     }
     // The selection footer keeps the composer's height, so the list does not move when selection starts.
     var composerHeight by remember { mutableStateOf(0) }
-    if (batch?.phase == BulkRecallPhase.CONFIRMING) {
-        AlertDialog(
-            onDismissRequest = model::cancelBulkRecall,
-            title = { Text("Delete ${messageCount(batch.selectedIds.size)}?") },
-            text = { Text("Remove the selection from the server and all devices’ timelines. " +
-                "Copies, downloads already saved or in progress, and backups will remain.") },
-            confirmButton = { TextButton(onClick = model::confirmBulkRecall) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
-        )
-    }
     GallerySurface(displayed, state, model, onDownload, if (filtered == null) PreviewSurface.Timeline else PreviewSurface.Search) {
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
         NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } })
@@ -385,13 +379,13 @@ private fun TimelineScreen(
                     if (!state.legacyFeed && (state.features.search || state.timelinePage.before != null)) IconButton(model::openSearch, modifier = Modifier.semantics { contentDescription = "Search history" }) {
                         StrokeIcon(searchIconPaths, LocalContentColor.current, size = 22.dp)
                     }
-                    var more by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton({ more = true }, Modifier.semantics { contentDescription = "More options" }) { Text("⋮", fontSize = 24.sp) }
-                        DropdownMenu(more, { more = false }) {
-                            DropdownMenuItem({ Text("Select messages") }, { more = false; model.startRecallSelection() },
-                                enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile,
-                                leadingIcon = { ActionMenuIcon(selectMessagesIconPaths) })
+                }
+                var more by remember(state.messageActionContext) { mutableStateOf(false) }
+                Box {
+                    IconButton({ more = true }, Modifier.semantics { contentDescription = "More options" }) { Text("⋮", fontSize = 24.sp) }
+                    DropdownMenu(more, { more = false }) {
+                        SelectMessagesMenuItem(state, model, { more = false })
+                        if (filtered == null) {
                             if (notificationPanel.prefs.newMessages) {
                                 val muted = !notificationPanel.prefs.watches(state.timeline, state.serverAddress)
                                 DropdownMenuItem({ Text(if (muted) "Unmute timeline" else "Mute timeline") },
@@ -466,30 +460,7 @@ private fun TimelineScreen(
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
         if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile, onCamera) }
-        else if (batch != null) Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)),
-        ) {
-            Column(
-                Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
-                if (batch.attemptSize == 0) {
-                    if (batch.favoriteAttempt == null && batch.tagAttempt == null) Text("Select messages, then choose an action.")
-                    SelectionActionFeedback(state)
-                } else {
-                    val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
-                    Text(if (batch.busy) "Deleting… $progress" else progress)
-                    if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be deleted.")
-                    val unattempted = batch.selectedIds.size - batch.failures.size
-                    if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
-                    else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
-                }
-            }
-        }
+        else if (batch != null) SelectionFeedback(state, with(LocalDensity.current) { composerHeight.toDp() })
     }
 }
 }
@@ -526,19 +497,20 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val senderPhotos = state.senderPhotos
     val onLoadSenderPhoto = model::requestSenderPhoto
     val recalling = message.id in state.recalling
-    val onRecall = { model.recall(message) }
-    val browseOnly = state.search?.filter == true
-    val editable = !browseOnly && state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
-    val onEdit = { model.beginEdit(message.id) }
+    val actionContext = state.messageActionContext
+    val onRecall = { model.recall(message, actionContext) }
+    val browseOnly = LocalPreviewSurface.current != PreviewSurface.Timeline
+    val editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
+    val onEdit = { model.beginEdit(message.id, actionContext) }
     val onToggleSelection = { model.toggleRecallSelection(message.id) }
     val tagSurface = LocalPreviewSurface.current
-    var tagMenu by remember(message.id, selection) { mutableStateOf(false) }
-    var menu by remember(message.id, selection) { mutableStateOf<Offset?>(null) }
-    var unstar by remember(message.id) { mutableStateOf<FavoriteChange?>(null) }
+    var tagMenu by remember(message.id, message.version, actionContext, selection) { mutableStateOf(false) }
+    var menu by remember(message.id, message.version, actionContext, selection) { mutableStateOf<Offset?>(null) }
+    var unstar by remember(message.id, actionContext) { mutableStateOf<FavoriteChange?>(null) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    unstar?.let { asked -> if (selection == null) RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, asked) } }
-    var confirmingRecall by remember { mutableStateOf(false) }
+    unstar?.let { asked -> if (selection == null) RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, asked, actionContext) } }
+    var confirmingRecall by remember(message.id, message.version, actionContext) { mutableStateOf(false) }
     if (confirmingRecall && selection == null) {
         AlertDialog(
             onDismissRequest = { confirmingRecall = false },
@@ -552,7 +524,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     // in a bubble on the right, as in a chat. Attachments keep their own shape.
     val mine = message.isCurrentDevice
     val side = if (mine) Alignment.End else Alignment.Start
-    val interactive = selection == null
+    val interactive = selection == null && state.activePreviewSurface == LocalPreviewSurface.current
     val selected = selection != null && message.id in selection.selectedIds
     val failure = selection?.failures?.get(message.id)
     Box(Modifier.fillMaxWidth().bringIntoViewRequester(bring).onGloballyPositioned { placed = true }
@@ -616,24 +588,25 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
-                if (!browseOnly && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
-                if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
+                if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
+                if (state.search != null) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
                 if (message is FerryMessage.Text) {
-                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
-                    if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
+                    DropdownMenuItem({ Text("Copy") }, { menu = null; model.messageTextToCopy(message, actionContext)?.let { clipboard.setText(AnnotatedString(it)); confirmCopy(context) } }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
+                    if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id, actionContext) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
-                if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
-                if (!browseOnly && state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
+                if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message, actionContext) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
+                if (state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
                 }, {
                     menu = null
-                    if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true)
+                    if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true, actionContext)
                 }, enabled = !recalling && state.favorites.canSet(message.id), leadingIcon = { ActionMenuIcon(starIconPaths) })
-                if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
+                TagsMenuItem(state, !recalling) { tagMenu = true }
                 if (message is FerryMessage.Text && editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling, leadingIcon = { ActionMenuIcon(editIconPaths) })
-                if (!browseOnly) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling,
+                SelectMessagesMenuItem(state, model, { menu = null }, listOf(message))
+                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling,
                     leadingIcon = { ActionMenuIcon(recallIconPaths, MaterialTheme.colorScheme.error) })
             }
         } }

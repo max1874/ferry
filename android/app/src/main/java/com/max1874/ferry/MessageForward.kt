@@ -20,7 +20,8 @@ data class MessageForward(val sources: List<FerryMessage>, val sourceTimeline: S
                           val busy: Boolean = false, val submitted: Boolean = false, val complete: Boolean = false,
                           val unknown: Boolean = false, val receipt: String? = null, val receiptTarget: TimelineInfo? = null,
                           val message: String? = null, val completedCount: Int = 0,
-                          val stopping: Boolean = false, val id: String = java.util.UUID.randomUUID().toString())
+                          val stopping: Boolean = false, val id: String = java.util.UUID.randomUUID().toString(),
+                          val context: MessageActionContext? = null)
 
 internal val MessageForward.allText: Boolean get() = sources.all { it is FerryMessage.Text }
 
@@ -45,13 +46,14 @@ internal fun forwardCopyMatches(source: FerryMessage, copied: FerryMessage): Boo
 internal fun ForwardMessageDialog(panel: MessageForward, state: FerryUiState, model: FerryViewModel) {
     val destinations = forwardDestinations(state.timelines, panel.sourceTimeline, allowAgent = panel.allText)
     val target = destinations.find { it.id == panel.targetId }
+    val sameContext = panel.context == state.messageActionContext
     AlertDialog(
         onDismissRequest = model::cancelForward,
         properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (panel.sources.size == 1) "Forward message" else "Forward ${panel.sources.size} messages") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (!panel.complete && !panel.unknown) {
+                if (!panel.complete && !panel.unknown && sameContext) {
                     Text("Choose a timeline", style = MaterialTheme.typography.titleSmall)
                     for (timeline in destinations) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = target?.id == timeline.id, onClick = { model.chooseForwardTarget(timeline.id) }, enabled = !panel.busy && panel.completedCount == 0)
@@ -65,6 +67,7 @@ internal fun ForwardMessageDialog(panel: MessageForward, state: FerryUiState, mo
                             style = MaterialTheme.typography.bodySmall)
                 }
                 if (panel.busy && panel.sources.size > 1) Text("${panel.completedCount} of ${panel.sources.size} forwarded.")
+                if (!sameContext && !panel.busy && !panel.complete && !panel.unknown) Text("Results changed. Close and review the messages before forwarding.")
                 panel.message?.let { Text(it, color = if (panel.complete) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error) }
             }
         },
@@ -73,7 +76,7 @@ internal fun ForwardMessageDialog(panel: MessageForward, state: FerryUiState, mo
                 panel.unknown && panel.receipt != null -> TextButton(model::checkForwardOutcome, enabled = !panel.busy) {
                     Text(if (panel.busy) "Checking…" else "Check receipt")
                 }
-                !panel.complete && !panel.unknown -> TextButton(model::forwardMessage, enabled = target != null && !panel.busy) {
+                !panel.complete && !panel.unknown -> TextButton(model::forwardMessage, enabled = sameContext && target != null && !panel.busy) {
                     Text(if (panel.busy) "Forwarding…" else if (target?.protected == true) "Forward to Agent" else "Forward")
                 }
             }

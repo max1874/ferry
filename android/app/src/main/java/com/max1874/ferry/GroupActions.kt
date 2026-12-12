@@ -15,7 +15,8 @@ enum class GroupMode { Favorite, Unfavorite, Delete }
 data class GroupSave(val ids: List<String>, val batch: String, val limit: Long)
 data class GroupAction(val mode: GroupMode, val members: List<FerryMessage.File>,
     val versions: Map<String, FavoriteChange?>, val confirming: Boolean = false, val busy: Boolean = false,
-    val failures: Map<String, String> = emptyMap(), val message: String? = null)
+    val failures: Map<String, String> = emptyMap(), val message: String? = null, val context: MessageActionContext? = null)
+private data class GroupMenuSnapshot(val point: Offset, val members: List<FerryMessage.File>, val context: MessageActionContext)
 internal val LocalGroupSave = staticCompositionLocalOf<(GroupSave) -> Unit> { {} }
 
 @Composable
@@ -32,8 +33,9 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     val reveal = state.reveal
     LaunchedEffect(reveal?.request) { if (row.members.any { it.id == reveal?.id }) expanded = true }
     val tagSurface = LocalPreviewSurface.current
-    var tagMenu by remember(row.key) { mutableStateOf(false) }
-    var menu by remember(row.key) { mutableStateOf<Offset?>(null) }
+    val actionContext = state.messageActionContext
+    var tagMenu by remember(row.key, actionContext, state.bulkRecall != null) { mutableStateOf(false) }
+    var menu by remember(row.key, actionContext, state.bulkRecall != null) { mutableStateOf<GroupMenuSnapshot?>(null) }
     val groupSave = LocalGroupSave.current
     val first = row.members.first()
     val quotedGroup = reveal?.group == true && row.members.any { it.id == reveal.id }
@@ -45,7 +47,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
         shape = bubbleShape(mine), color = bubbleColor(mine), contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
-                Row(Modifier.fillMaxWidth().then(if (state.bulkRecall == null) Modifier.messageContext("Group actions") { menu = it } else Modifier)
+                Row(Modifier.fillMaxWidth().then(if (state.bulkRecall == null) Modifier.messageContext("Group actions") { menu = GroupMenuSnapshot(it, row.members.toList(), actionContext) } else Modifier)
                     .clickable { expanded = !expanded }.padding(horizontal = 6.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -59,20 +61,24 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     }
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
                 }
-                menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
-                    if (tagMenu) TagMenu(row.members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
+                menu?.takeIf { opened -> opened.context == actionContext && state.bulkRecall == null &&
+                    opened.members.all { state.admitsMessageAction(it, opened.context) } }?.let { opened ->
+                    val members = opened.members
+                    Box(Modifier.absoluteOffset { opened.point.round() }) {
+                    if (tagMenu) TagMenu(members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
-                        if (model.canReplyGroup(row.members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(row.members) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
-                        DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(row.members)?.let(groupSave) }, enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(saveIconPaths) })
+                        if (model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(members, opened.context) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
+                        DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(members, opened.context)?.let(groupSave) }, enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                         if (state.display.favorites && state.favorites.pollCursor != null) {
-                            val all = row.members.all { state.favorites.starred(it.id) }
+                            val all = members.all { state.favorites.starred(it.id) }
                             DropdownMenuItem({ Text(if (all) "Unfavorite group" else "Favorite group") },
-                                { menu = null; model.startGroupAction(if (all) GroupMode.Unfavorite else GroupMode.Favorite, row.members) },
-                                enabled = row.members.none { it.id in state.favorites.pending }, leadingIcon = { ActionMenuIcon(starIconPaths) })
+                                { menu = null; model.startGroupAction(if (all) GroupMode.Unfavorite else GroupMode.Favorite, members, opened.context) },
+                                enabled = members.none { it.id in state.favorites.pending }, leadingIcon = { ActionMenuIcon(starIconPaths) })
                         }
-                        TagsMenuItem(state, row.members.none { it.id in state.recalling }) { tagMenu = true }
+                        TagsMenuItem(state, members.none { it.id in state.recalling }) { tagMenu = true }
+                        SelectMessagesMenuItem(state, model, { menu = null }, members)
                         DropdownMenuItem({ Text("Delete group", color = MaterialTheme.colorScheme.error) },
-                            { menu = null; model.startGroupAction(GroupMode.Delete, row.members) },
+                            { menu = null; model.startGroupAction(GroupMode.Delete, members, opened.context) },
                             leadingIcon = { ActionMenuIcon(recallIconPaths, MaterialTheme.colorScheme.error) })
                     }
                 } }
