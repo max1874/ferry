@@ -100,7 +100,7 @@ struct MessageInput: UIViewRepresentable {
         var limit = (lineHeight * CGFloat(maximumLines) + insets).rounded(.up)
         if let height = proposal.height, height.isFinite {
             // The compact idle layout proposes the minimum; keep text and selection in this view.
-            limit = max((lineHeight + insets).rounded(.up), min(limit, height))
+            limit = max(view.singleLineViewportHeight, min(limit, height))
         }
         view.isScrollEnabled = fitting > limit
         return CGSize(width: width, height: min(fitting, limit))
@@ -136,9 +136,38 @@ final class PastingTextView: UITextView {
     var onPasteImage: ((PastedImage) -> Void)?
     var onPasteImageProvider: ((NSItemProvider) -> Void)?
     let placeholder = UILabel()
+    private let compactTextMask = CALayer()
+
+    var singleLineViewportHeight: CGFloat {
+        let lineHeight = font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
+        return (lineHeight + textContainerInset.top + textContainerInset.bottom).rounded(.up)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let pointSize = font?.pointSize ?? UIFont.preferredFont(forTextStyle: .body).pointSize
+        let minimumWidth = ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: pointSize)
+            + textContainerInset.left + textContainerInset.right
+        // A one-line idle viewport still lays out the full draft. Clip its ink within the
+        // existing vertical insets so another line cannot peek through the padding.
+        // The focused and wide editor retain their native, unmasked text layout.
+        guard !isFirstResponder, bounds.width > 0, bounds.width < minimumWidth,
+              bounds.height > 0, bounds.height <= singleLineViewportHeight,
+              contentSize.height > bounds.height else {
+            if layer.mask === compactTextMask { layer.mask = nil }
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        compactTextMask.frame = bounds.inset(by: UIEdgeInsets(top: textContainerInset.top, left: 0,
+                                                            bottom: textContainerInset.bottom, right: 0))
+        if layer.mask !== compactTextMask { layer.mask = compactTextMask }
+        CATransaction.commit()
+    }
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
+        compactTextMask.backgroundColor = UIColor.black.cgColor
         placeholder.font = .preferredFont(forTextStyle: .body)
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = FerryTheme.secondaryUIColor
