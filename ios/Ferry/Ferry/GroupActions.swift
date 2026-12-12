@@ -194,6 +194,13 @@ struct GroupMenuContext {
     let model: AppModel
     let surface: GroupSurface
     let shown: @MainActor () -> [MessagePayload]
+    var source: MessageActionContext? = nil
+    var reply: (@MainActor ([MessagePayload]) -> Void)? = nil
+
+    var liveRows: [MessagePayload] {
+        guard source?.isCurrent(in: model) ?? true else { return [] }
+        return shown()
+    }
 }
 
 /// Items of a group's own menu, distinct from a member file's menu.
@@ -206,21 +213,30 @@ struct GroupMenuItems: View {
         let model = context.model, groups = model.groups
         let files = members.filter { $0.file != nil }
         let idle = !groups.busy
-        if context.surface == .timeline, model.groupReplyTarget(files) != nil {
-            Button("Reply", systemImage: "arrowshape.turn.up.left") { model.startGroupReply(files) }
+        if model.groupReplyTarget(files, in: context.source) != nil {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                if let reply = context.reply { reply(files) }
+                else if context.surface == .timeline { model.startGroupReply(files) }
+            }
         }
         Button("Save group", systemImage: "square.and.arrow.down") {
-            groups.save(members: files, surface: context.surface, shown: context.shown, model: model)
+            groups.save(members: files, surface: context.surface, shown: { context.liveRows }, model: model)
         }.disabled(!idle || model.isDownloading || groups.document != nil)
         if model.supportsFavorites && prefs.favorites {
             let all = files.allSatisfy { model.favorites[$0.id]?.favorite == true }
             Button(all ? "Unfavorite group" : "Favorite group", systemImage: all ? "star.slash" : "star") {
-                groups.start(all ? .unfavorite : .favorite, members: files, surface: context.surface, shown: context.shown, model: model)
+                groups.start(all ? .unfavorite : .favorite, members: files, surface: context.surface, shown: { context.liveRows }, model: model)
             }.disabled(!idle)
         }
-        if prefs.tags, let context = TagMenuContext(model: model, members: files, key: "batch:" + (files.first?.batchID ?? "")) { TagsSubmenu(context: context) }
+        if prefs.tags, let context = TagMenuContext(model: model, members: files, key: "batch:" + (files.first?.batchID ?? ""), source: context.source) { TagsSubmenu(context: context) }
+        Button("Select messages", systemImage: "checklist") {
+            let shown = Set(context.liveRows.map(\.id))
+            guard files.allSatisfy({ shown.contains($0.id) }) else { return }
+            model.startRecallSelection(in: context.source, selecting: Set(files.map(\.id)))
+        }
+        .disabled(!idle).accessibilityIdentifier("select-group-from-menu")
         Button("Delete group", systemImage: "trash", role: .destructive) {
-            groups.start(.delete, members: files, surface: context.surface, shown: context.shown, model: model)
+            groups.start(.delete, members: files, surface: context.surface, shown: { context.liveRows }, model: model)
         }.disabled(!idle || files.contains { model.retracting.contains($0.id) })
     }
 }

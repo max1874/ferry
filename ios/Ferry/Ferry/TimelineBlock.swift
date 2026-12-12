@@ -21,28 +21,50 @@ struct TimelineBlockView<Member: View>: View {
     let model: AppModel
     var prefs = LocalPreferences()
     @Binding var collapsed: Set<String>
+    @Environment(\.messageResultActions) private var resultActions
     let surface: GroupSurface
     let shown: @MainActor () -> [MessagePayload]
     @ViewBuilder var row: (MessagePayload, Bool) -> Member
+    private var menu: GroupMenuContext? {
+        guard model.recallSelection == nil else { return nil }
+        return GroupMenuContext(model: model, surface: surface, shown: shown,
+                                source: resultActions?.context, reply: resultActions?.reply)
+    }
     var body: some View {
         let grouped = block.members.count > 1
         let open = !collapsed.contains(block.id)
         VStack(spacing: 8) {
             if grouped {
-                Button {
-                    if !collapsed.insert(block.id).inserted { collapsed.remove(block.id) }
-                } label: {
-                    HStack {
-                        Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
-                        Spacer()
-                        if let first = block.members.first {
-                            MessageMetadata(message: first, members: block.members)
-                            if prefs.tags { TagPills(tags: model.tags.union(block.members, in: model.timeline.id)) }
+                HStack(spacing: 8) {
+                    if let selection = model.recallSelection {
+                        let ids = Set(block.members.map(\.id))
+                        let count = ids.intersection(selection.ids).count
+                        Button {
+                            model.toggleRecallSelection(ids)
+                        } label: {
+                            Image(systemName: count == ids.count ? "checkmark.square.fill" : count == 0 ? "square" : "minus.square")
+                                .foregroundStyle(.tint).frame(minWidth: 44, minHeight: 44)
                         }
+                        .buttonStyle(.plain).disabled(selection.isBusy)
+                        .accessibilityLabel("Select group of \(ids.count) files")
+                        .accessibilityValue(count == ids.count ? "All selected" : count == 0 ? "None selected" : "Some selected")
+                        .accessibilityIdentifier("select-message-group")
                     }
-                }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
-                    .disabled(model.recallSelection != nil)
-                    .modifier(GroupMenuModifier(members: block.members, context: model.recallSelection == nil ? GroupMenuContext(model: model, surface: surface, shown: shown) : nil))
+                    Button {
+                        if !collapsed.insert(block.id).inserted { collapsed.remove(block.id) }
+                    } label: {
+                        HStack {
+                            Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
+                            Spacer()
+                            if let first = block.members.first {
+                                MessageMetadata(message: first, members: block.members)
+                                if prefs.tags { TagPills(tags: model.tags.union(block.members, in: model.timeline.id)) }
+                            }
+                        }
+                    }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
+                        .disabled(model.recallSelection != nil)
+                        .modifier(GroupMenuModifier(members: block.members, context: menu))
+                }
             }
             if prefs.tags && grouped, block.members.contains(where: { model.tags.pending.contains($0.id) }) { Text("Updating tags…").font(.caption) }
             if prefs.tags && grouped, let failure = model.tags.failures[block.id] { Text(failure).font(.caption).foregroundStyle(.red) }
@@ -54,7 +76,7 @@ struct TimelineBlockView<Member: View>: View {
         .background {
             if grouped {
                 MessageBubble.shape(mine: block.members.first?.isCurrentDevice == true).fill(MessageBubble.fill(mine: block.members.first?.isCurrentDevice == true))
-                    .modifier(GroupMenuModifier(members: block.members, context: model.recallSelection == nil ? GroupMenuContext(model: model, surface: surface, shown: shown) : nil))
+                    .modifier(GroupMenuModifier(members: block.members, context: menu))
             }
         }
     }

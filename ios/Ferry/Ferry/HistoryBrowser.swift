@@ -95,6 +95,10 @@ struct HistoryBrowser: View {
     private var surface: GroupSurface { favoritesOnly ? .favorites : .search }
     private var blocks: [TimelineBlock] { TimelineBlock.collect(rows, grouped: prefs.groupFiles) }
     private var valid: Bool { (!term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || kind != .all || tag != nil) && term.utf8.count <= 256 }
+    private var actionContext: MessageActionContext {
+        let current = revision, session = model.sessionID
+        return MessageActionContext(id: current, session: session, current: { revision == current }, shown: { rows })
+    }
 
     var body: some View {
         NavigationStack {
@@ -127,16 +131,16 @@ struct HistoryBrowser: View {
                     if !favoritesOnly && searched && hits.isEmpty { Text("No matching messages.") }
                     if !favoritesOnly && rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
                     ForEach(blocks) { block in
-                        TimelineBlockView(block: block, model: model, collapsed: $collapsed, surface: surface, shown: { rows }) { message, grouped in
+                        TimelineBlockView(block: block, model: model, collapsed: $collapsed, surface: surface, shown: { actionContext.rows(in: model) }) { message, grouped in
                             VStack(alignment: .leading, spacing: 6) {
                                 MessageRow(model: model, message: message, inBatch: grouped, history: true, playerActive: galleryID == nil, image: model.images[message.id],
                                     senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                     loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
-                                    recalling: model.retracting.contains(message.id), recall: { await model.retract(message) }, edit: nil,
-                                    selection: nil, toggleSelection: {})
+                                    recalling: model.retracting.contains(message.id), edit: nil,
+                                    selection: model.recallSelection, toggleSelection: { model.toggleRecallSelection(message.id) })
                                 HStack {
-                                    Button("Go to message") { locate(message) }.font(.caption).disabled(job != nil)
-                                    if favoritesOnly { FavoriteControl(model: model, message: message).labelStyle(.iconOnly) }
+                                    Button("Go to message") { locate(message) }.font(.caption).disabled(job != nil || model.recallSelection != nil)
+                                    if favoritesOnly { FavoriteControl(model: model, message: message, context: actionContext).labelStyle(.iconOnly).disabled(model.recallSelection != nil) }
                                 }
                             }
                         }
@@ -155,8 +159,13 @@ struct HistoryBrowser: View {
             }
             .sheet(isPresented: Binding(get: { model.tags.panel != nil }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
             .ferryScreen()
+            .modifier(MessageResultPresentation(model: model, context: actionContext, reply: reply))
             .navigationTitle(favoritesOnly ? "Favorites" : "Search").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
+            .toolbar {
+                if model.recallSelection == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } }
+                }
+            }
             .onChange(of: model.unknownStarRevision, initial: true) { if favoritesOnly { load(more: false) } }
             .onChange(of: term) { reset() }
             .onChange(of: kind) { reset() }
@@ -169,6 +178,8 @@ struct HistoryBrowser: View {
     }
 
     private func reset() {
+        model.leaveRecallSelection(context: revision)
+        model.groups.leave(surface)
         job?.cancel(); job = nil; revision = UUID(); hits = []; searchBefore = 0; favoriteWindow = FavoriteWindow(); searched = false; issue = ""; galleryID = nil; collapsed = []
     }
     private func load(more: Bool) {
@@ -197,7 +208,7 @@ struct HistoryBrowser: View {
         }
     }
     private func locateQuote(_ ref: ReplyRef) {
-        guard ref.live, job == nil else { return }
+        guard ref.live, job == nil, model.recallSelection == nil else { return }
         let current = revision
         job = Task {
             defer { if current == revision { job = nil } }
@@ -208,15 +219,33 @@ struct HistoryBrowser: View {
             } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
-    private func locate(_ message: MessagePayload) {
-        guard job == nil, rows.contains(message) else { return }
+    private func reply(_ members: [MessagePayload]) {
+        let context = actionContext
+        guard members.allSatisfy({ context.contains($0, in: model) }) else { return }
+        if members.count == 1, let message = members.first, model.canReply(to: message, in: context) {
+            locate(message, replyCount: 0, replyMembers: members)
+        } else if let target = model.groupReplyTarget(members, in: context) {
+            locate(target.first, replyCount: target.count, replyMembers: members)
+        }
+    }
+
+    private func locate(_ message: MessagePayload, replyCount: Int? = nil, replyMembers: [MessagePayload] = []) {
+        let context = actionContext
+        guard job == nil, model.recallSelection == nil, context.contains(message, in: model) else { return }
         let current = revision
         job = Task {
             defer { if current == revision { job = nil } }
             do {
                 let original = try await model.locate(message)
                 guard !Task.isCancelled, current == revision else { return }
-                jump(original, false); dismiss()
+                guard model.recallSelection == nil, context.contains(message, in: model) else { return }
+                if let replyCount {
+                    guard replyMembers.allSatisfy({ context.contains($0, in: model) }), model.canReply(to: original) else {
+                        throw TransferIssue("Reply is no longer available. Your draft was kept.")
+                    }
+                    model.startReply(to: original, group: replyCount)
+                }
+                jump(original, (replyCount ?? 0) > 0); dismiss()
             } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
         }
     }

@@ -3,6 +3,7 @@ import SwiftUI
 struct MessageEditView: View {
     let model: AppModel
     let session: UUID
+    let isSourceCurrent: @MainActor () -> Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
@@ -23,8 +24,9 @@ struct MessageEditView: View {
     @State private var historyTask: Task<Void, Never>?
     @State private var historyTicket = UUID()
 
-    init(model: AppModel, original: MessagePayload) {
+    init(model: AppModel, original: MessagePayload, isSourceCurrent: @escaping @MainActor () -> Bool = { true }) {
         self.model = model
+        self.isSourceCurrent = isSourceCurrent
         session = model.sessionID
         _original = State(initialValue: original)
         _text = State(initialValue: original.text ?? "")
@@ -34,7 +36,7 @@ struct MessageEditView: View {
     private var pendingDismissals: [String] { removedPreviews.filter { !original.dismissedPreviews.contains($0) } }
     private var allDismissals: [String] { DismissedPreviews.adding(removedPreviews, to: original.dismissedPreviews) }
     private var canSave: Bool {
-        exists && model.supportsTextEdits && operation == nil && !conflict &&
+        exists && isSourceCurrent() && model.supportsTextEdits && operation == nil && !conflict &&
             (text != original.text || !pendingDismissals.isEmpty) && text.utf8.count <= 65_536 &&
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -63,6 +65,10 @@ struct MessageEditView: View {
                         .font(.caption).foregroundStyle(FerryTheme.secondaryText)
                 }
                 if !exists { Text("This message was deleted.").foregroundStyle(FerryTheme.errorText) }
+                else if !isSourceCurrent() {
+                    Text("This message is no longer in the source results. Your edit draft stays here; close and review the results before saving.")
+                        .foregroundStyle(FerryTheme.errorText)
+                }
                 if !model.supportsTextEdits { Text("This server does not support text editing yet.").foregroundStyle(FerryTheme.secondaryText) }
                 if let issue { Text(issue).foregroundStyle(FerryTheme.errorText) }
                 if conflict && latest == nil {
@@ -194,8 +200,8 @@ struct MessageEditView: View {
         operation = Task {
             defer { operation = nil }
             do {
-                guard session == model.sessionID else { throw CancellationError() }
-                try await model.editText(base, text: draft, dismissedPreviews: removals)
+                guard session == model.sessionID, isSourceCurrent() else { throw CancellationError() }
+                try await model.editText(base, text: draft, dismissedPreviews: removals, isCurrent: isSourceCurrent)
                 guard !Task.isCancelled else { return }
                 dismiss()
             } catch let error as FerryAPIError where error.status == 409 && error.code == "edit_conflict" {
