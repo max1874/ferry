@@ -119,14 +119,16 @@ function createDurationChoices(host, {offLabel, name, labelledBy, changed}) {
 // Timer + time left in a message metadata line. One shared ticker repaints
 // every badge on the page (timeline, results and batch headers' copies).
 const expiryBadges = (() => {
-  const format = new Intl.DateTimeFormat([], {dateStyle: 'medium', timeStyle: 'short'});
   let ticking = false;
   function paint(badge, now) {
-    badge.querySelector('.expiry-left').textContent = FerryDurations.remaining(Number(badge.dataset.due) - now);
+    const due = Number(badge.dataset.due);
+    badge.querySelector('.expiry-left').textContent = FerryDurations.remaining(due - now);
+    badge.title = `Expires at ${FerryTimeDisplay.format(due, 'expiry')} · ${FerryTimeDisplay.zone}`;
+    badge.querySelector('.sr-only').textContent = badge.title;
   }
-  function refresh() {
+  function refresh(root = document) {
     const now = Date.now();
-    for (const badge of document.querySelectorAll('.expiry-badge')) paint(badge, now);
+    for (const badge of root.querySelectorAll('.expiry-badge')) paint(badge, now);
   }
   function create(expiresAt) {
     const due = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN;
@@ -139,11 +141,10 @@ const expiryBadges = (() => {
     const badge = document.createElement('span');
     badge.className = 'expiry-badge';
     badge.dataset.due = String(due);
-    badge.title = `Expires at ${format.format(due)}`;
     const left = document.createElement('span');
     left.className = 'expiry-left'; left.setAttribute('aria-hidden', 'true');
     const spoken = document.createElement('span');
-    spoken.className = 'sr-only'; spoken.textContent = badge.title;
+    spoken.className = 'sr-only';
     badge.append(createIcon(['M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0', 'M12 9v4l2 2', 'M10 3h4'], 'expiry-icon'), left, spoken);
     paint(badge, Date.now());
     return badge;

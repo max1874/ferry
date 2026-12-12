@@ -37,6 +37,12 @@ Links remain address-only by default. Previews are one server-wide switch in Tim
 
 Acceptance: change presentation preferences on one client and confirm another is unchanged; reload and confirm persistence. Change a profile and read a message on another modern client; its display name/photo must be shared while the original legacy feed fields stay unchanged. In Web, type a name, save a photo and verify the sidebar and reload retain both; failed or unsupported sync must leave local editing usable with an explicit notice. Switch image preference without clearing the draft, selection or timeline. Remove a name/photo and verify the fallback. Failed or stale profile writes must not show a successful sync or overwrite a newer edit or another session.
 
+## Time display
+
+**Decided (Xalalau, 2026-12-12)**: add **Time display** after Appearance in **Profile & appearance**. **Default timezone** is a server setting with explicit Save. **Use a custom time zone on this device** enables a local **Device time zone** picker; otherwise the interface follows the server default. Display the brief helper: “Times are saved in UTC. These options only change how times are shown.”
+
+Keep the server control and local preference scopes distinct within the existing group. Reuse native selectors and the current theme/components. UTC instants, expiry, exports, drafts and selection remain unchanged; defaults refresh in connected foreground clients. The [time display contract](time-display.md) defines persistence, concurrent saves, old-server and unsupported-zone fallbacks, and acceptance.
+
 ## Image size and task groups
 
 **Decided (Xalalau, 2026-12-07)**: **Timeline & sending** contains Maximum file size, Maximum image size and Link previews. Profile & appearance and Access & integrations retain their tasks. Scope belongs beside a section subtitle or shared control in smaller, muted text, instead of the top-level heading: Local profile and Appearance identify this browser, Timeline content identifies this browser and all timelines, and shared authentication and server controls identify the server. The local app lock keeps its separate browser scope.

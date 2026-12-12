@@ -888,6 +888,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   accessSettings.close();
   fileLimitSettings.disconnect();
   imageLimitSettings.disconnect();
+  timeZoneSettings.clear(); timeZoneState.disconnect();
   linkPreviewSettings.clear();
   photoCrop.discard();
   profiles.reset();
@@ -992,6 +993,7 @@ function selectView(view) {
     void accessSettings.open();
     void fileLimitSettings.load();
     void imageLimitSettings.load();
+    void timeZoneSettings.load();
     void linkPreviewSettings.load();
     void profiles.open();
     void localAI.refresh();
@@ -1001,6 +1003,7 @@ function selectView(view) {
     accessSettings.close();
     fileLimitSettings.clear();
     imageLimitSettings.clear();
+    timeZoneSettings.clear();
     linkPreviewSettings.clear();
     photoCrop.discard();
     profiles.close();
@@ -1016,7 +1019,7 @@ function selectView(view) {
   updateJumpToBottom();
 }
 
-async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageBytes) {
+async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageBytes, timeZone) {
   if (!localGate.open || document.hidden || !storageError && deviceToken !== readStoredToken()) return;
   stopDeviceReads();
   sidebarLayout.footer.clear();
@@ -1033,6 +1036,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageByte
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = device;
+  timeZoneState.connect(timeZone);
   imagePreviewCache.connect(device.id, headers?.get("X-Ferry-Image-Previews") === "1");
   supportsLocalAI = headers?.get("X-Ferry-Local-AI") === "1";
   supportsMessageForward = headers?.get("X-Ferry-Message-Forward") === "1";
@@ -1329,8 +1333,7 @@ function messageFrame(message) {
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;
-  time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  time.title = new Date(message.created_at).toLocaleString();
+  FerryTimeDisplay.stamp(time, message.created_at, "time", {title:true});
   if (message.agent === true) {
     const label = document.createElement('span'); label.textContent = 'Agent'; head.append(label);
   }
@@ -2715,7 +2718,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews, payload.max_image_bytes);
+    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews, payload.max_image_bytes, payload.time_zone);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -2786,7 +2789,7 @@ async function joinAccess(password) {
     if (!session.ok) throw new Error(await readError(session));
     const joined = await session.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews, joined.max_image_bytes);
+    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews, joined.max_image_bytes, joined.time_zone);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -2804,6 +2807,7 @@ function pollServer() {
     if (document.hidden) return;
     void sidebarLayout.footer.poll();
     void timelines.refresh();
+    void timeZoneState.refresh();
     if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
     agentProgress.sync();
   } else if (deviceToken && !document.hidden) {
@@ -2844,7 +2848,7 @@ function renderDeviceTimes() {
   for (const {device, meta, age} of deviceListing.rows) {
     const presence = FerryPresence.presenceText(age, elapsed);
     meta.textContent = device.id === currentDevice?.id ? "This device" :
-      `Connected ${new Date(device.created_at).toLocaleDateString()}${presence ? ` · ${presence}` : ''}`;
+      `Connected ${FerryTimeDisplay.format(device.created_at, 'date')}${presence ? ` · ${presence}` : ''}`;
   }
 }
 
@@ -2960,6 +2964,34 @@ function renderDevices(devices, serverTime) {
   renderDeviceTimes();
 }
 
+// Updating a display zone repaints only timestamp text/metadata. Editors,
+// selections, media, row identity and the virtualized backlog stay in place.
+function renderTimeDisplay() {
+  const zone = preferences['custom-time-zone'] ? preferences['device-time-zone'] : timeZoneState.state.zone;
+  const previous = FerryTimeDisplay.zone;
+  FerryTimeDisplay.setZone(zone);
+  if (previous !== FerryTimeDisplay.zone) {
+    FerryTimeDisplay.refresh();
+    for (const {article} of rendered.values()) if (!article.isConnected) { FerryTimeDisplay.refresh(article); expiryBadges.refresh(article); }
+    expiryBadges.refresh();
+    renderDeviceTimes();
+  }
+  timeZoneSettings.sync();
+}
+const timeZoneState = createTimeZoneState({
+  request:authenticatedFetch,
+  session:() => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) && authController.signal,
+  changed:renderTimeDisplay, lostSession:() => connectionLost(),
+});
+const timeZoneSettings = createTimeZoneSettings({
+  root:document.querySelector('#time-display-settings'), store:timeZoneState, preferences,
+  active:() => currentDevice && localGate.open && activeView === 'settings' && !settingsPage.hidden,
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && currentDevice) void timeZoneState.refresh(true);
+});
+window.addEventListener('online', () => { if (!document.hidden && currentDevice) void timeZoneState.refresh(true); });
+
 const accessSettings = createAccessSettings({
   writeSignal: () => authController.signal,
   form: document.querySelector("#shared-access-settings"), request: authenticatedFetch,
@@ -3016,6 +3048,7 @@ function renderSettingsExample() {
     imageLimit:imageLimitSettings.draftBytes ?? (supportsImageLimit ? serverImageLimit : FerryImageLimit.legacyPreviewBytes)});
 }
 browserSettings.bind(id => {
+  if (id === 'custom-time-zone' || id === 'device-time-zone') { renderTimeDisplay(); return; }
   renderSettingsExample();
   if (id === 'show-tags') { messageTags.preferenceChanged(); if (activeView === 'tags' && !preferences['show-tags']) selectView('timeline'); return; }
   if (id === 'show-expiry') { expiryComposer.reset(); updateComposer(); return; }
@@ -3041,6 +3074,7 @@ browserSettings.bind(id => {
   resizeComposer();
 });
 renderSettingsExample();
+renderTimeDisplay();
 function openTagsPage() {
   selectView("tags");
   if (!tagsPage.hidden) document.querySelector("#tags-title").focus({preventScroll: true});
@@ -3490,6 +3524,7 @@ window.addEventListener("storage", (event) => {
     accessSettings.close();
     fileLimitSettings.clear();
     imageLimitSettings.clear();
+    timeZoneSettings.clear();
     photoCrop.discard();
     profiles.close();
     linkPreviewSettings.clear();

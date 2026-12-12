@@ -108,8 +108,9 @@ function createIntegrations({session, deviceId, request, lostSession, bridgeBind
       const li = document.createElement('li'), details = document.createElement('div'), buttons = document.createElement('div');
       const title = document.createElement('strong'), meta = document.createElement('small');
       title.textContent = row.name;
-      meta.textContent = [scopeName[row.scope], `Ending in ${row.last4}`, row.own ? 'This device' : `Issued by ${row.device}`,
-        row.used ? `Last used ${new Date(row.used).toLocaleString()}` : 'Never used'].join(' · ');
+      const prefix = [scopeName[row.scope], `Ending in ${row.last4}`, row.own ? 'This device' : `Issued by ${row.device}`].join(' · ') + ' · ';
+      if (row.used) FerryTimeDisplay.stamp(meta, row.used, 'full', {prefix:prefix + 'Last used '});
+      else meta.textContent = prefix + 'Never used';
       details.append(title, meta); buttons.className = 'settings-buttons';
       for (const [kind, label] of row.own ? [['regenerate', 'Regenerate'], ['revoke', 'Revoke']] : [['revoke', 'Revoke']]) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary'; b.textContent = label;

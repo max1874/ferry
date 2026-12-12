@@ -37,6 +37,12 @@ Web 姓名框在输入时自动保存到本机，无需单独的 Save name 按�
 
 验收：只更改一个客户端的显示偏好，确认其他客户端不变，重新加载后仍保留。更改资料并在另一新版客户端读取消息，显示共享姓名/照片，同时旧版消息流字段保持不变。在 Web 输入姓名并保存照片，确认侧边栏立即更新，重新加载后仍保留；同步失败或不受支持时，本地编辑仍可用并有明确提示。切换图片偏好不能清除草稿、选择或时间线。移除姓名/照片后显示回退值。失败或过时的写入不得显示同步成功，也不能覆盖较新的编辑或另一会话。
 
+## 时间显示
+
+**Decided（Xalalau，2026-12-12）**：在 **Profile & appearance** 的 Appearance 后增加 **Time display**。**Default timezone** 是服务器设置，须明确 Save。**Use a custom time zone on this device** 开启本机 **Device time zone** 选择器；否则界面跟随服务器默认值。显示简短提示：“Times are saved in UTC. These options only change how times are shown.”
+
+在现有分组内区分服务器控件与本机偏好的范围。复用原生选择器及当前主题/组件；UTC 时间点、过期、导出、草稿与选择不变，已连接前台客户端刷新默认值。[时间显示约定](time-display.zh-Hans.md)定义持久化、竞争保存、旧服务器和不支持时区的回退，以及验收要求。
+
 ## 图片大小与任务分组
 
 **Decided（Xalalau，2026-12-07）**：**Timeline & sending** 包含 Maximum file size、Maximum image size 和 Link previews。Profile & appearance 与 Access & integrations 保持原有任务。范围使用较小、较淡的文字放在各节副标题或共享控件旁，不再放进顶层标题：Local profile 与 Appearance 标明当前浏览器，Timeline content 标明当前浏览器及所有时间线，共享认证与服务器控件标明服务器。本地应用锁保留独立的浏览器范围。

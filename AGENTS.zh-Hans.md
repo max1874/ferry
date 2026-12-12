@@ -41,6 +41,8 @@
 - 调色板或共享 primitive 改变时，在同一个 commit 更新参考及简体中文译文。运行 `node scripts/check-theme-palette.cjs --write` 刷新生成色表，审查后运行 `node scripts/check-theme-palette.cjs` 及相关主题/组件检查。token 定义注释和贡献指南链接须继续指向该参考。
 - 在 Light 与 Dark 中检查受影响状态，包括焦点、选中、禁用/错误和响应式布局。测量实际叠加结果；源码层面对比度或模拟器截图不代表完整辅助功能或真机验收。
 
+- 时间戳以 UTC 保存和传输。服务器与设备的时区偏好只影响显示；保持时间点、过期计算、导出和草稿不变。范围、IANA 标识符、异步更新及回退行为遵循[时间显示约定](docs/time-display.zh-Hans.md)。
+
 ## iOS 工程原则
 
 - 默认优先使用 Apple 原生框架与 SwiftUI；最低版本已决定为 iOS 26，依赖策略变化必须明确记录。

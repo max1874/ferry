@@ -13,6 +13,7 @@ import (
 )
 
 // This singleton affects display only. Message and device instants remain UTC.
+// See docs/time-display.md for client scope and compatibility.
 const timeZoneSchema = `
 CREATE TABLE IF NOT EXISTS time_zone_settings (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),

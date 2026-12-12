@@ -35,6 +35,8 @@
     <script src="/access-settings.js" defer></script>
     <script src="/raster-header.js" defer></script>
     <script src="/timeline-example.js" defer></script>
+    <script src="/time-zone.js" defer></script>
+    <script src="/time-zone-settings.js" defer></script>
     <script src="/preferences.js" defer></script>
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
@@ -747,6 +749,33 @@
               <figcaption id="appearance-preview-label">Preview</figcaption>
               <div class="appearance-samples"><span>Meet at the ferry?</span><span>See you at the pier.</span></div>
             </figure>
+          </section>
+          <section class="access-settings settings-split" id="time-display-settings" aria-labelledby="time-display-title">
+            <div class="panel-copy">
+              <div class="settings-section-head"><h3 id="time-display-title">Time display</h3></div>
+              <p id="time-display-hint">Times are saved in UTC. These options only change how times are shown.</p>
+            </div>
+            <div class="settings-fields">
+              <form class="settings-fields" id="server-time-zone-settings">
+                <div class="panel-copy settings-choice">
+                  <div class="settings-section-head"><label for="default-time-zone">Default timezone</label><span class="settings-scope">Server</span></div>
+                  <select id="default-time-zone" aria-describedby="time-display-hint time-zone-current" disabled></select>
+                  <p>Applies to every device unless it uses a custom time zone.</p>
+                  <p id="time-zone-current"></p>
+                </div>
+                <div class="settings-buttons">
+                  <button class="secondary" id="time-zone-save" type="submit" disabled>Save</button>
+                  <button class="secondary" id="time-zone-retry" type="button" hidden>Read current value</button>
+                </div>
+                <output id="time-zone-status" role="status"></output>
+              </form>
+              <div class="panel-copy">
+                <span class="settings-scope">This browser</span>
+                <div class="settings-checks"><label><input id="custom-time-zone" type="checkbox" aria-describedby="time-zone-effective">Use a custom time zone on this device</label></div>
+                <label class="settings-choice" id="device-time-zone-field" hidden>Device time zone<select id="device-time-zone" aria-describedby="time-display-hint" disabled></select></label>
+                <output id="time-zone-effective" role="status"></output>
+              </div>
+            </div>
           </section>
         </section>
         <section class="settings-group" aria-labelledby="settings-timeline">
