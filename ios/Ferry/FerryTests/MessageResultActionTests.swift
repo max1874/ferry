@@ -179,6 +179,29 @@ import XCTest
         XCTAssertTrue(fixture.service.forwards.isEmpty)
     }
 
+    func testConfirmedForwardSurvivesItsResultDisappearingDuringDispatch() async throws {
+        let fixture = try await connected()
+        defer { fixture.close() }
+        let model = fixture.model
+        let view = try await ResultTestView(surface: .search, model: model, service: fixture.service)
+        let source = view.context(model), message = try XCTUnwrap(view.rows.last)
+        let batch = MessageSelectionBatch([message])
+        fixture.service.onForward = { view.rows.removeAll { $0.id == message.id } }
+        await batch.run(isCurrent: { source.isCurrent(in: model) }) { _ in
+            do {
+                let outcome = try await model.forwardMessage(message, to: fixture.service.destination,
+                    requestID: ResultTestData.id(801), expectedBinding: nil,
+                    isCurrent: { source.contains(message, in: model) })
+                if case .shared = outcome { return [message.id: .confirmed] }
+                return [message.id: .unknown("Expected an acknowledged shared copy")]
+            } catch { return [message.id: .failed(error.localizedDescription)] }
+        }
+        XCTAssertFalse(source.contains(message, in: model))
+        XCTAssertTrue(source.isCurrent(in: model))
+        XCTAssertEqual(batch.confirmed, 1, "A peer removing a row cannot erase a write's acknowledgement")
+        XCTAssertEqual(fixture.service.forwards, [message.id])
+    }
+
     func testDeferredTagMenuWriteRejectsAChangedSourceAndNewSessionRejectsOldContext() async throws {
         let fixture = try await connected()
         defer { fixture.close() }
@@ -310,6 +333,7 @@ private enum ResultTestData {
     var forwards: [String] = []
     var onDelete: ((String) -> Void)?
     var onRead: (() -> Void)?
+    var onForward: (() -> Void)?
     private var starSequence: Int64 = 10
 
     init() throws {
@@ -365,7 +389,7 @@ private enum ResultTestData {
         return next
     }
     func forwardMessage(endpoint: ServerEndpoint, token: String, sourceTimeline: String, original: MessagePayload) async throws -> MessagePayload {
-        forwards.append(original.id)
+        forwards.append(original.id); onForward?()
         return try ResultTestData.text(800, text: original.text)
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { throw FerryClient.ClientError.invalidResponse }

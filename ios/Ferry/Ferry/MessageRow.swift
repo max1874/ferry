@@ -243,7 +243,8 @@ struct MessageRow: View {
         if model.canForward(message) {
             Button("Forward", systemImage: "arrowshape.turn.up.right") {
                 guard canAct else { return }
-                freezeTarget(); showingForward = true
+                if let resultActions { resultActions.forward(message) }
+                else { freezeTarget(); showingForward = true }
             }
                 .accessibilityIdentifier("forward-message")
         }

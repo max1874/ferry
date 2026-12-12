@@ -4,6 +4,7 @@ import SwiftUI
 nonisolated struct MessageResultActions {
     let context: MessageActionContext
     let edit: @MainActor (MessagePayload) -> Void
+    let forward: @MainActor (MessagePayload) -> Void
     let reply: @MainActor ([MessagePayload]) -> Void
 }
 
@@ -24,7 +25,8 @@ struct MessageResultPresentation: ViewModifier {
     let context: MessageActionContext
     var selectionControls = true
     let reply: @MainActor ([MessagePayload]) -> Void
-    @State private var editing: ResultEditReview?
+    @State private var editing: ResultMessageReview?
+    @State private var forwarding: ResultMessageReview?
     @State private var selectingText: String?
     @State private var deletion: MessageRecallReview?
 
@@ -38,11 +40,16 @@ struct MessageResultPresentation: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.messageResultActions, MessageResultActions(context: context, edit: { message in
-                if context.contains(message, in: model) { editing = ResultEditReview(message: message, context: context) }
+                if context.contains(message, in: model) { editing = ResultMessageReview(message: message, context: context) }
+            }, forward: { message in
+                if context.contains(message, in: model) { forwarding = ResultMessageReview(message: message, context: context) }
             }, reply: reply))
             .environment(\.selectText, SelectTextAction { id in
                 if context.rows(in: model).contains(where: { $0.id == id }) { selectingText = id }
             })
+            .sheet(item: $forwarding) { review in
+                MessageForwardView(model: model, message: review.message, context: review.context)
+            }
             .sheet(item: $editing) { review in
                 MessageEditView(model: model, original: review.message, isSourceCurrent: {
                     review.context.rows(in: model).contains { $0.id == review.message.id }
@@ -113,8 +120,8 @@ struct MessageResultPresentation: ViewModifier {
     }
 }
 
-/// Keep the editor's original source even if a peer retires the underlying filter.
-private struct ResultEditReview: Identifiable {
+/// Keep review ownership on the result surface when a peer removes its source row.
+private struct ResultMessageReview: Identifiable {
     let id = UUID()
     let message: MessagePayload
     let context: MessageActionContext

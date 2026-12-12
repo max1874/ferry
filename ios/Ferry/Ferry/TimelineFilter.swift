@@ -100,7 +100,11 @@ struct FilteredTimeline: View {
                 }) { changedSinceRead = true }
             }
             .onChange(of: model.sessionID) { close() }
-            .onDisappear { model.leaveRecallSelection(context: revision); job?.cancel(); locating?.cancel(); galleryID = nil; model.releaseHistoryRows() }
+            .onDisappear {
+                model.leaveRecallSelection(context: revision)
+                revision = UUID(); hits = []
+                job?.cancel(); locating?.cancel(); galleryID = nil; model.releaseHistoryRows()
+            }
     }
 
     private func load(more: Bool) {
