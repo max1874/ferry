@@ -18,7 +18,7 @@ The editor moves above both control groups when that threshold does not fit. But
 
 The folded editor shows one text line without changing the draft or its multiline input behavior. Focus restores the existing growth and scroll limits; it does not introduce a two-line text minimum. Colors, borders, corners, insets, control sizes and action behavior stay as they are.
 
-Folding must leave a usable activation target: at least 44 CSS pixels on Web, 48 dp on Android and 44 pt on iOS after the existing horizontal insets. If very narrow space or large text prevents that, keep the existing stacked/wrapped fallback. Do not hide controls, shrink their touch targets or let them overlap the editor to force a single row.
+Folding must leave a usable activation target: at least 44 CSS pixels on Web, 48 dp on Android and 44 pt on iOS. These are activation-target minima, not the comfortable writing-space budget. If very narrow space or large text prevents that, keep the existing stacked/wrapped fallback. Do not hide controls, shrink their touch targets or let them overlap the editor to force a single row.
 
 ## Editing continuity
 
