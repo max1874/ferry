@@ -28,7 +28,7 @@ struct TimelineBlockView<Member: View>: View {
     private var menu: GroupMenuContext? {
         guard model.recallSelection == nil else { return nil }
         return GroupMenuContext(model: model, surface: surface, shown: shown,
-                                source: resultActions?.context, reply: resultActions?.reply)
+                                source: resultActions?.context)
     }
     var body: some View {
         let grouped = block.members.count > 1

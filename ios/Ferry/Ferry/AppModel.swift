@@ -568,8 +568,9 @@ final class AppModel {
 
     /// A file group's Reply quotes its whole send through its first file, as on Web; nil when the group offers none.
     func groupReplyTarget(_ members: [MessagePayload], in context: MessageActionContext? = nil) -> GroupReply? {
-        guard supportsReplyGroups, let target = GroupReply(members), canReply(to: target.first, in: context),
-              context.map({ source in members.allSatisfy { source.contains($0, in: self) } }) ?? true else { return nil }
+        // The protocol quotes the whole send. A result window cannot prove it contains every sibling.
+        guard context == nil, supportsReplyGroups, let target = GroupReply(members),
+              canReply(to: target.first) else { return nil }
         return target
     }
 
@@ -583,8 +584,8 @@ final class AppModel {
     }
 
     /// Reply from a file group's menu: the composer quotes the whole group.
-    func startGroupReply(_ members: [MessagePayload]) {
-        guard let target = groupReplyTarget(members) else { return }
+    func startGroupReply(_ members: [MessagePayload], in context: MessageActionContext? = nil) {
+        guard let target = groupReplyTarget(members, in: context) else { return }
         startReply(to: target.first, group: target.count)
     }
 
