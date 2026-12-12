@@ -59,9 +59,11 @@ test('right-click and keyboard disclose individual actions; dismissal and view c
   await article.locator('.message-text').click({button: 'right'});
   await actions.waitFor();
   // This legacy server offers neither editing nor favorites.
-  assert.deepEqual(await actions.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Copy', 'Delete']);
+  assert.deepEqual(await actions.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Copy', 'Select messages', 'Delete']);
   assert.equal(await page.getByRole('checkbox').count(), 0);
   assert.ok(await actions.getByRole('button', {name: 'Copy', exact: true}).evaluate(el => el === document.activeElement));
+  await page.keyboard.press('ArrowDown');
+  assert.ok(await actions.getByRole('button', {name: 'Select messages', exact: true}).evaluate(el => el === document.activeElement));
   await page.keyboard.press('ArrowDown');
   assert.ok(await actions.getByRole('button', {name: 'Delete', exact: true}).evaluate(el => el === document.activeElement));
   await page.keyboard.press('Home');

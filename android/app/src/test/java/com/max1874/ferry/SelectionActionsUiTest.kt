@@ -37,7 +37,7 @@ class SelectionActionsUiTest {
         phase = ConnectionPhase.CONNECTED, messages = listOf(row), editSupported = true,
         bulkRecall = BulkRecall(setOf(row.id)), favorites = Favorites(pollCursor = 0),
         tags = Tags(catalog = TagCatalog("b".repeat(32), listOf(tag)), pollCursor = 0),
-    )
+    ).let { it.copy(bulkRecall = it.bulkRecall!!.copy(context = it.messageActionContext)) }
 
     @Test fun narrowSelectionBarOffersEveryActionAndATouchNavigableTagMenu() {
         compose.setContent {
@@ -69,7 +69,7 @@ class SelectionActionsUiTest {
     }
 
     @Test fun anEmptySelectionCannotOpenActions() {
-        compose.setContent { FerryTheme { SelectionActionsMenu(state.copy(bulkRecall = BulkRecall()), model) } }
+        compose.setContent { FerryTheme { SelectionActionsMenu(state.copy(bulkRecall = BulkRecall(context = state.messageActionContext)), model) } }
         compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
     }
 
@@ -83,7 +83,7 @@ class SelectionActionsUiTest {
     @Test fun selectedFilesKeepCopyDisabledAndDoNotExposeEdit() {
         val file = FerryMessage.File("2".repeat(32), 2, "Other device", DeviceKind.BROWSER,
             "2026-12-07T13:17:00Z", FerryFile("notes.txt", "text/plain", 2, "/file"))
-        val mixed = state.copy(messages = listOf(row, file), bulkRecall = BulkRecall(setOf(row.id, file.id)))
+        val mixed = state.copy(messages = listOf(row, file), bulkRecall = BulkRecall(setOf(row.id, file.id), context = state.messageActionContext))
         compose.setContent { FerryTheme { SelectionActionsMenu(mixed, model) } }
         compose.onNodeWithContentDescription("Selected message actions").performClick()
         compose.onNodeWithText("Copy").assertIsNotEnabled()

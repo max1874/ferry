@@ -39,7 +39,7 @@ struct TimelineView: View {
     @State private var readerScrolling = false
     @State private var followingNewest = true
     @State private var previousCount = 0
-    @State private var confirmingRecall = false
+    @State private var confirmingRecall: MessageRecallReview?
     @State private var dropTargeted = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var editingMessage: MessagePayload?
@@ -107,7 +107,7 @@ struct TimelineView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if query.isEmpty {
-                    Button("Search", systemImage: "magnifyingglass") { composerFocused = false; showingSearch = true }
+                    Button("Search", systemImage: "magnifyingglass") { composerFocused = false; model.groups.leave(.timeline); showingSearch = true }
                         .labelStyle(.iconOnly)
                 } else {
                     Button("Reset filters", systemImage: "xmark") { closeFilter() }.labelStyle(.iconOnly)
@@ -116,7 +116,7 @@ struct TimelineView: View {
         }
         if query.isEmpty && prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Favorites", systemImage: "star") { composerFocused = false; showingFavorites = true }
+                Button("Favorites", systemImage: "star") { composerFocused = false; model.groups.leave(.timeline); showingFavorites = true }
                     .labelStyle(.iconOnly)
             }
         }
@@ -146,7 +146,7 @@ struct TimelineView: View {
             } else {
                 let count = selection.ids.count
                 let title: LocalizedStringKey = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
-                Button(title, role: .destructive) { confirmingRecall = true }
+                Button(title, role: .destructive) { confirmingRecall = model.recallReview() }
                     .disabled(count == 0).accessibilityIdentifier("recall-selected")
             }
         } else if query.isEmpty {
@@ -282,13 +282,15 @@ struct TimelineView: View {
                 if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }
                 model.camera.composerDisappeared()
             }
-            .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
-                                titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { Task { await model.recallSelected() } }
+            .confirmationDialog(MessageRecallFeedback.question(confirmingRecall?.ids.count ?? 0),
+                                isPresented: Binding(get: { confirmingRecall != nil }, set: { if !$0 { confirmingRecall = nil } }),
+                                titleVisibility: .visible, presenting: confirmingRecall) { review in
+                Button("Delete", role: .destructive) { Task { await model.recallSelected(confirming: review) } }
                 Button("Cancel", role: .cancel) { }
-            } message: {
+            } message: { _ in
                 Text("Copies, downloads and backups outside Ferry will remain.")
             }
+            .onChange(of: model.recallSelection?.id) { confirmingRecall = nil }
         }
         .fullScreenCover(item: cameraPresentation) { request in
             SystemCameraPicker(request: request, model: model).ignoresSafeArea().interactiveDismissDisabled()
@@ -423,6 +425,7 @@ struct TimelineView: View {
         guard next != query else { return }
         if next.isEmpty { closeFilter(); return }
         composerFocused = false
+        model.groups.leave(.timeline)
         query = next
     }
 
@@ -577,7 +580,7 @@ struct TimelineView: View {
                    loadImage: { await model.loadImage(for: message) },
                    loadFile: { await model.fileDownload(for: message) },
                    recalling: model.retracting.contains(message.id),
-                   recall: { await model.retract(message) }, edit: model.supportsTextEdits ? { editingMessage = message } : nil,
+                   edit: model.supportsTextEdits ? { editingMessage = message } : nil,
                    selection: model.recallSelection,
                    toggleSelection: { model.toggleRecallSelection(message.id) })
             .id(message.id)
@@ -619,7 +622,7 @@ struct TimelineView: View {
                     .foregroundStyle(FerryTheme.secondaryText).composerNotice().accessibilityIdentifier("image-send-notice")
             }
             if let selection = model.recallSelection, selection.attempted > 0 {
-                recallSummary(selection)
+                MessageRecallFeedback(selection: selection)
             }
             if model.phase == .offline {
                 Button("Change Server", systemImage: "network") { model.beginServerChange() }
@@ -783,37 +786,6 @@ struct TimelineView: View {
         .background(FerryTheme.panel, in: .rect(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FerryTheme.divider, lineWidth: 1).allowsHitTesting(false) }
         .accessibilityIdentifier("selected-file")
-    }
-
-    private func recallQuestion(_ count: Int) -> String {
-        "Delete \(count) selected \(count == 1 ? "message" : "messages") from all devices?"
-    }
-
-    /// Counts come from the batch that ran, so a partial result never reads as
-    /// complete: what failed and what was never sent stay selected and counted.
-    private func recallSummary(_ selection: AppModel.RecallSelection) -> some View {
-        let recalled = selection.attempted - selection.ids.count
-        let failed = selection.failures.count
-        let unattempted = selection.ids.count - failed
-        var summary = selection.isBusy
-            ? "Deleting… \(recalled) of \(selection.attempted) deleted."
-            : "Deleted \(recalled) of \(selection.attempted)."
-        if failed > 0 { summary += " \(failed) failed." }
-        if selection.phase == .stopping {
-            summary += " Stopping after the current request."
-        } else if !selection.isBusy, unattempted > 0 {
-            summary += " \(unattempted) not attempted."
-        }
-        return Label(summary, systemImage: failed > 0 ? "exclamationmark.triangle" : "checklist")
-            .font(.footnote)
-            .foregroundStyle(failed > 0 ? FerryTheme.errorText : FerryTheme.secondaryText)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(FerryTheme.panel, in: .rect(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12).strokeBorder(FerryTheme.divider, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
     }
 }
 

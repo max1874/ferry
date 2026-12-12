@@ -561,8 +561,9 @@ nonisolated struct TagsPanel: Identifiable, Equatable, Sendable {
 
     /// One atomic request per tap. A tag every member has comes off all of them; otherwise it goes on
     /// the members that lack it. Only tags available in the open timeline can be applied.
-    func toggle(_ tag: TagInfo, members: [MessagePayload], key: String, model: AppModel) {
-        guard let catalog, catalog.available(in: model.timeline.id).contains(where: { $0.id == tag.id }),
+    func toggle(_ tag: TagInfo, members: [MessagePayload], key: String, model: AppModel,
+                isCurrent: @escaping @MainActor () -> Bool = { true }) {
+        guard isCurrent(), let catalog, catalog.available(in: model.timeline.id).contains(where: { $0.id == tag.id }),
               !members.isEmpty, members.count <= TagJSON.maxMessages, model.featureEnabled("ferry.display.tags"), model.isActive, !model.localLock.locked, model.currentDevice != nil,
               !members.contains(where: { pending.contains($0.id) || model.isRecalled($0.id) || model.retracting.contains($0.id) }) else { return }
         let removing = mark(tag.id, members: members) == .all
@@ -574,9 +575,9 @@ nonisolated struct TagsPanel: Identifiable, Equatable, Sendable {
         writes[write] = Task {
             defer { if epoch == started { pending.subtract(ids); writes.removeValue(forKey: write) } }
             do {
-                guard !Task.isCancelled, model.featureEnabled("ferry.display.tags") else { return }
+                guard !Task.isCancelled, isCurrent(), model.featureEnabled("ferry.display.tags") else { return }
                 let changes = try await model.settingsRequest {
-                    guard model.featureEnabled("ferry.display.tags") else { throw CancellationError() }
+                    guard isCurrent(), model.featureEnabled("ferry.display.tags") else { throw CancellationError() }
                     return try await $0.setMessageTags(endpoint: $1, token: $2, ids: ids, add: add, remove: remove)
                 }
                 guard epoch == started, model.sessionID == session else { return }

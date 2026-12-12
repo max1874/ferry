@@ -20,7 +20,7 @@ internal fun FerryUiState.offersSelectText(message: FerryMessage): Boolean =
 
 /** The open dialog's message with its current text: an edit shows through, and a message that is gone closes it. */
 internal val FerryUiState.selectTextTarget: FerryMessage.Text? get() =
-    selectText?.let { id -> actionMessages.find { it.id == id } as? FerryMessage.Text }?.takeIf(::offersSelectText)
+    selectText?.let { id -> visibleActionMessages.find { it.id == id } as? FerryMessage.Text }?.takeIf(::offersSelectText)
 
 /** The message's whole text, where the system selection handles and their Copy work on any part of it. */
 @Composable

@@ -103,7 +103,8 @@ struct TagMenuContext {
     let toggle: @MainActor (TagInfo) -> Void
     let manage: @MainActor () -> Void
 
-    init?(model: AppModel, members: [MessagePayload], key: String, manage: (@MainActor () -> Void)? = nil) {
+    init?(model: AppModel, members: [MessagePayload], key: String, source: MessageActionContext? = nil,
+          manage: (@MainActor () -> Void)? = nil) {
         let store = model.tags
         guard store.supported != false, !members.isEmpty else { return nil }
         let available = store.available(in: model.timeline.id)
@@ -113,10 +114,22 @@ struct TagMenuContext {
         tags = available
         self.marks = marks
         self.pending = pending
-        enabled = store.catalog != nil && !pending && model.isActive && !members.contains { model.retracting.contains($0.id) }
+        let session = model.sessionID
+        let current: @MainActor () -> Bool = {
+            session == model.sessionID && members.allSatisfy {
+                source?.contains($0, in: model) ?? model.isCurrentHit($0)
+            }
+        }
+        enabled = store.catalog != nil && !pending && model.isActive && current() && !members.contains { model.retracting.contains($0.id) }
         failure = store.failures[key]
-        toggle = { tag in store.toggle(tag, members: members, key: key, model: model) }
-        self.manage = manage ?? { store.open(model: model) }
+        toggle = { tag in
+            guard current() else { return }
+            store.toggle(tag, members: members, key: key, model: model, isCurrent: current)
+        }
+        self.manage = {
+            guard source?.isCurrent(in: model) ?? (session == model.sessionID) else { return }
+            if let manage { manage() } else { store.open(model: model) }
+        }
     }
 }
 

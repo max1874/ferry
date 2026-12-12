@@ -153,6 +153,10 @@ let recallingSelection = false;
 // Kept after a partial attempt so its remaining selection offers Retry.
 let recallAttempt = null;
 const rendered = new Map();
+// Each result surface owns its row objects. Never resolve a result action
+// through the hidden chat, even when that chat contains the same message ID.
+const resultLists = new Map();
+const pendingResultUpdates = new Set();
 let timelineVirtualizer = null;
 function logicalArticles(root) {
   if (timelineVirtualizer && (root === messagesElement || messagesElement.contains(root))) return timelineVirtualizer.articles(root);
@@ -218,6 +222,8 @@ const favorites = createFavorites({
   rows: rendered, recalled: retracted, messagesElement,
   session: () => localGate.open && currentDevice && authController.signal,
   actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
+  actionRows: id => [...resultLists.values()].map(result => result.rows.get(id)),
+  canAct: row => actionRowIsCurrent(row) && !selectingMessages,
   latest: id => messageData.get(id) || currentEdits.pending(id), searchRow: id => messageSearch.row(id),
   checkOriginals: currentEdits.commit, observeProfiles: followSenderProfiles,
   fetchPage: (before, signal) => readCurrentOriginals((supportsHistory ? '/api/v1/messages?history=favorites&limit=' : '/api/v1/favorites?limit=') + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
@@ -290,6 +296,7 @@ timelineVirtualizer = createTimelineVirtualizer(messagesElement, {
 });
 const searchButton = document.querySelector('#chat-search'), searchPage = document.querySelector('#search-page');
 const messageSearch = createMessageSearch({
+  queryChanged: () => retireResultContext(document.querySelector('#search-results')),
   isActive: () => localGate.open && currentDevice && activeView === 'search' && !searchPage.hidden,
   fetchPage: (params, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams(params), signal),
   hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
@@ -498,15 +505,20 @@ const forwarding = createMessageForwarding({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
   room: () => timelines.id, rooms: () => timelines.rooms, aiSupported: () => supportsLocalAI, copySupported: () => supportsMessageForward,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  canOpen: selected => activeView === 'timeline' && chatVisible() && !document.hidden && (!selectingMessages || selected) && !editor && !recallingSelection && !selectionActions.busy,
-  source: id => messageData.get(id), report: text => setRecallResult(text), changed: () => renderRecallToolbar(),
+  canOpen: selected => messageViewVisible() && !document.hidden && (!selectingMessages || selected) && !editor && !recallingSelection && !selectionActions.busy,
+  source: id => activeMessageRows().get(id)?.message, report: text => setRecallResult(text), changed: () => renderRecallToolbar(),
   permission: cap => notifications.agentTurn(cap),
 });
 
-function forwardControl(message, article) {
+function forwardControl(row) {
+  const {message, article} = row;
   const button = actionButton('Forward', ['M9 10h-4v10M5 15c0-5 4-8 9-8V3l7 6-7 6v-4c-4 0-7 1-9 4']);
   button.classList.add('forward-action'); button.dataset.forwardId = message.id; button.hidden = !forwarding.available(message);
-  button.addEventListener('click', () => forwarding.open(message, article));
+  button.addEventListener('click', () => {
+    if (!actionRowIsCurrent(row) || selectingMessages) return;
+    const visit = confirmationVisit;
+    forwarding.open(row.message, article, {isCurrent: () => visit === confirmationVisit && messageViewVisible()});
+  });
   return button;
 }
 
@@ -539,12 +551,14 @@ const ACTION_ICON_PATHS = Object.freeze({
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
 });
 
+// The shared popup must stay visible when its toolbar moves to a result page.
+document.querySelector('#app-shell').append(document.getElementById('selection-actions-menu'));
 const selectionActions = createSelectionActions({
   context: () => ({selected:selectingMessages,
-    active:selectingMessages && confirmationIsCurrent(confirmationVisit, authGeneration) && chatVisible(),
+    active:selectingMessages && confirmationIsCurrent(confirmationVisit, authGeneration) && messageViewVisible(),
     session:localGate.open && currentDevice && authController.signal, visit:confirmationVisit, blocked:recallingSelection || !!editor}),
-  selectedRows: () => Array.from(checkedMessages(), choice => rendered.get(choice.closest('.message').dataset.messageId)).filter(Boolean),
-  live: row => !!row && rendered.get(row.message.id) === row && row.article.isConnected && !retracted.has(row.message.id),
+  selectedRows: selectedMessageRows,
+  live: actionRowIsCurrent,
   favorites, tags:messageTags, forwarding, copy:copyToClipboard,
   selectionChanged, changed:renderRecallToolbar, report:setRecallResult,
 });
@@ -657,6 +671,7 @@ function invalidateConfirmation() {
   selectionActions.reset();
   chatMenu.close(false);
   contextActions.close();
+  for (const {layout} of resultLists.values()) layout.clearActions();
   confirmationVisit += 1;
   cancelConfirmation();
 }
@@ -665,7 +680,7 @@ function confirmationIsCurrent(visit, generation) {
   return localGate.open && visit === confirmationVisit && generation === authGeneration &&
     currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) &&
     !authController.signal.aborted && !document.hidden &&
-    activeView === "timeline" && !conversationElement.hidden;
+    messageViewVisible();
 }
 
 function resetTimeline() {
@@ -932,10 +947,12 @@ function selectView(view) {
     for (const request of imageRequests.values()) request.abort();
   }
   if (!localGate.open) return;
-  if (view !== activeView) { invalidateConfirmation(); batches.clearActions(); }
+  if (view !== activeView) {
+    const chatBatch = recallingSelection && recallAttempt?.list === messagesElement;
+    invalidateConfirmation(); if (!chatBatch) resetMessageSelection(); batches.clearActions();
+  }
   if (view !== "timeline") { closeEditor(); pager.leave(); resetTimelineFilter(); restoreChatPosition = null; }
   activeView = view;
-  if (view !== "timeline" && !recallingSelection) resetMessageSelection();
   const connected = Boolean(currentDevice);
   const roomActive = connected && timelines.ready;
   const timelineActive = roomActive && view === "timeline";
@@ -990,6 +1007,7 @@ function selectView(view) {
     localGate.clearPasswords();
   }
   favorites.viewChanged();
+  renderRecallToolbar();
   updateComposer();
   syncLinkPreviews();
   syncFilterControls();
@@ -1345,7 +1363,14 @@ function renderMessage(message) {
   if (rendered.has(message.id)) { receiveEdit(message); return; }
   messageData.set(message.id, message); welcome.hidden = true;
   const row = messageFrame(message); if (!row) return;
-  const {article, head, body} = row;
+  decorateMessageActions(row);
+  rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
+  if (message.agent === true) { interactions.markup(row); agentProgress.decorate(row); }
+  if (rendered.size === 1) renderRecallToolbar();
+}
+
+function decorateMessageActions(row) {
+  const {article, head, message} = row;
   article.tabIndex = 0;
   article.setAttribute('aria-describedby', 'message-actions-hint');
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
@@ -1355,22 +1380,22 @@ function renderMessage(message) {
   if (message.kind === 'text') actions.append(copyControl(row));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
-    save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
+    save.addEventListener('click', () => { if (actionRowIsCurrent(row)) void downloadMessageFile(row.message, article); }); actions.append(save);
   }
-  actions.append(forwardControl(message, article));
+  actions.append(forwardControl(row));
   const choice = document.createElement('input'); choice.type = 'checkbox'; choice.className = 'recall-choice';
   choice.disabled = recallingSelection || selectionActions.busy || forwarding.opened;
   const description = message.kind === 'text' ? message.text.slice(0,80) : message.file.name;
   choice.setAttribute('aria-label', 'Select message from ' + message.sender_name + ': ' + description);
   if (article.classList.contains('is-current-device')) head.append(choice); else head.prepend(choice);
   const star = actionButton('Add to favorites', ACTION_ICON_PATHS.favorite); star.classList.add('favorite-action');
-  star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
-  actions.append(star, messageTags.menuItem(() => [{id:message.id, article}], () => chatVisible() && rendered.get(message.id) === row));
-  if (message.kind === 'text') actions.append(editControl(message, article));
-  actions.append(retractControl(message)); article.append(actions);
-  rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
-  if (message.agent === true) { interactions.markup(row); agentProgress.decorate(row); }
-  if (rendered.size === 1) renderRecallToolbar();
+  star.addEventListener('click', () => { if (actionRowIsCurrent(row)) void favorites.toggle(row, star); });
+  actions.append(star, messageTags.menuItem(() => [{id:row.message.id, article}],
+    () => !selectingMessages && actionRowIsCurrent(row)));
+  if (message.kind === 'text') actions.append(editControl(row));
+  const select = actionButton('Select messages', ACTION_ICON_PATHS.copied);
+  select.addEventListener('click', () => beginMessageSelection([row]));
+  actions.append(select, retractControl(row)); article.append(actions);
 }
 
 function messageSenderID(message) {
@@ -1446,7 +1471,7 @@ function removeMessage(id) {
   senderRuns.refresh();
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0 || Boolean(editor);
-  if (!rendered.size && selectingMessages && !recallingSelection && !selectionActions.busy && !forwarding.opened) resetMessageSelection();
+  if (!rendered.size && chatVisible() && selectingMessages && !recallingSelection && !selectionActions.busy && !forwarding.opened) resetMessageSelection();
   else renderRecallToolbar();
   // A focused row can vanish, for example when another device recalls it.
   if (restoreFocus && activeView === "timeline") {
@@ -1510,11 +1535,40 @@ function restoreEditPlace(place, changed) {
   else if (place.anchor?.isConnected) window.scrollBy(0, place.anchor.getBoundingClientRect().top - place.top);
 }
 
-function editControl(message, article) {
+async function openResultAction(row, action) {
+  if (!actionRowIsCurrent(row) || selectingMessages || editor || forwarding.opened || sendProgress || sendingText || voice.busy) return;
+  const visit = confirmationVisit, generation = authGeneration, message = row.message;
+  const admitted = () => visit === confirmationVisit && generation === authGeneration && !document.hidden &&
+    !selectingMessages && !editor && actionRowIsCurrent(row) && row.message === message;
+  try {
+    await FerryTransfer.bounded(authController.signal, signal =>
+      openTimelineOriginal(message.id, message.sequence, signal, admitted, editVersion(message)));
+    if (generation !== authGeneration || !chatVisible() || selectingMessages || editor) return;
+    const original = rendered.get(message.id);
+    if (!original || !actionRowIsCurrent(original)) return;
+    if (action === 'edit') openEditor(original.message, original.article);
+    else replyQuote.choose(original);
+  } catch (error) {
+    if (admitted() && error.name !== 'AbortError') setRecallResult('Could not open message: ' + error.message, true);
+  }
+}
+function resultReplyAction(row) {
+  const c = {...replyContext(), active:messageViewVisible()};
+  if (!actionRowIsCurrent(row) || !supportsReplies || !interactions.quoteAvailable(c)) return null;
+  const button = actionButton('Reply', ['M10 5L4 11l6 6', 'M4 11h10a6 6 0 0 1 6 6v2']);
+  button.addEventListener('click', () => void openResultAction(row, 'reply'));
+  return button;
+}
+
+function editControl(row) {
   const button = actionButton('Edit', ACTION_ICON_PATHS.edit);
   button.classList.add('edit-action');
   button.hidden = !supportsEdit;
-  button.addEventListener('click', () => openEditor(message, article));
+  button.addEventListener('click', () => {
+    if (!actionRowIsCurrent(row) || selectingMessages) return;
+    if (row.article.classList.contains('message-result')) void openResultAction(row, 'edit');
+    else openEditor(row.message, row.article);
+  });
   return button;
 }
 
@@ -1725,13 +1779,14 @@ async function recallMessage(id, signal = authController.signal) {
   removeMessage(id);
 }
 
-function retractControl(message) {
+function retractControl(row) {
+  const {message} = row;
   const button = actionButton("Delete", ACTION_ICON_PATHS.recall);
   button.addEventListener("click", async () => {
     const visit = confirmationVisit, generation = authGeneration;
     const isCurrent = () => confirmationIsCurrent(visit, generation) &&
       button.isConnected && !button.disabled && !selectingMessages &&
-      rendered.has(message.id) && !retracted.has(message.id);
+      actionRowIsCurrent(row);
     if (!isCurrent() || await requestConfirmation({
       title: "Delete message?",
       message: "Delete this message from all devices? Copies and downloads already saved will remain.",
@@ -1748,8 +1803,7 @@ function retractControl(message) {
       renderStatus();
     } catch (error) {
       if (generation !== authGeneration || error.name === "AbortError") return;
-      sendError = `Could not delete message: ${error.message}`;
-      renderStatus();
+      if (confirmationVisit === visit) setRecallResult(`Could not delete message: ${error.message}`, true);
     } finally {
       button.disabled = false;
       setActionLabel(button, "Delete");
@@ -1765,47 +1819,122 @@ function setRecallResult(message = "", error = false) {
   syncSelectionFeedback();
 }
 
+function activeMessageContainer() {
+  if (activeView === 'favorites') return document.querySelector('#favorites-results');
+  if (activeView === 'search') return document.querySelector('#search-results');
+  if (activeView === 'timeline') return timelineFilter.active ? document.querySelector('#timeline-filter-results') : messagesElement;
+  return null;
+}
+function activeMessageRows() {
+  const list = activeMessageContainer();
+  return list === messagesElement ? rendered : resultLists.get(list)?.rows || new Map();
+}
+function messageViewVisible() {
+  const list = activeMessageContainer();
+  return !!list && !list.closest('[hidden]') && currentDevice && timelines.ready;
+}
+function actionRowIsCurrent(row) {
+  return !!row && messageViewVisible() && activeMessageRows().get(row.message.id) === row &&
+    !retracted.has(row.message.id) && logicalArticleLocation(row.article)?.isConnected;
+}
+function selectedMessageRows() {
+  return [...activeMessageRows().values()].filter(row => row.article.querySelector('.recall-choice')?.checked)
+    .sort((a, b) => a.message.sequence - b.message.sequence);
+}
+function checkedMessages() {
+  return selectedMessageRows().map(row => row.article.querySelector('.recall-choice'));
+}
+function registerResultList(element, result) {
+  resultLists.set(element, result);
+  bindMessageSelection(element);
+}
+function retireResultContext(element) {
+  if (activeMessageContainer() !== element) return;
+  invalidateConfirmation();
+  resetMessageSelection();
+}
+function focusMessageView() {
+  const target = selectingMessages ? cancelSelectionButton : !chatMenu.button.hidden ? chatMenu.button :
+    activeView === 'favorites' ? document.querySelector('#favorites-back') : activeView === 'search' ? document.querySelector('#search-query') :
+    timelineFilter.active ? typeFilterButton : textInput;
+  if (!target.closest('[hidden]')) target.focus({preventScroll:true});
+}
+function resultRowsChanged(element) {
+  if (pendingResultUpdates.has(element)) return;
+  pendingResultUpdates.add(element);
+  // Coalesce pages and tag ACKs: every row is reconciled before the toolbar
+  // inspects the selection. A self-removing ACK must finish in its own scope.
+  queueMicrotask(() => {
+    pendingResultUpdates.delete(element);
+    if (activeMessageContainer() !== element) return;
+    renderRecallToolbar();
+    if (document.activeElement === document.body && selectingMessages) cancelSelectionButton.focus({preventScroll:true});
+  });
+}
 function syncSelectionFeedback() {
-  if (selectingMessages) {
+  const results = messageViewVisible() && activeMessageContainer() !== messagesElement;
+  const list = activeMessageContainer();
+  if (results) {
+    if (selectionFeedback.nextElementSibling !== list) list.before(selectionFeedback);
+  } else if (selectionFeedback.parentElement !== composerShell) composerShell.prepend(selectionFeedback);
+  selectionFeedback.classList.toggle('result-feedback', !!results);
+  if (selectingMessages || results) {
     if (recallResult.parentElement !== selectionFeedback) selectionFeedback.append(recallResult);
   } else if (recallResult.parentElement !== recallToolbar) favoritesButton.before(recallResult);
-  selectionFeedback.hidden = !selectingMessages || !recallResult.textContent;
-}
-
-function checkedMessages() {
-  return messagesElement.querySelectorAll(".recall-choice:checked");
+  selectionFeedback.hidden = !(selectingMessages || results) || !recallResult.textContent;
 }
 
 function renderRecallToolbar() {
-  // Selection controls span every loaded message, so materialize them before
-  // synchronous checkbox/count queries. Leaving selection restores windowing.
-  if (selectingMessages) timelineVirtualizer.mutate(() => {});
+  if (selectingMessages && chatVisible()) timelineVirtualizer.mutate(() => {});
   timelineVirtualizer.refresh();
+  const list = activeMessageContainer(), rows = activeMessageRows(), visible = messageViewVisible();
+  const page = activeView === 'favorites' ? favoritesPage : activeView === 'search' ? searchPage : null;
+  const pageBar = page?.querySelector('.page-bar');
+  recallToolbar.classList.toggle('result-toolbar', !!pageBar);
+  if (pageBar) {
+    if (recallToolbar.parentElement !== pageBar) pageBar.append(recallToolbar);
+  } else if (recallToolbar.parentElement !== conversationElement) {
+    document.querySelector('#timeline-filter-panel').before(recallToolbar);
+  }
+  for (const resultPage of [favoritesPage, searchPage]) resultPage.querySelector('.back-to-chat').hidden =
+    resultPage === page && selectingMessages;
+  recallToolbar.setAttribute('aria-label', pageBar ? (activeView === 'favorites' ? 'Favorites actions' : 'Search actions') : 'Timeline controls');
+  recallToolbar.querySelector('.timeline-filters').hidden = activeView !== 'timeline';
   syncSelectionFeedback();
   updateComposer();
-  recallToolbar.classList.toggle("is-selecting",selectingMessages);
+  recallToolbar.classList.toggle('is-selecting', selectingMessages);
   batches.syncSelection();
-  messagesElement.classList.toggle("is-selecting", selectingMessages);
-  favoritesButton.hidden = messagesElement.hidden || selectingMessages || !favorites.shown;
-  searchButton.hidden = messagesElement.hidden || selectingMessages;
-  recallToolbar.hidden = !currentDevice || !timelines.ready;
-  document.getElementById('clear-history').hidden = !timelines.managed || selectingMessages || messagesElement.hidden;
-  selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
-  selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
+  messagesElement.classList.toggle('is-selecting', selectingMessages && list === messagesElement);
+  for (const [element, result] of resultLists) {
+    element.classList.toggle('is-selecting', selectingMessages && element === list);
+    element.classList.toggle('supports-favorites', favorites.supported);
+    element.classList.toggle('supports-tags', messageTags.shown);
+    result.layout.syncSelection();
+  }
+  favoritesButton.hidden = !chatVisible() || selectingMessages || !favorites.shown;
+  searchButton.hidden = !chatVisible() || selectingMessages;
+  recallToolbar.hidden = !visible;
+  document.getElementById('clear-history').hidden = !timelines.managed || selectingMessages || !chatVisible();
+  for (const row of rows.values()) {
+    const forward = row.article.querySelector('.forward-action');
+    if (forward) forward.hidden = !forwarding.available(row.message);
+  }
+  selectMessagesButton.hidden = !visible || selectingMessages || !rows.size;
+  selectMessagesButton.disabled = Boolean(editor) || Boolean(list?.querySelector('.message-action:disabled'));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
-  autoCleanup.sync(!messagesElement.hidden && timelines.managed && !selectingMessages, selectingMessages);
+  autoCleanup.sync(chatVisible() && timelines.managed && !selectingMessages, selectingMessages);
   notifications.syncMenu();
   chatMenu.sync();
   selectionActions.sync();
   if (!selectingMessages) return;
-  for (const choice of messagesElement.querySelectorAll('.recall-choice')) choice.disabled = recallingSelection || selectionActions.busy || forwarding.opened;
+  for (const {article} of rows.values()) article.querySelector('.recall-choice').disabled = recallingSelection || selectionActions.busy || forwarding.opened;
   const count = checkedMessages().length;
-  selectionCount.textContent = `${count} selected`;
+  selectionCount.textContent = count + ' selected';
   const stopping = recallingSelection && recallAttempt.stopping || selectionActions.stopping;
   cancelSelectionButton.disabled = stopping || selectionActions.busy && !selectionActions.stoppable || forwarding.opened;
-  cancelSelectionButton.textContent = stopping ? "Stopping…" : recallingSelection || selectionActions.stoppable ? "Stop" : selectionActions.busy ? "Updating…" : "Cancel";
+  cancelSelectionButton.textContent = stopping ? 'Stopping…' : recallingSelection || selectionActions.stoppable ? 'Stop' : selectionActions.busy ? 'Updating…' : 'Cancel';
   recallSelectedButton.disabled = recallingSelection || selectionActions.busy || forwarding.opened || !count;
-  recallSelectedButton.textContent = recallingSelection ? "Deleting…" : recallAttempt ? "Retry" : "Delete";
+  recallSelectedButton.textContent = recallingSelection ? 'Deleting…' : recallAttempt ? 'Retry' : 'Delete';
 }
 
 function resetMessageSelection() {
@@ -1813,21 +1942,27 @@ function resetMessageSelection() {
   selectingMessages = false;
   recallingSelection = false;
   recallAttempt = null;
-  for (const choice of messagesElement.querySelectorAll(".recall-choice:checked, .recall-choice:disabled")) {
+  for (const choice of document.querySelectorAll('.recall-choice:checked, .recall-choice:disabled')) {
     choice.checked = choice.disabled = false;
   }
-  for (const failure of messagesElement.querySelectorAll(".recall-failure")) failure.remove();
+  for (const failure of document.querySelectorAll('.recall-failure')) failure.remove();
   setRecallResult();
   renderRecallToolbar();
 }
 
-selectMessagesButton.addEventListener("click", () => {
-  if (!chatVisible() || selectMessagesButton.disabled || selectMessagesButton.hidden) return;
+function beginMessageSelection(rows = []) {
+  if (!messageViewVisible() || document.hidden || selectingMessages || editor || recallingSelection || selectionActions.busy || forwarding.opened ||
+      rows.some(row => !actionRowIsCurrent(row))) return;
   contextActions.close();
+  for (const {layout} of resultLists.values()) layout.context.close();
   selectingMessages = true;
+  for (const row of rows) row.article.querySelector('.recall-choice').checked = true;
   setRecallResult();
   renderRecallToolbar();
-  cancelSelectionButton.focus();
+  cancelSelectionButton.focus({preventScroll:true});
+}
+selectMessagesButton.addEventListener('click', () => {
+  if (!selectMessagesButton.disabled && !selectMessagesButton.hidden) beginMessageSelection();
 });
 function cancelMessageSelection() {
   if (selectionActions.busy) { selectionActions.stop(); return; }
@@ -1840,7 +1975,7 @@ function cancelMessageSelection() {
     return;
   }
   resetMessageSelection();
-  chatMenu.button.focus({ preventScroll: true });
+  focusMessageView();
 }
 cancelSelectionButton.addEventListener("click", cancelMessageSelection);
 // Escape leaves selection like Cancel, but not from the composer and not
@@ -1848,7 +1983,7 @@ cancelSelectionButton.addEventListener("click", cancelMessageSelection);
 // one leaves focus on the page body.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || !selectingMessages || recallingSelection || selectionActions.busy) return;
-  if (event.target !== document.body && !conversationElement.contains(event.target)) return;
+  if (event.target !== document.body && !activeMessageContainer()?.contains(event.target) && !recallToolbar.contains(event.target)) return;
   if (composerShell.contains(event.target) || !attachmentMenu.hidden || document.querySelector("dialog[open]")) return;
   event.preventDefault();
   cancelMessageSelection();
@@ -1856,17 +1991,20 @@ document.addEventListener("keydown", (event) => {
 
 // In selection mode a click anywhere on the row chooses it, even on a file
 // card or image. Native checkbox activation (including Space) stays native.
-messagesElement.addEventListener("click", (event) => {
-  const row = event.target.closest(".message");
-  if (!selectingMessages || !row || event.target.matches(".recall-choice")) return;
-  event.preventDefault();
-  event.stopPropagation();
-  row.querySelector(".recall-choice").click();
-}, true);
-messagesElement.addEventListener("change", (event) => {
-  if (!event.target.matches(".recall-choice")) return;
-  selectionChanged(event.target.closest(".message"));
-});
+function bindMessageSelection(list) {
+  list.addEventListener('click', event => {
+    const article = event.target.closest('article.message');
+    if (!selectingMessages || activeMessageContainer() !== list || !article || event.target.matches('.recall-choice')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    article.querySelector('.recall-choice').click();
+  }, true);
+  list.addEventListener('change', event => {
+    if (!event.target.matches('.recall-choice') || activeMessageContainer() !== list) return;
+    selectionChanged(event.target.closest('.message'));
+  });
+}
+bindMessageSelection(messagesElement);
 
 function selectionChanged(row) {
   row.querySelector(".recall-failure")?.remove();
@@ -1876,67 +2014,69 @@ function selectionChanged(row) {
   renderRecallToolbar();
 }
 
-recallSelectedButton.addEventListener("click", async () => {
+recallSelectedButton.addEventListener('click', async () => {
   if (!selectingMessages || recallingSelection || selectionActions.busy || forwarding.opened) return;
-  // Freeze IDs before opening the dialog: polling continues during the decision.
-  const selectedIDs = () => Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
-  const ids = selectedIDs();
-  if (!ids.length) return;
-  const visit = confirmationVisit, generation = authGeneration;
-  const isCurrent = () => {
-    const selected = new Set(selectedIDs());
-    return confirmationIsCurrent(visit, generation) && selectingMessages && !recallingSelection && !selectionActions.busy && !forwarding.opened &&
-      ids.length === selected.size && ids.every(id => selected.has(id) && rendered.has(id));
-  };
-  const scope = `${ids.length} selected ${ids.length === 1 ? "message" : "messages"}`;
+  const rows = selectedMessageRows();
+  if (!rows.length) return;
+  const visit = confirmationVisit, generation = authGeneration, list = activeMessageContainer(), chat = list === messagesElement;
+  // A chat batch outlives a view change (message-recall.md: opening Devices keeps a running batch);
+  // a result batch belongs to its result view and ends with it.
+  const liveVisit = () => generation === authGeneration && localGate.open && !authController.signal.aborted && selectingMessages &&
+    (chat || visit === confirmationVisit && activeMessageContainer() === list);
+  const listed = row => chat ? rendered.get(row.message.id) === row && !retracted.has(row.message.id) : actionRowIsCurrent(row);
+  const isCurrent = () => confirmationIsCurrent(visit, generation) && liveVisit() && !recallingSelection && !selectionActions.busy && !forwarding.opened &&
+    selectedMessageRows().length === rows.length && rows.every(row => actionRowIsCurrent(row) && row.article.querySelector('.recall-choice').checked);
+  const scope = rows.length + ' selected ' + (rows.length === 1 ? 'message' : 'messages');
   if (!isCurrent() || await requestConfirmation({
-    title: "Delete selected messages?",
-    message: `Delete ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`,
-    action: "Delete selected", returnFocus: recallSelectedButton, isCurrent,
+    title: 'Delete selected messages?',
+    message: 'Delete ' + scope + ' from all devices? Copies, downloads and backups outside Ferry will remain.',
+    action: 'Delete selected', returnFocus: recallSelectedButton, isCurrent,
   }) !== true || !isCurrent()) return;
-  const attempt = { stopping: false };
-  recallAttempt = attempt;
+  const attempt = recallAttempt = {stopping:false, list};
   recallingSelection = true;
   const requested = new Set();
-  for (const failure of messagesElement.querySelectorAll(".recall-failure")) failure.remove();
-  for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = true;
+  let confirmed = 0;
+  for (const failure of list.querySelectorAll('.recall-failure')) failure.remove();
   setRecallResult();
   renderRecallToolbar();
-  for (const id of ids) {
-    if (attempt.stopping) break;
-    if (!rendered.has(id)) continue;
+  for (const row of rows) {
+    if (!liveVisit() || recallAttempt !== attempt) return;
+    if (attempt.stopping || document.hidden) break;
+    if (!listed(row)) continue;
+    const id = row.message.id;
     requested.add(id);
     try {
       await recallMessage(id);
-    } catch (error) {
       if (generation !== authGeneration) return;
-      const row = messagesElement.querySelector(`[data-message-id="${id}"]`);
-      if (row) {
-        const failure = row.querySelector(".recall-failure") || document.createElement("span");
-        failure.className = "recall-failure";
-        failure.textContent = `Delete failed: ${error.message}`;
-        // Directly under the content; the hidden action row keeps its place below.
-        row.querySelector(".message-body").after(failure);
+      confirmed++;
+    } catch (error) {
+      if (!liveVisit() || recallAttempt !== attempt) return;
+      if (listed(row)) {
+        const failure = row.article.querySelector('.recall-failure') || document.createElement('span');
+        failure.className = 'recall-failure'; failure.setAttribute('role', 'status');
+        failure.textContent = 'Delete failed: ' + error.message;
+        row.body.after(failure);
       }
     }
-    if (generation !== authGeneration) return;
   }
-  // A poll may already have removed a failed row. Only remaining checked
-  // rows still need attention; retry never includes successes or new arrivals.
-  const remaining = Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
-  const failed = remaining.filter(id => requested.has(id)).length;
+  if (!liveVisit() || recallAttempt !== attempt) return;
+  const remaining = rows.filter(listed);
+  const failed = remaining.filter(row => requested.has(row.message.id)).length;
   const unsent = remaining.length - failed;
   recallingSelection = false;
-  if (remaining.length) {
-    for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = false;
-  } else {
-    resetMessageSelection();
-  }
-  setRecallResult(`Deleted ${ids.length - remaining.length} of ${ids.length}.${failed ? ` ${failed} failed.` : ""}${unsent ? ` ${unsent} not sent.` : ""}`, failed > 0);
+  if (!remaining.length && list === messagesElement) resetMessageSelection();
+  else if (!remaining.length) recallAttempt = null;
+  // A peer's confirmed retraction is also a known deletion. Merely leaving
+  // a result filter is not: keep that outcome separate from successful DELETEs.
+  const deleted = Math.max(confirmed, rows.filter(row => retracted.has(row.message.id)).length);
+  const removed = rows.length - deleted - remaining.length;
+  setRecallResult('Deleted ' + deleted + ' of ' + rows.length + '.' +
+    (failed ? ' ' + failed + ' failed.' : '') + (unsent ? ' ' + unsent + ' not sent.' : '') +
+    (removed > 0 ? ' ' + removed + ' no longer in this view.' : ''), failed > 0);
   renderRecallToolbar();
-  if (activeView === "timeline" && document.activeElement === document.body) {
-    const next = remaining.length ? recallSelectedButton : (rendered.size ? chatMenu.button : textInput);
-    next.focus({ preventScroll: true });
+  if (activeMessageContainer() === list && document.activeElement === document.body) {
+    const next = selectingMessages ? remaining.length ? recallSelectedButton : cancelSelectionButton : rendered.size ? chatMenu.button : textInput;
+    next.focus({preventScroll:true});
   }
 });
 
@@ -2098,7 +2238,7 @@ async function loadMessageImage(figure) {
       image.setAttribute('role', 'button');
       image.setAttribute('aria-label', `View or save ${message.file.name}`);
       image.onkeydown = event => {
-        if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
+        if (!selectingMessages && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
       };
       image.setAttribute('aria-haspopup', 'dialog');
       image.onclick = () => openMessageGallery(image);
@@ -2280,6 +2420,7 @@ function copyControl(row) {
     }
   };
   button.addEventListener("click", () => {
+    if (!actionRowIsCurrent(row) || selectingMessages) return;
     const textElement = row.body.querySelector('.message-text');
     const copied = copyToClipboard(row.message.text);
     // Clipboard fallback uses a temporary textarea. Return focus before selecting raw source.
@@ -2426,6 +2567,7 @@ function chatVisible() { return !conversationElement.hidden && !messagesElement.
 function confirmFeed(payload) {
   supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0;
   for (const {article} of rendered.values()) for (const button of article.querySelectorAll('.edit-action')) button.hidden = !supportsEdit;
+  for (const button of document.querySelectorAll('.message-result .edit-action')) button.hidden = !supportsEdit;
   refreshEditor(); renderRecallToolbar();
   welcomeGuide.hidden = false;
   connectionElement.textContent = 'Local'; connectionError = ''; renderStatus();

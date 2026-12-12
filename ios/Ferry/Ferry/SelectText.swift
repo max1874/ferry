@@ -18,8 +18,7 @@ nonisolated enum SelectText {
     }
 }
 
-/// Opens the chat's Select text sheet for a message ID. Absent in Search, Favorites and the filter, whose rows
-/// have no message menu.
+/// Opens Select text in the originating list. Each surface resolves the original ID from its own live rows.
 nonisolated struct SelectTextAction {
     let open: @MainActor (String) -> Void
 }

@@ -7,7 +7,6 @@ struct MessageRow: View {
     let message: MessagePayload
     var inBatch = false
     var history = false
-    var tagActions = true
     var playerActive = true
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
@@ -17,7 +16,6 @@ struct MessageRow: View {
     let loadImage: () async -> Void
     let loadFile: () async -> TransferFile?
     let recalling: Bool
-    let recall: () async -> Void
     let edit: (() -> Void)?
     /// `nil` outside selection mode.
     let selection: AppModel.RecallSelection?
@@ -26,6 +24,8 @@ struct MessageRow: View {
     @State private var copied = false
     @State private var favoriteRemoval: FavoriteRemoval?
     @Environment(\.selectText) private var selectText
+    @Environment(\.messageResultActions) private var resultActions
+    @State private var menuTarget: MessageRowTarget?
     @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
     @State private var previewRequested = false
@@ -36,6 +36,15 @@ struct MessageRow: View {
     @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
     private var isImage: Bool { message.file?.canPreview == true }
+    private var context: MessageActionContext? { resultActions?.context }
+    private var canAct: Bool {
+        model.isActive && !model.localLock.locked &&
+            (context?.contains(message, in: model) ?? model.messages.contains { MessageForwardCopy.matchesSource($0, original: message) })
+    }
+
+    private func freezeTarget() {
+        menuTarget = MessageRowTarget(message: message, session: model.sessionID, context: context)
+    }
 
     private var mine: Bool { message.isCurrentDevice }
 
@@ -138,19 +147,14 @@ struct MessageRow: View {
         .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
         .contentShape(.rect)
         .contextMenu {
-            if selection == nil {
-                if !history { contextActions }
-                else {
-                    forwardAction
-                    if prefs.tags && tagActions, let context = TagMenuContext(model: model, members: [message], key: message.id) {
-                        TagsSubmenu(context: context)
-                    }
-                }
-            }
+            if selection == nil { contextActions.disabled(!canAct) }
         }
-        .accessibilityActions { if selection == nil { if !history { contextActions } else { forwardAction } } }
+        .accessibilityActions { if selection == nil { contextActions } }
         .confirmationDialog("Remove from favorites?", isPresented: Binding(get: { favoriteRemoval != nil }, set: { if !$0 { favoriteRemoval = nil } }), titleVisibility: .visible, presenting: favoriteRemoval) { decision in
-            Button("Remove favorite", role: .destructive) { Task { await model.setFavorite(message, value: false, confirmation: decision) } }
+            Button("Remove favorite", role: .destructive) {
+                guard let target = menuTarget, target.isCurrent(in: model) else { return }
+                Task { await model.setFavorite(target.message, value: false, confirmation: decision, in: target.context) }
+            }
             Button("Cancel", role: .cancel) { }
         } message: { _ in Text("The star will be removed for all devices. The message will stay in the timeline.") }
         // While selecting, a tap anywhere on the row chooses it, even on an
@@ -169,7 +173,10 @@ struct MessageRow: View {
             }
         }
         .confirmationDialog("Delete this message from all devices?", isPresented: $confirmingRecall, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { Task { await recall() } }
+            Button("Delete", role: .destructive) {
+                guard let target = menuTarget, target.isCurrent(in: model) else { return }
+                Task { await model.retract(target.message, in: target.context) }
+            }
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("Copies and downloads already saved will remain.")
@@ -178,7 +185,13 @@ struct MessageRow: View {
             if scenePhase == .active { await loadSenderPhoto() }
         }
         .modifier(FileSavePresentation(save: saving))
-        .sheet(isPresented: $showingForward) { MessageForwardView(model: model, message: message) }
+        .sheet(isPresented: $showingForward) {
+            if let target = menuTarget {
+                MessageForwardView(model: model, message: target.message, context: target.context)
+            }
+        }
+        .onChange(of: context?.id) { clearMenuReview() }
+        .onChange(of: model.sessionID) { clearMenuReview() }
         .onChange(of: prefs.autoImages) { previewRequested = false }
         // Ownership follows this message row, not the placeholder/image/file-card representation.
         .onAppear { rowPresented = true; retainRenderedImage() }
@@ -186,6 +199,10 @@ struct MessageRow: View {
         .onChange(of: isImage ? message.id : nil) { _, _ in retainRenderedImage() }
         .accessibilityElement(children: .contain)
 
+    }
+
+    private func clearMenuReview() {
+        showingForward = false; confirmingRecall = false; favoriteRemoval = nil; menuTarget = nil
     }
 
     private func retainRenderedImage() {
@@ -224,34 +241,71 @@ struct MessageRow: View {
 
     @ViewBuilder private var forwardAction: some View {
         if model.canForward(message) {
-            Button("Forward", systemImage: "arrowshape.turn.up.right") { showingForward = true }
+            Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                guard canAct else { return }
+                if let resultActions { resultActions.forward(message) }
+                else { freezeTarget(); showingForward = true }
+            }
                 .accessibilityIdentifier("forward-message")
         }
     }
 
-    /// Selection is a toolbar mode; a message menu acts only on this message.
+    /// Opening a menu changes nothing. Its explicit Select action starts with this original only.
     @ViewBuilder private var contextActions: some View {
-        if model.canReply(to: message) { Button("Reply", systemImage: "arrowshape.turn.up.left") { model.startReply(to: message) } }
+        if model.canReply(to: message, in: context) {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                guard canAct else { return }
+                if let resultActions { resultActions.reply([message]) }
+                else { model.startReply(to: message) }
+            }
+        }
         if let text = message.text {
-            Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
+            Button("Copy", systemImage: "square.on.square") { if canAct { copy(text) } }.accessibilityIdentifier("copy-message")
             if SelectText.offered(message, selecting: selection != nil) != nil, let selectText {
-                Button("Select text", systemImage: "text.cursor") { selectText.open(message.id) }
+                Button("Select text", systemImage: "text.cursor") { if canAct { selectText.open(message.id) } }
             }
         }
         if let file = message.file {
-            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") { saving.toggle(load: loadFile) }
+            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") {
+                if saving.busy || canAct {
+                    saving.toggle(load: {
+                        guard canAct else { return nil }
+                        return await loadFile()
+                    })
+                }
+            }
                 .accessibilityLabel("Save original file \(file.name)")
         }
         forwardAction
         if prefs.favorites && model.supportsFavorites {
             Button(model.isFavorite(message.id) ? "Remove favorite" : "Favorite", systemImage: model.isFavorite(message.id) ? "star.fill" : "star") {
+                guard canAct else { return }
+                freezeTarget()
                 if model.isFavorite(message.id) { favoriteRemoval = model.favoriteRemoval(for: message) }
-                else { Task { await model.setFavorite(message, value: true) } }
+                else {
+                    let target = menuTarget
+                    Task {
+                        guard let target, target.isCurrent(in: model) else { return }
+                        await model.setFavorite(target.message, value: true, in: target.context)
+                    }
+                }
             }.disabled(model.starring.contains(message.id))
         }
-        if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) }
-        if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
-        Button("Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
+        if prefs.tags, let tags = TagMenuContext(model: model, members: [message], key: message.id, source: context) { TagsSubmenu(context: tags) }
+        if message.kind == .text, model.supportsTextEdits, edit != nil || resultActions != nil {
+            Button("Edit", systemImage: "pencil") {
+                guard canAct else { return }
+                if let edit { edit() } else { resultActions?.edit(message) }
+            }.accessibilityIdentifier("edit-message")
+        }
+        Button("Select messages", systemImage: "checklist") {
+            guard canAct else { return }
+            model.startRecallSelection(in: context, selecting: [message.id])
+        }.accessibilityIdentifier("select-message-from-menu")
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            guard canAct else { return }
+            freezeTarget(); confirmingRecall = true
+        }
             .disabled(recalling).accessibilityIdentifier("recall-message")
     }
 
@@ -265,6 +319,17 @@ struct MessageRow: View {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation { copied = false }
         }
+    }
+}
+
+private struct MessageRowTarget {
+    let message: MessagePayload
+    let session: UUID
+    let context: MessageActionContext?
+
+    func isCurrent(in model: AppModel) -> Bool {
+        session == model.sessionID &&
+            (context?.contains(message, in: model) ?? model.messages.contains { MessageForwardCopy.matchesSource($0, original: message) })
     }
 }
 

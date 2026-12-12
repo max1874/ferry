@@ -114,7 +114,7 @@ test('compact filter matches action height and opens from its larger touch targe
   assert.equal(await page.locator(selector).innerText(), 'GIFs'); assert.deepEqual(errors,[]);
 });
 
-test('timeline filters browse scoped history read-only and restore the normal chat', async t => {
+test('timeline filters browse scoped originals with actions and restore the normal chat', async t => {
   const {page, peer, errors} = await startFixture(t, null, null, {contextOptions:{locale:'en-US', reducedMotion:'reduce'}});
   const f = await seed(peer), baseline = await f.revision(), endpoint = f.scope + '/search';
   await page.addInitScript(() => { // No preview lookup or media playback needed to browse metadata.
@@ -144,12 +144,15 @@ test('timeline filters browse scoped history read-only and restore the normal ch
     for (const id of [selector,'#chat-favorites','#chat-search','#chat-more']) await reachable(page,id);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await choose('media'); await shown(page,f.media); await reachable(page,selector);
-    // Favorites and Search don't apply to a filter's results.
-    for (const id of [normal,'#composer','#chat-more','#select-messages','#clear-history','#chat-favorites','#chat-search']) assert.ok(await page.locator(id).isHidden(), `${id} in filtered mode`);
+    // Whole-timeline controls stay hidden; result selection has its own scope.
+    for (const id of [normal,'#composer','#clear-history','#chat-favorites','#chat-search']) assert.ok(await page.locator(id).isHidden(), `${id} in filtered mode`);
     const list = page.locator(results);
-    assert.equal(await list.locator('.file-batch, .recall-choice, .favorite-action, .message-actions').count(), 0, 'Flat read-only results');
+    assert.equal(await list.locator('.file-batch').count(), 0, 'Filters retain their flat matching originals');
+    assert.equal(await list.locator('.recall-choice').count(), f.media.length);
+    await reachable(page,'#chat-more');
     await list.locator('article time').first().click({button:'right'});
-    assert.equal(await page.getByRole('group',{name:/^(group|message) actions$/i}).count(), 0);
+    assert.equal(await page.getByRole('group',{name:'Message actions',exact:true}).count(), 1);
+    assert.equal(await page.getByRole('button',{name:'Select messages',exact:true}).isVisible(), true);
     await page.keyboard.press('Escape');
     await screenshot(page,width === 320 ? '320' : 'desktop'); await choose('all');
   }

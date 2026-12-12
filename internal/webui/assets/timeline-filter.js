@@ -58,6 +58,7 @@ function createTimelineFilter({isActive, fetchPage, isStale, hydrate, reveal, de
   }
 
   function reset() {
+    retireResultContext(list);
     visit?.controller.abort(); visit = null; resetScroll();
     panel.hidden = true; results.clear(); status.textContent = heading.textContent = '';
     refresh.hidden = more.hidden = true;

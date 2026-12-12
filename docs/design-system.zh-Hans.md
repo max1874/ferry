@@ -178,6 +178,12 @@ Android 的队列填充和错误容器由调色板派生，不另设独立常量
 
 遵循已有[自适应输入区约定](composer-layout.zh-Hans.md)：宽度或字号改变时保留同一个编辑器、草稿、焦点和选择。主题变化只重新组合或绘制现有视图，不重建输入、重置输入法组合区或替换导航状态。菜单和对话框保留动作顺序、取消/默认焦点、键盘行为及屏幕阅读器名称。
 
+### 结果操作与选择
+
+收藏、搜索及标签或类型筛选复用已有的消息菜单与选择控件，包括语义颜色、尺寸、上下文手势及无障碍标签。保留 Reply、Copy、Forward、Favorite、Tags、Edit 的相对顺序，将 Select messages 放在 Delete 之前，破坏性操作放在最后。结果视图拥有自己的行身份和选择；共享组件不等于与隐藏聊天行共享操作范围。
+
+Web 的 [message-results.js](../internal/webui/assets/message-results.js) 复用聊天操作构建器及 [selection-actions.js](../internal/webui/assets/selection-actions.js)。一个工具栏跟随当前页面标题栏，输入框隐藏时反馈仍然可见。Android 使用 [SelectionActions.kt](../android/app/src/main/java/com/max1874/ferry/SelectionActions.kt) 及已有消息组件；iOS 使用 [MessageSelection.swift](../ios/Ferry/Ferry/MessageSelection.swift) 与 [SelectionActionsMenu.swift](../ios/Ferry/Ferry/SelectionActionsMenu.swift)。所有权及结果变化规则见[已选消息操作](message-selection.zh-Hans.md#结果视图)。在窄屏及两种主题下验证菜单和选择，并保持已批准的表面角色。
+
 ### 移动端导航中的应用名称
 
 **Decided（Max，2026-12-12）**：在原生应用中，名称 **FerryDrop** 放在已展开的导航菜单中，不再重复显示于时间线页头。Android 使用本地化的应用名称资源作为可供辅助技术识别的抽屉标题，时间线工具栏保留原有操作。iOS 保留菜单标题，并在所有宽度下移除重复的时间线标题，避免旋转手机或扩大窗口后再次出现。Settings、Search、编辑器等上下文标题，以及首次使用时的品牌信息，继续保持清晰可见。

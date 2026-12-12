@@ -65,6 +65,12 @@ function createReplyQuote({context, currentRow, available, input, changed}) {
     if (!draft || remove.disabled || !context().active || document.hidden || document.querySelector('dialog[open]')) return;
     paint(null); changed(); input.focus({preventScroll:true});
   };
+  function choose(row, group = 0) {
+    const c = context(), m = row?.message;
+    if (!m || !bound(c) || !available(c) || !confirmationScope(row.article) || currentRow(m.id) !== row) return;
+    paint({key:Symbol(), row, message:m, group, signal:c.signal, room:c.room, revision:c.cap?.revision, visit:c.visit, ordinary:!!c.ordinary});
+    changed(); input.focus({preventScroll:true});
+  }
   // group: the number of files when row is the first file of a group's menu;
   // the reply then quotes that whole send.
   function action(row, group = 0) {
@@ -83,12 +89,11 @@ function createReplyQuote({context, currentRow, available, input, changed}) {
       if (!scoped || !bound(now) || !available(now) || now.visit !== c.visit ||
           now.signal !== c.signal || now.room !== c.room || now.ordinary !== c.ordinary || now.cap?.revision !== c.cap?.revision ||
           !confirmationScope(row.article) || currentRow(m.id) !== row || row.message !== m) return;
-      paint({key:Symbol(), row, message:m, group, signal:c.signal, room:c.room, revision:c.cap?.revision, visit:c.visit, ordinary:!!c.ordinary});
-      changed(); input.focus({preventScroll:true});
+      choose(row, group);
     };
     return b;
   }
-  return {action, sync, get state() { return draft; },
+  return {action, choose, sync, get state() { return draft; },
     sourceChanged(id, removed) {
       if (draft?.message?.id !== id || !draft.row) return;
       if (removed) invalidate('The original message was removed.');

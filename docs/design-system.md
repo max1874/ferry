@@ -178,6 +178,12 @@ App-owned typography distinguishes body content, headings and metadata through t
 
 Use the existing [adaptive composer contract](composer-layout.md): changes to width or text size preserve the same editor, draft, focus and selection. Theme changes recompose or repaint the existing view; they do not recreate an input, reset an IME composition or replace navigation state. Menus and dialogs preserve their existing action order, cancel/default focus, keyboard behavior and screen-reader names.
 
+### Result actions and selection
+
+Favorites, Search and tag/type results reuse existing message menus and selection controls, including their semantic colors, dimensions, context gestures and accessibility labels. Preserve Reply/Copy/Forward/Favorite/Tags/Edit order, put Select messages before Delete, and keep destructive actions last. The result view owns its row identities and selection; sharing a component does not share action scope with hidden chat rows.
+
+Web's [message-results.js](../internal/webui/assets/message-results.js) reuses the chat action builder and [selection-actions.js](../internal/webui/assets/selection-actions.js). One toolbar follows the active page header and feedback remains visible when the composer is hidden. Android uses [SelectionActions.kt](../android/app/src/main/java/com/max1874/ferry/SelectionActions.kt) and its message components; iOS uses [MessageSelection.swift](../ios/Ferry/Ferry/MessageSelection.swift) and [SelectionActionsMenu.swift](../ios/Ferry/Ferry/SelectionActionsMenu.swift). Preserve the ownership and changing-result rules in [Selected message actions](message-selection.md#result-contexts). Validate menus and selection at narrow widths in both themes, retaining the approved surface roles.
+
 ### Mobile navigation identity
 
 **Decided (Max, 2026-12-12)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.

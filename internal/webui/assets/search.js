@@ -12,7 +12,7 @@ function lateMatchContext(text, query) {
 
 const SEARCH_KINDS = ['all', 'text', 'link', 'image', 'file', 'media', 'document', 'music', 'voice', 'gif'];
 
-function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate, addStar, tagName, observeProfiles = () => {}}) {
+function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate, addStar, tagName, observeProfiles = () => {}, queryChanged = () => {}}) {
   const form = document.querySelector("#search-form");
   const query = document.querySelector("#search-query"), kind = document.querySelector("#search-kind");
   const tagSelect = document.querySelector("#search-tag");
@@ -84,6 +84,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     });
   }
 
+  form.addEventListener('input', queryChanged);
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!isActive()) return;

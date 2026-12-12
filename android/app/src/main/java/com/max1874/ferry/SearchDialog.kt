@@ -20,7 +20,7 @@ internal val searchIconPaths = listOf("M16 16l5 5", "M18 10a8 8 0 1 1-16 0a8 8 0
 
 @Composable
 internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
-    Dialog(onDismissRequest = model::closeSearch, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (state.bulkRecall != null) model.cancelBulkRecall() else model.closeSearch() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = MaterialTheme.colorScheme.background) {
             val keyboard = LocalSoftwareKeyboardController.current
             val submit = { keyboard?.hide(); model.search() }
@@ -29,11 +29,8 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
                 Column(Modifier.fillMaxSize().imePadding()) {
                     NowPlayingBar(model)
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        TextButton(model::closeSearch) { Text("Back to timeline") }
-                    }
-                    LazyColumn(Modifier.fillMaxWidth().layoutBounds(LocalPreviewViewport.current!!), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
+                    ResultSelectionHeader("Search history", state, model, model::closeSearch)
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().layoutBounds(LocalPreviewViewport.current!!), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
                         item {
                             OutlinedTextField(panel.query.text, { model.updateSearch(panel.query.copy(text = it)) },
                                 label = { Text("Text, URL or filename") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -55,12 +52,14 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
                         items(rows, key = { it.key }) { row ->
                             TimelineEntryRow(row, state, model, save)
                             val members = when (row) { is TimelineEntry.Item -> listOf(row.message); is TimelineEntry.Batch -> row.members }
-                            members.forEach { message -> TextButton({ model.goToSearchHit(message) }, enabled = !panel.busy) {
+                            if (state.bulkRecall == null) members.forEach { message -> TextButton({ model.goToSearchHit(message) }, enabled = !panel.busy) {
                                 Text(if (row is TimelineEntry.Batch) "Go to ${(message as FerryMessage.File).file.name}" else "Go to message")
                             } }
                         }
                         if (panel.nextBefore != 0L) item { FerryOutlinedButton({ model.search(more = true) }, enabled = !panel.busy) { Text("Load more") } }
                     }
+                    state.sendError?.let { ErrorText(it) }
+                    if (state.bulkRecall != null) SelectionFeedback(state)
                 }
             }
             }

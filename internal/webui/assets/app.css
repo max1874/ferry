@@ -443,20 +443,21 @@ textarea:disabled { color: var(--faint); }
   padding: 4px; background: var(--raised); border: 1px solid var(--border); border-radius: 20px 20px 20px 8px;
 }
 .file-batch.is-current-device { align-self: flex-end; background: var(--outgoing); border-radius: 20px 20px 8px; }
-.file-batch > summary { min-height: 46px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 16px; list-style: none; cursor: pointer; font-size: var(--message-size, 15px); }
+.file-batch > summary { min-height: 46px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 16px; list-style: none; cursor: pointer; font-size: var(--message-size, 15px); }
 .file-batch > summary::-webkit-details-marker { display: none; }
 .file-batch > summary:hover { background: var(--hover); }
 .file-batch > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.file-batch > summary::after { content: ''; width: 6px; height: 6px; margin: 0 3px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
-.file-batch[open] > summary::after { transform: rotate(45deg); }
-.file-batch > summary strong { flex: none; margin-inline-start: auto; }
+/* Keep the count and disclosure together when tags, metadata and selection wrap. */
+.file-batch > summary strong { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; white-space: nowrap; }
+.file-batch > summary strong::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 3px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.file-batch[open] > summary strong::after { transform: rotate(45deg); }
 .group-feedback-panel { position: sticky; bottom: 8px; z-index: 4; display: flex; gap: 8px; align-items: start; width: fit-content; max-width: 100%; margin: 8px auto; padding: 8px 12px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); }
 .composer-shell .group-feedback-panel { position: static; max-width: min(704px, 100%); margin-block: 0 6px; }
 .group-feedback { min-width: 0; max-height: 28vh; overflow: auto; font-size: 14px; overflow-wrap: anywhere; }
 .group-feedback ul { max-height: 16vh; overflow: auto; margin-block: 6px; padding-inline-start: 1.5em; }
 .group-feedback-panel .secondary { min-height: 32px; font-size: 13px; }
 .group-feedback a { color: inherit; }
-.file-batch .batch-meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
+.file-batch .batch-meta { display: inline-flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; color: var(--muted); font-size: 11px; }
 .file-batch .batch-meta .sender { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-batch .batch-meta :is(.message-source-icon, .time) { flex: none; white-space: nowrap; }
 .file-batch .batch-members, .file-batch .batch-files, .file-batch .batch-photos { display: grid; min-width: 0; }
@@ -748,7 +749,7 @@ article.message:focus-visible .message-body { outline: 2px solid var(--focus); o
 
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: var(--disabled-opacity); cursor: default; }
-/* Search and Favorites keep only Back to timeline, on the right where the chat bar's controls sit. */
+/* Search and Favorites share the same selection controls in their page bar. */
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
 .chat-icon { width: var(--control-height); height: var(--control-height); flex: none; justify-content: center; padding: 0; border-radius: 50%; }
 #chat-more[aria-expanded="true"] { background: var(--selected); }
@@ -822,7 +823,7 @@ article.message:focus-visible .message-body { outline: 2px solid var(--focus); o
 .tag-pill.tag-more { background: var(--hover); }
 .tag-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--tag, var(--faint)); }
 .file-batch .message > .message-head > .message-tags { display: none; }
-.file-batch > summary > .message-tags { flex: none; }
+.file-batch > summary > .message-tags { flex: none; flex-wrap: wrap; max-width: 100%; }
 .messages:not(.supports-tags) .tags-action { display: none; }
 .message-action.tags-action::after { content: attr(aria-label) " \25B8"; }
 .message-actions.showing-tags > :not(.tag-submenu) { display: none; }
@@ -993,3 +994,10 @@ button.sender-avatar:focus-visible { outline: 2px solid var(--contrast); outline
 .tag-menu-item[aria-checked="true"] { background: var(--selected); }
 .selection-copy-dialog textarea { background: var(--field); box-shadow: inset 0 0 0 1px var(--control-border); }
 .selection-copy-dialog textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* One toolbar follows its active results; selection never reveals the chat.
+   Keep the existing menu, spacing and theme tokens on every surface. */
+.recall-toolbar.result-toolbar { position: static; flex: 1; width: auto; min-width: 0; margin: 0; padding-block: 0; padding-inline-start: 8px; }
+.recall-toolbar.result-toolbar.is-selecting { padding-inline-start: 0; }
+.is-selecting .result-controls { display: none; }
+.selection-feedback.result-feedback { position: sticky; top: calc(var(--play-bar-height, 0px) + 50px); z-index: 4; margin-block: 8px; }

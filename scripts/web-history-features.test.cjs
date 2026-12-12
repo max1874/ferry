@@ -25,7 +25,7 @@ test('filtered group actions save, favorite and recall just those originals acro
     await group.locator('summary').click({button:'right'}); await groupMenu.waitFor();
     assert.ok(await group.evaluate(e => e.classList.contains('context-target')));
     assert.deepEqual(await groupMenu.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
-      ['Save group', view === 'favorites' ? 'Unfavorite group' : 'Favorite group', 'Tags', 'Delete group']);
+      ['Save group', view === 'favorites' ? 'Unfavorite group' : 'Favorite group', 'Tags', 'Select messages', 'Delete group']);
     await groupMenu.getByRole('button', {name, exact:true}).click();
   };
   await openChatView(page, 'search'); await page.locator('#search-query').fill('map.bin');
