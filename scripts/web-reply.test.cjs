@@ -44,7 +44,7 @@ test('reply: context menu, composer preview and cancel, structured quote in both
 
   // Choosing Reply neither sends nor clears the draft.
   await draft.fill('draft stays');
-  await chooseReply(row, ['Reply', 'Copy', 'Add to favorites', 'Tags', 'Edit', 'Delete']);
+  await chooseReply(row, ['Reply', 'Copy', 'Add to favorites', 'Tags', 'Edit', 'Select messages', 'Delete']);
   await panel.waitFor();
   assert.equal(await page.locator('#reply-source').innerText(), `Replying to ${peerName}`);
   assert.match(await page.locator('#reply-excerpt').innerText(), /^Original from the peer/);
@@ -112,7 +112,7 @@ test('reply: context menu, composer preview and cancel, structured quote in both
   ok(await api(peer, `/api/v1/timelines/${roomID}/messages/text`, 'POST', {text: 'Named room original'}), 201);
   const named = article(page, 'Named room original');
   await named.waitFor();
-  await chooseReply(named, ['Reply', 'Copy', 'Forward', 'Add to favorites', 'Tags', 'Edit', 'Delete']);
+  await chooseReply(named, ['Reply', 'Copy', 'Forward', 'Add to favorites', 'Tags', 'Edit', 'Select messages', 'Delete']);
   await panel.waitFor();
   await page.locator('#timeline-select').selectOption('default');
   await page.getByRole('button', {name: 'Discard and leave', exact: true}).click();
@@ -179,7 +179,7 @@ test('reply to a file group: group menu → preview → quote in both alignments
   // The group's own menu offers Reply; the preview names the group, not one file.
   await group.locator('summary').click({button: 'right'});
   const menu = page.getByRole('group', {name: 'Group actions'});
-  assert.deepEqual(await actionLabels(menu), ['Reply', 'Save group', 'Favorite group', 'Tags', 'Delete group']);
+  assert.deepEqual(await actionLabels(menu), ['Reply', 'Save group', 'Favorite group', 'Tags', 'Select messages', 'Delete group']);
   await menu.getByRole('button', {name: 'Reply', exact: true}).click();
   await panel.waitFor();
   assert.equal(await page.locator('#reply-source').innerText(), `Replying to ${peerName}`);
@@ -199,7 +199,7 @@ test('reply to a file group: group menu → preview → quote in both alignments
 
   // A file tile's own menu still replies to that file alone.
   const second = page.locator(`#messages article[data-message-id="${files[1].id}"]`);
-  await chooseReply(second, ['Reply', 'Save file', 'Add to favorites', 'Tags', 'Delete']);
+  await chooseReply(second, ['Reply', 'Save file', 'Add to favorites', 'Tags', 'Select messages', 'Delete']);
   assert.equal(await page.locator('#reply-excerpt').innerText(), 'Harbor b.txt · text/plain');
   await draft.fill('Only b'); await page.locator('#send').click();
   const single = article(page, 'Only b'); await single.waitFor();
