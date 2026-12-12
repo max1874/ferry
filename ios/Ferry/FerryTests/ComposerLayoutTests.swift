@@ -7,9 +7,10 @@ import XCTest
     private let trailing = CGSize(width: 104, height: 50)
     private var editorInsets: CGFloat { 2 * MessageInput.horizontalInset }
 
-    private func metrics(width: CGFloat, bodySize: CGFloat = 17) -> ComposerLayoutMetrics {
+    private func metrics(width: CGFloat, bodySize: CGFloat = 17, focused: Bool = true) -> ComposerLayoutMetrics {
         ComposerLayoutMetrics(width: width, leading: leading, trailing: trailing,
-                              minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: bodySize) + editorInsets)
+                              minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: bodySize) + editorInsets,
+                              isFocused: focused)
     }
 
     func testNarrowComposerGivesTypingTheWholeRowAboveEveryControl() {
@@ -60,8 +61,39 @@ import XCTest
         XCTAssertEqual(withWideExpiry.editorWidth, 440)
     }
 
+    func testIdleNarrowComposerCollapsesAndFocusRestoresTheWritingRow() {
+        let idle = metrics(width: 320, focused: false)
+        XCTAssertTrue(idle.collapsed)
+        XCTAssertTrue(idle.inline)
+        let (frames, height) = idle.frames(editorHeight: 41)
+        XCTAssertEqual(height, 50)
+        XCTAssertEqual(frames[1].width, 90)
+        XCTAssertEqual(frames.map(\.maxY), [height, height, height])
+        XCTAssertFalse(frames[1].intersects(frames[0]))
+        XCTAssertFalse(frames[1].intersects(frames[2]))
+
+        let editing = metrics(width: 320, focused: true)
+        XCTAssertFalse(editing.collapsed)
+        XCTAssertFalse(editing.inline)
+        XCTAssertEqual(editing.editorWidth, 320)
+    }
+
+    func testIdleCollapseKeepsATapTargetAndLeavesWideLayoutUnchanged() {
+        XCTAssertFalse(metrics(width: 273, focused: false).collapsed)
+        let minimumTarget = metrics(width: 274, focused: false)
+        XCTAssertTrue(minimumTarget.collapsed)
+        XCTAssertEqual(minimumTarget.editorWidth, 44)
+
+        let wideIdle = metrics(width: 760, focused: false)
+        let wideEditing = metrics(width: 760, focused: true)
+        XCTAssertFalse(wideIdle.collapsed)
+        XCTAssertTrue(wideIdle.inline)
+        XCTAssertEqual(wideIdle.frames(editorHeight: 90).rects,
+                       wideEditing.frames(editorHeight: 90).rects)
+    }
+
     func testExceptionallyNarrowControlsWrapWithoutTakingSpaceAwayFromTyping() {
-        let layout = metrics(width: 190)
+        let layout = metrics(width: 190, focused: false)
         let (frames, height) = layout.frames(editorHeight: 70)
         XCTAssertEqual(frames[1].width, 190)
         XCTAssertGreaterThanOrEqual(frames[0].minY, frames[1].maxY + layout.spacing)

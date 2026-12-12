@@ -7,18 +7,29 @@ nonisolated struct ComposerLayoutMetrics {
     let leading: CGSize
     let trailing: CGSize
     let minimumEditorWidth: CGFloat
+    var isFocused = true
     var spacing: CGFloat = 10
 
     static func minimumWritingWidth(bodyPointSize: CGFloat) -> CGFloat {
         max(200, 12 * bodyPointSize)
     }
 
+    private var availableEditorWidth: CGFloat {
+        width - leading.width - trailing.width - 2 * spacing
+    }
+
+    /// Idle narrow composers share one row, provided the editor remains a reachable tap target.
+    /// Focus restores the full writing width; oversized controls keep the existing stacked fallback.
+    var collapsed: Bool {
+        !isFocused && availableEditorWidth < minimumEditorWidth && availableEditorWidth >= 44
+    }
+
     var inline: Bool {
-        width - leading.width - trailing.width - 2 * spacing >= minimumEditorWidth
+        availableEditorWidth >= minimumEditorWidth || collapsed
     }
 
     var editorWidth: CGFloat {
-        inline ? width - leading.width - trailing.width - 2 * spacing : width
+        inline ? availableEditorWidth : width
     }
 
     /// Leading controls, the same editor, trailing controls. No view moves between parents.
@@ -57,6 +68,7 @@ nonisolated struct ComposerLayoutMetrics {
 /// Its UITextView, focus, selection and marked text survive width and Dynamic Type changes.
 struct ComposerLayout: Layout {
     let minimumEditorWidth: CGFloat
+    let isFocused: Bool
     var spacing: CGFloat = 10
 
     private func measure(width proposedWidth: CGFloat?, subviews: Subviews) -> (CGSize, [CGRect]) {
@@ -69,8 +81,9 @@ struct ComposerLayout: Layout {
         let leading = subviews[0].sizeThatFits(.init(width: min(width, naturalLeading.width), height: nil))
         let trailing = subviews[2].sizeThatFits(.init(width: min(width, naturalTrailing.width), height: nil))
         let metrics = ComposerLayoutMetrics(width: width, leading: leading, trailing: trailing,
-                                            minimumEditorWidth: minimumEditorWidth, spacing: spacing)
-        let editor = subviews[1].sizeThatFits(.init(width: metrics.editorWidth, height: nil))
+                                            minimumEditorWidth: minimumEditorWidth, isFocused: isFocused, spacing: spacing)
+        // A zero-height proposal asks the same native editor for its one-line minimum.
+        let editor = subviews[1].sizeThatFits(.init(width: metrics.editorWidth, height: metrics.collapsed ? 0 : nil))
         let result = metrics.frames(editorHeight: editor.height)
         return (CGSize(width: width, height: result.height), result.rects)
     }

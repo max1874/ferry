@@ -96,7 +96,12 @@ struct MessageInput: UIViewRepresentable {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let fitting = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let lineHeight = view.font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
-        let limit = (lineHeight * CGFloat(maximumLines) + view.textContainerInset.top + view.textContainerInset.bottom).rounded(.up)
+        let insets = view.textContainerInset.top + view.textContainerInset.bottom
+        var limit = (lineHeight * CGFloat(maximumLines) + insets).rounded(.up)
+        if let height = proposal.height, height.isFinite {
+            // The compact idle layout proposes the minimum; keep text and selection in this view.
+            limit = max((lineHeight + insets).rounded(.up), min(limit, height))
+        }
         view.isScrollEnabled = fitting > limit
         return CGSize(width: width, height: min(fitting, limit))
     }
