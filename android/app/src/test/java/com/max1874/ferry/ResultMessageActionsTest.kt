@@ -29,7 +29,7 @@ class ResultMessageActionsTest {
         val originals: List<FerryMessage>, val writes: MutableList<Pair<String, Boolean>>)
 
     private fun TestScope.fixture(results: Results, rows: List<FerryMessage> = listOf(text(1), text(2)),
-        cached: List<FerryMessage> = listOf(head)): Fixture {
+        cached: List<FerryMessage> = listOf(head), type: SearchKind = SearchKind.LINK): Fixture {
         val writes = mutableListOf<Pair<String, Boolean>>()
         val stars = rows.mapIndexed { index, row -> FavoriteChange(row.id, true, index + 1L) }
         val peer = FerryViewModelTest.FakeService().apply {
@@ -62,7 +62,7 @@ class ResultMessageActionsTest {
             Results.Favorites -> model.openFavorites()
             Results.Search -> { model.openSearch(); model.updateSearch(SearchQuery("Original")); model.search() }
             Results.Tags -> model.changeFilter(emptyList(), listOf(tag.id))
-            Results.Types -> model.changeFilter(listOf(SearchKind.LINK), emptyList())
+            Results.Types -> model.changeFilter(listOf(type), emptyList())
         }
         runCurrent()
         assertEquals(rows.reversed().map { it.id }, model.state.value.visibleActionMessages.map { it.id })
@@ -394,6 +394,55 @@ class ResultMessageActionsTest {
         model.startGroupAction(GroupMode.Delete, members, context); runCurrent()
         assertNull(model.state.value.group)
         model.disconnect()
+    }
+
+    @Test fun partialResultGroupsReplyOnlyToIndividualFilesAndRejectStaleWholeGroupCallbacks() = runTest {
+        val batch = "e".repeat(32)
+        val shown = (1..2).map { file(it, batch).let { row -> row.copy(file = row.file.copy(name = "Original-$it.txt")) } }
+        val hidden = file(3, batch).copy(file = FerryFile("Hidden.png", "image/png", 12, "/api/v1/files/3"), tags = emptyList())
+        val whole = shown + hidden
+        for (context in Results.entries) {
+            val model = fixture(context, shown, cached = whole + head, type = SearchKind.DOCUMENT).model
+            val resultContext = model.state.value.messageActionContext
+            val group = timelineEntries(model.state.value.visibleActionMessages, true).single() as TimelineEntry.Batch
+            assertEquals(shown.reversed(), group.members)
+            assertEquals(3, model.state.value.messages.filterIsInstance<FerryMessage.File>().size)
+            // This same eligibility function controls the group menu and the command itself.
+            assertFalse(model.canReplyGroup(group.members))
+            model.beginGroupReply(group.members, resultContext); runCurrent()
+            assertNull(model.state.value.reply)
+            assertNull(model.state.value.reveal)
+            assertEquals(resultContext, model.state.value.messageActionContext)
+            assertEquals("Keep this draft", model.state.value.draft)
+
+            assertTrue(model.canReply(shown.first()))
+            model.beginReply(shown.first(), resultContext); runCurrent()
+            assertFalse(model.state.value.viewingFavorites)
+            assertNull(model.state.value.search)
+            assertEquals(shown.first().id, model.state.value.reply!!.id)
+            assertEquals(0, model.state.value.reply!!.group)
+            assertEquals(shown.first().id, model.state.value.reveal!!.id)
+            assertFalse(model.state.value.reveal!!.group)
+            assertEquals("Keep this draft", model.state.value.draft)
+            model.cancelReply()
+
+            // A captured result callback cannot become a whole-send action after navigation.
+            model.beginGroupReply(group.members, resultContext); runCurrent()
+            assertNull(model.state.value.reply)
+            val timelineContext = model.state.value.messageActionContext
+            assertTrue(model.canReplyGroup(whole.reversed()))
+            model.beginGroupReply(whole.reversed(), timelineContext)
+            assertEquals(shown.first().id, model.state.value.reply!!.id)
+            assertEquals(3, model.state.value.reply!!.group)
+            assertEquals("3 files · Original-1.txt", model.state.value.replyPreview()!!.second)
+            assertEquals("Keep this draft", model.state.value.draft)
+            model.cancelReply()
+            model.openSearch(); model.updateSearch(SearchQuery("Original")); model.search(); runCurrent()
+            model.beginGroupReply(whole, timelineContext); runCurrent()
+            assertNull(model.state.value.reply)
+            assertFalse(model.canReplyGroup(group.members))
+            model.disconnect()
+        }
     }
 
     @Test fun replyFromEveryResultContextExplicitlyRevealsTheOriginalAndKeepsTheDraft() = runTest {
