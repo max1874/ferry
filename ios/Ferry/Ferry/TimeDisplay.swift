@@ -96,7 +96,7 @@ extension FerryClient {
 /// this store owns only confirmed display state. Late reads cannot undo a save or cross a session.
 @MainActor @Observable final class ServerTimeZoneState {
     enum Availability: Equatable { case unknown, supported, unavailable }
-    static let unavailableMessage = "Update the Ferry server to set a default timezone. Until then, the server default is UTC."
+    static let unavailableMessage = "Update the Ferry server to set a default timezone. UTC is used when following the server default."
     private(set) var identifier: String?
     private(set) var availability = Availability.unknown
     private(set) var issue: String?
@@ -115,9 +115,9 @@ extension FerryClient {
         if availability == .unavailable { return Self.unavailableMessage }
         if let issue { return issue }
         if let identifier, TimeDisplay.zone(identifier) == nil {
-            return "This device does not recognize \(identifier). Times are shown in UTC. Update iOS or choose a device time zone."
+            return "This device does not recognize \(identifier). UTC is used when following the server default. Update iOS or choose a device time zone."
         }
-        if identifier == nil { return "The server default is not confirmed yet. Times are shown in UTC until it is available." }
+        if identifier == nil { return "The server default is not confirmed yet. UTC is used when following the server default." }
         return nil
     }
 
@@ -254,8 +254,8 @@ extension FerryClient {
             unavailable()
         } else {
             issue = identifier == nil
-                ? "Could not confirm the server default. Times are shown in UTC until it is available."
-                : "Could not refresh the server default. Times still use the last confirmed setting."
+                ? "Could not confirm the server default. UTC is used when following the server default."
+                : "Could not refresh the server default. The last confirmed setting is kept for devices following it."
         }
     }
 }

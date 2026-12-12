@@ -78,7 +78,7 @@ import SwiftUI
         let session = state.beginSessionRead()
         state.acceptSession("Future/City", ticket: session)
         XCTAssertEqual(state.identifier, "Future/City", "The reviewed server name is retained for CAS.")
-        XCTAssertTrue(state.notice?.contains("shown in UTC") == true)
+        XCTAssertTrue(state.notice?.contains("UTC is used when following") == true)
         XCTAssertEqual(TimeDisplay.effective(server: state.identifier, custom: false, device: "Asia/Tokyo"), TimeDisplay.utc)
         XCTAssertEqual(TimeDisplay.effective(server: state.identifier, custom: true, device: "Asia/Tokyo").identifier, "Asia/Tokyo")
         XCTAssertEqual(TimeDisplay.effective(server: "Asia/Tokyo", custom: true, device: "EST"), TimeDisplay.utc)
