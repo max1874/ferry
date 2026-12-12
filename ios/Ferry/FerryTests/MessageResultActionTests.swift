@@ -113,6 +113,24 @@ import XCTest
         XCTAssertTrue(model.messages.contains { $0.id == ResultTestData.id(2) }, "The hidden chat copy is not deleted")
     }
 
+    func testDeleteAcknowledgementCountsAfterTheInFlightRowLeavesResults() async throws {
+        let fixture = try await connected()
+        defer { fixture.close() }
+        let (model, service) = (fixture.model, fixture.service)
+        let view = try await ResultTestView(surface: .search, model: model, service: service)
+        let ids = Set(view.rows.map(\.id))
+        model.startRecallSelection(in: view.context(model), selecting: ids)
+        service.onDelete = { id in
+            view.rows.removeAll { $0.id == id }
+            model.reconcileRecallSelection()
+        }
+        await model.recallSelected(confirming: try XCTUnwrap(model.recallReview()))
+        XCTAssertEqual(Set(service.deletes), ids)
+        XCTAssertEqual(model.recallSelection?.confirmedIDs, ids)
+        XCTAssertEqual(model.recallSelection?.confirmed, ids.count,
+                       "An ACK for a dispatched Delete survives tag/unstar/edit removing its visible row")
+    }
+
     func testResultDeleteStopAndRetryPreserveRemainingIDsWithoutReplayingSuccess() async throws {
         let fixture = try await connected()
         defer { fixture.close() }

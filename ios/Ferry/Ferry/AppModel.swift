@@ -21,8 +21,10 @@ final class AppModel {
         var attempted = 0
         /// Why each failed recall failed. A failed item stays selected.
         var failures: [String: String] = [:]
-        /// Count confirmed retractions separately: leaving a filter is not a deletion acknowledgement.
-        var confirmed = 0
+        /// Retain the reviewed IDs after a filter removes a row, so its in-flight ACK still counts.
+        var reviewedIDs: Set<String> = []
+        var confirmedIDs: Set<String> = []
+        var confirmed: Int { confirmedIDs.count }
         var isBusy: Bool { phase != .selecting }
     }
 
@@ -665,7 +667,7 @@ final class AppModel {
         if eligible.isSubset(of: selection.ids) { selection.ids.subtract(eligible) }
         else { selection.ids.formUnion(eligible) }
         for id in eligible { selection.failures[id] = nil }
-        selection.attempted = 0; selection.confirmed = 0
+        selection.attempted = 0; selection.reviewedIDs = []; selection.confirmedIDs = []
         recallSelection = selection
     }
 
@@ -704,7 +706,7 @@ final class AppModel {
         selection.ids = Set(ids)
         selection.phase = .recalling
         selection.attempted = ids.count
-        selection.confirmed = 0
+        selection.reviewedIDs = Set(ids); selection.confirmedIDs = []
         selection.failures = [:]
         recallSelection = selection
         for id in ids {
@@ -751,7 +753,7 @@ final class AppModel {
         // batch, selection ends once nothing is left to act on.
         if var selection = recallSelection {
             let wasSelected = selection.ids.remove(id) != nil
-            if wasSelected && selection.isBusy { selection.confirmed += 1 }
+            if selection.reviewedIDs.contains(id) { selection.confirmedIDs.insert(id) }
             selection.failures[id] = nil
             if !selection.isBusy, selection.context == nil, messages.isEmpty || (wasSelected && selection.ids.isEmpty) {
                 recallSelection = nil
