@@ -112,9 +112,6 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: FerryPickers, state: FerryUiState, onCamera: (CameraKind) -> Unit) {
@@ -133,7 +130,8 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
-    PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup, LocalNow provides rememberExpiryClock()) {
+    PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup, LocalNow provides rememberExpiryClock(),
+        LocalDisplayTimeZone provides FerryTimeZones.effective(state.serverTimeZone, state.display)) {
     FerryTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = LocalFerryColors.current.navigation, contentColor = MaterialTheme.colorScheme.onBackground) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
@@ -543,7 +541,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor },
                         style = MaterialTheme.typography.labelSmall)
                 }
-                Text(formatTime(message.createdAt), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
+                Text(formatTime(message.createdAt, LocalDisplayTimeZone.current), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (selection != null) SelectionSlot(selected, enabled = state.canChangeSelection)
             }
@@ -927,12 +925,6 @@ private fun CameraButton(enabled: Boolean, capture: (CameraKind) -> Unit) {
 internal fun ErrorText(value: String) {
     Text(value, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
-
-private val clockTime = DateTimeFormatter.ofPattern("HH:mm")
-
-internal fun formatTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String = runCatching {
-    clockTime.format(Instant.parse(value).atZone(zone))
-}.getOrDefault("")
 
 internal fun byteCount(value: Long): String {
     val units = arrayOf("B", "KB", "MB", "GB")

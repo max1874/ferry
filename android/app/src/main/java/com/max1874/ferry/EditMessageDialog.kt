@@ -102,7 +102,7 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
                                 }
                                 Text(label, style = MaterialTheme.typography.labelLarge)
                                 Text(listOfNotNull(revision.editedByDisplayName ?: revision.editedBy,
-                                    revision.editedAt).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                                    revision.editedAt?.let { formatDisplayDateTime(it, LocalDisplayTimeZone.current) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                                 Box(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) { Text(revision.text) }
                                 TextButton({ model.restoreEditRevision(revision.sequence) }, enabled = !edit.saving) { Text("Use this text") }
                             }

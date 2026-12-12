@@ -15,11 +15,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-
-private val usedFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
 
 @Composable
 internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: FerryViewModel) {
@@ -93,7 +88,7 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                                 Column(Modifier.weight(1f)) {
                                     Text(row.name, style = MaterialTheme.typography.titleSmall)
                                     Text(listOf(row.scope.label, "Ending in ${row.last4}", if (own) "This device" else "Issued by ${row.deviceName}",
-                                        row.lastUsedAt?.let { "Last used ${usedFormat.format(it)}" } ?: "Never used").joinToString(" · "),
+                                        row.lastUsedAt?.let { "Last used ${formatDisplayDateTime(it, LocalDisplayTimeZone.current)}" } ?: "Never used").joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (own && (!ai || state.integrations.ai?.let { it.enabled && it.canOperate && it.timelineId == row.timelineId } == true)) {

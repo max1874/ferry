@@ -65,9 +65,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 internal val timerIconPaths = listOf("M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0", "M12 9v4l2 2", "M10 3h4")
 
@@ -94,14 +91,13 @@ internal fun rememberExpiryClock(): State<Long> {
     return now
 }
 
-private val expiryFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-
 /** Timer icon and remaining time in a message metadata line. Only this badge recomposes when the clock ticks. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ExpiryBadge(expiresAt: String?) {
     val due = remember(expiresAt) { expiresAt?.let { runCatching { Instant.parse(it) }.getOrNull() } } ?: return
-    val label = remember(due) { "Expires at " + expiryFormat.format(due.atZone(ZoneId.systemDefault())) }
+    val zone = LocalDisplayTimeZone.current
+    val label = remember(due, zone) { "Expires at " + formatDisplayDateTime(due, zone) }
     val now by LocalNow.current
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     val source = remember { MutableInteractionSource() }
