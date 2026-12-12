@@ -26,7 +26,7 @@ struct MessageBubble: ViewModifier {
                                bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20)
     }
 
-    static func fill(mine: Bool) -> Color { mine ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground) }
+    static func fill(mine: Bool) -> Color { mine ? FerryTheme.outgoing : FerryTheme.panel }
 
     func body(content: Content) -> some View {
         let shape = Self.shape(mine: mine)
@@ -34,7 +34,7 @@ struct MessageBubble: ViewModifier {
             .padding(.horizontal, padded ? 14 : 0).padding(.vertical, padded ? 9 : 0)
             .background(Self.fill(mine: mine), in: shape)
             .clipShape(shape)
-            .overlay { shape.strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(FerryTheme.divider, lineWidth: 0.5).allowsHitTesting(false) }
             .padding(mine ? .leading : .trailing, Self.inset)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
@@ -76,7 +76,7 @@ struct MessageMetadata: View {
             }
             MessageTime(message: message, includeDate: includeDate)
             if !message.isCurrentDevice, let expiresAt { ExpiryBadge(expiresAt: expiresAt) }
-        }.font(.caption).foregroundStyle(.secondary)
+        }.font(.caption).foregroundStyle(FerryTheme.secondaryText)
     }
 }
 

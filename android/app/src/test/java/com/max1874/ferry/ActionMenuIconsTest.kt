@@ -2,7 +2,6 @@ package com.max1874.ferry
 
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -57,7 +56,7 @@ class ActionMenuIconsTest {
             sessionInfoLoaded = true,
         )
         compose.setContent {
-            MaterialTheme {
+            FerryTheme {
                 Composer(composerState, model, onPickPhoto = { photos++ }, onPickFile = { files++ }, onCamera = { captures += it })
             }
         }
@@ -82,7 +81,7 @@ class ActionMenuIconsTest {
         val message = FerryMessage.Text("0123456789abcdef0123456789abcdef", 1, "Pixel", DeviceKind.ANDROID,
             "2026-12-06T13:17:00Z", "A message with selectable text")
         compose.setContent {
-            MaterialTheme { MessageRow(message, state, model, onDownload = { _, _ -> }) }
+            FerryTheme { MessageRow(message, state, model, onDownload = { _, _ -> }) }
         }
         compose.onNodeWithText(message.text).performTouchInput { longClick() }
         assertActionIcons("Copy", "Select text", "Add to favorites", "Tags", "Edit", "Delete")
@@ -104,7 +103,7 @@ class ActionMenuIconsTest {
                 FerryFile("document-$it.txt", "text/plain", 10, "/file-$it"), batchId = "batch")
         }
         compose.setContent {
-            MaterialTheme { BatchBubble(TimelineEntry.Batch("batch", files), state, model, save = { _, _ -> }) }
+            FerryTheme { BatchBubble(TimelineEntry.Batch("batch", files), state, model, save = { _, _ -> }) }
         }
         compose.onNodeWithText("2 files").performTouchInput { longClick() }
         assertActionIcons("Save group", "Favorite group", "Tags", "Delete group")
@@ -112,7 +111,7 @@ class ActionMenuIconsTest {
 
     @Test fun timelineActionsKeepIconsEvenWhenAnActionIsDisabled() {
         compose.setContent {
-            MaterialTheme {
+            FerryTheme {
                 Column {
                     TimelineNavigation(state.copy(timelines = listOf(state.timeline)), model, open = false, close = {})
                 }

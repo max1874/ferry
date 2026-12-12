@@ -176,7 +176,7 @@ struct LinkedChatText: View {
                             .accessibilityLabel("Remove preview for \(link.url.host ?? link.token)")
                             .accessibilityIdentifier("remove-message-preview")
                         }
-                    }.padding(8).background(.quaternary, in: .rect(cornerRadius: 12))
+                    }.padding(8).background(FerryTheme.inset, in: .rect(cornerRadius: 12))
                 }
             }
         }

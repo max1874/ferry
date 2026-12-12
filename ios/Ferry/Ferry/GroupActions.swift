@@ -280,7 +280,7 @@ struct GroupFeedback: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(action.targets.filter { action.failures[$0.id] != nil }, id: \.id) { target in
-                                Text(verbatim: "\(target.name): \(action.failures[target.id] ?? "")").foregroundStyle(.red)
+                                Text(verbatim: "\(target.name): \(action.failures[target.id] ?? "")").foregroundStyle(FerryTheme.errorText)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 120)

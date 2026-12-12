@@ -58,7 +58,7 @@ struct AgentBar: View {
             .scrollIndicators(.hidden)
             if let first = problems.first, first.id != receipt?.id {
                 Text(verbatim: "Turn \(first.number): \(first.label)" + (problems.count > 1 ? " (+\(problems.count - 1) more)" : ""))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(FerryTheme.errorText)
             }
         }
         .font(.footnote)

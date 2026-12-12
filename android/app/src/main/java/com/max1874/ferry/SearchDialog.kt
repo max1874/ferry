@@ -59,7 +59,7 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
                                 Text(if (row is TimelineEntry.Batch) "Go to ${(message as FerryMessage.File).file.name}" else "Go to message")
                             } }
                         }
-                        if (panel.nextBefore != 0L) item { OutlinedButton({ model.search(more = true) }, enabled = !panel.busy) { Text("Load more") } }
+                        if (panel.nextBefore != 0L) item { FerryOutlinedButton({ model.search(more = true) }, enabled = !panel.busy) { Text("Load more") } }
                     }
                 }
             }

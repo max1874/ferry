@@ -15,9 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,7 +69,7 @@ internal fun PhotoEditorDialog(draft: PhotoDraft, model: FerryViewModel, busy: B
     fun move(dx: Float, dy: Float): Boolean { if (busy) return false; frame = crop.panned(frame, dx.toDouble(), dy.toDouble(), view.toDouble()); return true }
 
     Dialog(onDismissRequest = model::discardPhotoDraft, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(Modifier.fillMaxWidth(0.94f).widthIn(max = 420.dp), shape = MaterialTheme.shapes.large) {
+        FerryDialogSurface(Modifier.fillMaxWidth(0.94f).widthIn(max = 420.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Edit profile photo", Modifier.fillMaxWidth().semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -123,8 +121,8 @@ internal fun PhotoEditorDialog(draft: PhotoDraft, model: FerryViewModel, busy: B
                 }
                 draft.error?.let { Text(it, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ frame = crop.rotatedClockwise(frame) }, Modifier.semantics { contentDescription = "Rotate clockwise by 90 degrees" }, enabled = !busy) { Text("↻ 90°") }
-                    OutlinedButton({ frame = crop.centered() }, enabled = !busy) { Text("Reset") }
+                    FerryOutlinedButton({ frame = crop.rotatedClockwise(frame) }, Modifier.semantics { contentDescription = "Rotate clockwise by 90 degrees" }, enabled = !busy) { Text("↻ 90°") }
+                    FerryOutlinedButton({ frame = crop.centered() }, enabled = !busy) { Text("Reset") }
                     TextButton(model::discardPhotoDraft) { Text("Cancel") }
                     Button({ model.savePhotoDraft(frame) }, enabled = !busy) { Text(if (busy) "Saving…" else "Save") }
                 }

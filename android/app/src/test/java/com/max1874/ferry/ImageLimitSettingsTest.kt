@@ -1,6 +1,5 @@
 package com.max1874.ferry
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
@@ -42,7 +41,7 @@ class ImageLimitSettingsTest {
         val model = FerryViewModel(service, FerryViewModelTest.MemoryCredentials(), FerryViewModelTest.MemorySettings(),
             FerryViewModelTest.MemoryContentStore(), "Pixel")
         compose.setContent {
-            MaterialTheme { SettingsScreen(model.state.collectAsState().value, model, onPickPhoto = {}) }
+            FerryTheme { SettingsScreen(model.state.collectAsState().value, model, onPickPhoto = {}) }
         }
         compose.runOnIdle { model.updateServerAddress("http://ferry.local"); model.connect() }
         compose.waitUntil { model.state.value.features.imageLimit }

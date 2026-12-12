@@ -19,13 +19,13 @@ struct ClearHistoryView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let review {
                     if review.detail == nil && review.error == nil { ProgressView("Reviewing this timeline…") }
                     if let detail = review.detail {
                         Section {
                             Text(verbatim: "“\(detail.name)” — \(AppModel.messageCount(detail.messageCount)). This deletes its entire history, including attachments and favorites, from joined devices. The timeline itself stays.")
-                            Text("Copies, downloads and backups outside Ferry remain.").font(.footnote).foregroundStyle(.secondary)
+                            Text("Copies, downloads and backups outside Ferry remain.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                         }
                         Section {
                             TextField("Type \(TimelineJSON.clearPhrase) exactly to confirm", text: $phrase)
@@ -34,7 +34,7 @@ struct ClearHistoryView: View {
                         } header: { Text(verbatim: "Type \(TimelineJSON.clearPhrase) exactly to confirm") }
                     }
                     if review.clearing { ProgressView("Clearing history…") }
-                    if let error = review.error { Text(error).foregroundStyle(.red) }
+                    if let error = review.error { Text(error).foregroundStyle(FerryTheme.errorText) }
                 }
             }
             .navigationTitle("Clear history?")

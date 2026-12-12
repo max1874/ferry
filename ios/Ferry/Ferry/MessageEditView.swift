@@ -41,9 +41,10 @@ struct MessageEditView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 Section {
                     TextEditor(text: $text).frame(height: editorHeight).disabled(operation != nil)
+                        .scrollContentBackground(.hidden).ferryInput()
                         .accessibilityIdentifier("edit-message-text")
                     HStack {
                         Image(systemName: "arrow.up.and.down").accessibilityHidden(true)
@@ -52,18 +53,18 @@ struct MessageEditView: View {
                             .accessibilityValue("\(Int(editorHeight)) points")
                             .accessibilityIdentifier("edit-message-height")
                     }
-                    Text("\(text.utf8.count) / 65,536 UTF-8 bytes").font(.caption).foregroundStyle(.secondary)
+                    Text("\(text.utf8.count) / 65,536 UTF-8 bytes").font(.caption).foregroundStyle(FerryTheme.secondaryText)
                 } footer: { Text("Changes are shared with all devices. The original sender stays visible.") }
                 if model.supportsPreviewDismissal && model.linkPreviews {
                     editablePreviews
                 }
                 if !pendingDismissals.isEmpty {
                     Text("Removed previews stay hidden after Save. Cancel keeps the message unchanged.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(FerryTheme.secondaryText)
                 }
-                if !exists { Text("This message was deleted.").foregroundStyle(.red) }
-                if !model.supportsTextEdits { Text("This server does not support text editing yet.").foregroundStyle(.secondary) }
-                if let issue { Text(issue).foregroundStyle(.red) }
+                if !exists { Text("This message was deleted.").foregroundStyle(FerryTheme.errorText) }
+                if !model.supportsTextEdits { Text("This server does not support text editing yet.").foregroundStyle(FerryTheme.secondaryText) }
+                if let issue { Text(issue).foregroundStyle(FerryTheme.errorText) }
                 if conflict && latest == nil {
                     Button("Review latest text") { review() }.disabled(operation != nil || !exists)
                 }
@@ -75,7 +76,7 @@ struct MessageEditView: View {
                     }
                 }
                 if model.supportsTextHistory { historySection }
-                else { Text("Update the Ferry server to view edit history.").font(.caption).foregroundStyle(.secondary) }
+                else { Text("Update the Ferry server to view edit history.").font(.caption).foregroundStyle(FerryTheme.secondaryText) }
             }
             .navigationTitle("Edit text")
             .toolbar {
@@ -130,7 +131,7 @@ struct MessageEditView: View {
             }.accessibilityIdentifier("show-edit-history")
             if showingHistory {
                 if let historyIssue {
-                    Text(historyIssue).foregroundStyle(.red)
+                    Text(historyIssue).foregroundStyle(FerryTheme.errorText)
                     Button("Retry history") { loadHistory(reset: !historyLoaded) }.disabled(historyTask != nil)
                 }
                 ForEach(revisions) { revision in
@@ -140,10 +141,10 @@ struct MessageEditView: View {
                                 .font(.headline)
                             Spacer()
                             if let date = revision.editedAt.flatMap({ try? Date($0.replacing(/\.\d+/, with: ""), strategy: .iso8601) }) {
-                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(FerryTheme.secondaryText)
                             }
                         }
-                        Text(verbatim: revision.editedByDisplayName ?? revision.editedBy).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: revision.editedByDisplayName ?? revision.editedBy).font(.caption).foregroundStyle(FerryTheme.secondaryText)
                         Text(verbatim: revision.text).textSelection(.enabled)
                         Button("Use this text") { text = revision.text }
                             .disabled(operation != nil || !exists || text == revision.text)
@@ -155,7 +156,7 @@ struct MessageEditView: View {
                     Button("Load earlier versions") { loadHistory(reset: false) }.disabled(historyTask != nil)
                 }
                 Text("Use this text fills the editor. Save shares it as a new edit. Earlier versions from before the server added history may be unavailable.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(FerryTheme.secondaryText)
             }
         }
     }

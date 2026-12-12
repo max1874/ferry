@@ -273,7 +273,7 @@ struct TokenManagerSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let manager = panel.manager {
                     if let issued = manager.issued { reveal(issued) }
                     else if let action = manager.action { review(manager, action: action) }
@@ -330,7 +330,7 @@ struct TokenManagerSheet: View {
             Text(description(manager, action: action))
             if model.localLock.enabled {
                 SecureField("Current local app password", text: $password).textContentType(.password).disabled(manager.busy)
-                Text("Checked only on this device. Not sent to Ferry.").font(.footnote).foregroundStyle(.secondary)
+                Text("Checked only on this device. Not sent to Ferry.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
             }
             Button("Cancel") { panel.cancelReview() }.disabled(manager.busy || manager.sent)
             Button(manager.title, role: action == .revoke ? .destructive : nil) {
@@ -361,7 +361,7 @@ struct TokenManagerSheet: View {
                         Text(verbatim: row.name).font(.headline)
                         Text(verbatim: [row.scope.label, "Ending in \(row.last4)", own(row) ? "This device" : "Issued by \(row.deviceName ?? "")",
                                         row.lastUsed.map { "Last used \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Never used"]
-                            .joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                            .joined(separator: " · ")).font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                         HStack {
                             if own(row) && (manager.aiTimeline == nil || panel.ai?.enabled == true && panel.ai?.canOperate == true) {
                                 Button("Regenerate") { panel.review(.regenerate, target: row) }
@@ -400,6 +400,6 @@ private struct ScopeHelp: View {
             Text("Read only can read and search messages across all shared timelines and read files and export manifests directly.")
             Text("Read and write can also post text and files, edit text, add or remove shared favorites, and delete individual messages.")
             Text("Neither scope can manage devices, settings or timelines, or issue download tickets.")
-        }.font(.footnote).foregroundStyle(.secondary)
+        }.font(.footnote).foregroundStyle(FerryTheme.secondaryText)
     }
 }

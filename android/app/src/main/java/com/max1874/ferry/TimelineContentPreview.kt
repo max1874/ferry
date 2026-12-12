@@ -39,8 +39,8 @@ private fun SceneTile(scene: Scene, small: Boolean = false) {
 }
 
 @Composable
-private fun SampleBubble(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(modifier, shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
+private fun SampleBubble(modifier: Modifier = Modifier, mine: Boolean = false, content: @Composable () -> Unit) {
+    Surface(modifier, shape = bubbleShape(mine), color = bubbleColor(mine), contentColor = MaterialTheme.colorScheme.onSurface) {
         Box(Modifier.padding(6.dp)) { content() }
     }
 }
@@ -72,7 +72,7 @@ internal fun TimelineContentPreview(display: DisplayOptions, imageLimit: Long = 
                 SampleBubble { SamplePhoto(Scene.Cove, display.automaticImages, imageLimit) }
             }
             Box(Modifier.align(Alignment.End)) {
-                SampleBubble {
+                SampleBubble(mine = true) {
                     Column {
                         Text("https://youtu.be/HarborTour01", style = MaterialTheme.typography.bodySmall)
                         if (display.linkCards && display.automaticYouTubeThumbnails) Row(verticalAlignment = Alignment.CenterVertically,

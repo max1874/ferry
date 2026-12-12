@@ -6,7 +6,7 @@ Ferry 是一个公开仓库；它的 Server、Web 应用和签名 Android APK �
 
 ## 改代码之前
 
-1. 先读 `AGENTS.md` 和 `docs/product-core.md`。
+1. 先读 `AGENTS.md` 和 `docs/product-core.md`。修改 UI 时，还须阅读权威[设计系统参考](docs/design-system.zh-Hans.md)。
 2. 让改动紧扣 Ferry 的核心：局域网剪贴板与文件旅程。
 3. 没有明确的产品决定，不要加入 TLS、互联网暴露、自动剪贴板捕获、后台传输、账号或商店发布行为。
 4. 永远不要提交设备 token、密码、签名文件、本地 Server 数据或构建产物。

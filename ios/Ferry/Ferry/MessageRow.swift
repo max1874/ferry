@@ -120,10 +120,10 @@ struct MessageRow: View {
             .modifier(MessageBody(mine: mine, grouped: inBatch))
             if !history, model.timeline.protected, let menu = model.replyMenu(for: message) { ReplyKeyboard(menu: menu) }
             if let recallFailure {
-                Text(recallFailure).font(.caption).foregroundStyle(.red)
+                Text(recallFailure).font(.caption).foregroundStyle(FerryTheme.errorText)
             }
             if prefs.tags && model.tags.pending.contains(message.id) { Text("Updating tags…").font(.caption) }
-            if prefs.tags, let issue = model.tags.failures[message.id] { Text(issue).font(.caption).foregroundStyle(.red) }
+            if prefs.tags, let issue = model.tags.failures[message.id] { Text(issue).font(.caption).foregroundStyle(FerryTheme.errorText) }
             if copied { Text("Copied").font(.caption) }
             if prefs.favorites && model.isFavorite(message.id) { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
         }
@@ -285,7 +285,7 @@ private struct FileCard: View {
 
     private var card: some View {
         HStack(spacing: 12) {
-            Image(systemName: preview == nil ? "doc.fill" : "photo").foregroundStyle(.cyan)
+            Image(systemName: preview == nil ? "doc.fill" : "photo").foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(.body.weight(.medium)).lineLimit(1)
                     .accessibilityIdentifier("message-file-name")

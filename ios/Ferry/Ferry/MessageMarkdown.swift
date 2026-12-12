@@ -259,7 +259,7 @@ private struct MessageMarkdownBlock: View {
                 Text(verbatim: text).font((font ?? .body).monospaced())
                     .fixedSize(horizontal: true, vertical: true).padding(8)
             }.fixedSize(horizontal: false, vertical: true)
-                .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 8)))
+                .background(FerryTheme.inset, in: .rect(cornerRadius: 8)))
         case .literal(let text):
             AnyView(Text(verbatim: text).fixedSize(horizontal: false, vertical: true))
         case .quote(let blocks):
@@ -345,7 +345,7 @@ private struct MessageMarkdownTable: View {
                 row(header, isHeader: true)
                 ForEach(rows.indices, id: \.self) { row(rows[$0], isHeader: false) }
             }
-            .overlay { Rectangle().stroke(Color.secondary.opacity(0.3), lineWidth: 0.5) }
+            .overlay { Rectangle().stroke(FerryTheme.divider, lineWidth: 0.5) }
         }.fixedSize(horizontal: false, vertical: true)
     }
 
@@ -358,8 +358,8 @@ private struct MessageMarkdownTable: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minWidth: 60, maxWidth: 220, alignment: alignment(column))
                     .padding(7)
-                    .background(isHeader ? Color.primary.opacity(0.07) : Color.clear)
-                    .overlay { Rectangle().stroke(Color.secondary.opacity(0.2), lineWidth: 0.5) }
+                    .background(isHeader ? FerryTheme.inset : Color.clear)
+                    .overlay { Rectangle().stroke(FerryTheme.divider, lineWidth: 0.5) }
             }
         }
     }

@@ -92,7 +92,7 @@ struct ArchiveExportView: View {
         // The sheet clears this before the picker reports, in the same turn: let a Save land first.
         let saving = Binding(get: { zip }, set: { if $0 == nil { Task { finishZip(saved: false) } } })
         NavigationStack {
-            Form {
+            FerryForm {
                 Section("Export as") {
                     Picker("Export as", selection: $method) {
                         ForEach(ExportMethod.allCases, id: \.self) { Text($0.line).tag($0) }

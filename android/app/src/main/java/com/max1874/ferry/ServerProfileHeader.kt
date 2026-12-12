@@ -38,8 +38,9 @@ internal fun ServerProfileHeader(state: FerryUiState, model: FerryViewModel, vis
         }
     }
     val device = state.currentDevice
-    val name = if (state.display.aliasConfigured) state.display.alias.ifBlank { device?.name ?: "FerryDrop" }
-        else device?.displayName ?: device?.name ?: "FerryDrop"
+    val deviceName = device?.name ?: state.deviceName.ifBlank { "This device" }
+    val name = if (state.display.aliasConfigured) state.display.alias.ifBlank { deviceName }
+        else device?.displayName ?: deviceName
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)

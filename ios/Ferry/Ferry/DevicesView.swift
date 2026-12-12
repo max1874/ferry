@@ -194,7 +194,7 @@ struct DevicesView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let panel = model.devices {
                     connect(panel.address)
                     connected(panel)
@@ -242,7 +242,7 @@ struct DevicesView: View {
                 Spacer()
                 ShareLink(item: address) { Label("Share", systemImage: "square.and.arrow.up") }
             }.buttonStyle(.borderless)
-            if let copyNote { Text(copyNote).font(.footnote).foregroundStyle(.secondary) }
+            if let copyNote { Text(copyNote).font(.footnote).foregroundStyle(FerryTheme.secondaryText) }
             if DeviceJSON.isLocalOnly(address) {
                 Text("This app uses an address only this device can reach. Connect to Ferry through the server's LAN IP, such as http://192.168.1.20:42817, then connect other devices from there.")
                     .font(.footnote)
@@ -261,7 +261,7 @@ struct DevicesView: View {
         Section {
             if panel.rows == nil && panel.loading { ProgressView("Loading devices…") }
             ForEach(panel.rows ?? []) { device in row(device, panel: panel) }
-            if let error = panel.error ?? panel.refreshError { Text(error).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently) }
+            if let error = panel.error ?? panel.refreshError { Text(error).foregroundStyle(FerryTheme.errorText).accessibilityAddTraits(.updatesFrequently) }
             Button("Refresh list") { model.refreshDevices() }.disabled(panel.busy)
         } header: { Text("Connected devices") }
     }
@@ -269,7 +269,7 @@ struct DevicesView: View {
     private func row(_ device: ConnectedDevice, panel: DevicesPanel) -> some View {
         let mine = device.id == model.currentDevice?.id
         return HStack(spacing: 12) {
-            Image(systemName: device.symbol).frame(width: 28).foregroundStyle(.secondary)
+            Image(systemName: device.symbol).frame(width: 28).foregroundStyle(FerryTheme.secondaryText)
                 .accessibilityLabel(Text(verbatim: device.kindLabel))
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(Text(verbatim: device.name).bold())\(Text(verbatim: device.displayName.map { " · \($0)" } ?? ""))").lineLimit(2)
@@ -277,7 +277,7 @@ struct DevicesView: View {
                 SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                     let presence = DeviceJSON.presenceText(device.presence, elapsed: context.date.timeIntervalSince(panel.listedAt ?? context.date))
                     Text(verbatim: mine ? "This device" : "Connected \(device.joined)" + (presence.map { " · \($0)" } ?? ""))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
             }
             Spacer(minLength: 8)

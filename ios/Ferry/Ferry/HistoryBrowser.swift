@@ -119,10 +119,10 @@ struct HistoryBrowser: View {
                             }.pickerStyle(.menu)
                         }
                         Button("Search", systemImage: "magnifyingglass") { load(more: false) }.disabled(!valid || job != nil)
-                        if term.utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
+                        if term.utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(FerryTheme.errorText) }
                     }
                     }
-                    if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
+                    if !issue.isEmpty { Text(issue).foregroundStyle(FerryTheme.errorText) }
                     if job != nil { ProgressView("Loading…") }
                     if !favoritesOnly && searched && hits.isEmpty { Text("No matching messages.") }
                     if !favoritesOnly && rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
@@ -154,6 +154,7 @@ struct HistoryBrowser: View {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(blocks.filter { !collapsed.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID).playbackBar(model.playback)
             }
             .sheet(isPresented: Binding(get: { model.tags.panel != nil }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
+            .ferryScreen()
             .navigationTitle(favoritesOnly ? "Favorites" : "Search").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
             .onChange(of: model.unknownStarRevision, initial: true) { if favoritesOnly { load(more: false) } }

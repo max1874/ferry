@@ -14,7 +14,7 @@ ferry-message-text, ferry-agent-text { display: block; min-width: 0; }
 .message-markdown :is(ul, ol).markdown-deep { list-style-position: inside; }
 .message-markdown code { font-family: ui-monospace, monospace; font-size: .93em; }
 .message-markdown :not(pre) > code { background: var(--hover); border-radius: .25em; padding-inline: .2em; white-space: break-spaces; }
-.message-markdown pre { max-width: 100%; padding: .55em .75em; background: var(--raised); border: 1px solid var(--border); border-radius: .5em; white-space: pre; overflow-wrap: normal; overflow-x: auto; tab-size: 4; }
+.message-markdown pre { max-width: 100%; padding: .55em .75em; background: var(--soft); border: 1px solid var(--border); border-radius: .5em; white-space: pre; overflow-wrap: normal; overflow-x: auto; tab-size: 4; }
 .message-markdown hr { border: 0; border-block-start: 1px solid var(--border); }
 .message-markdown .markdown-literal-html { white-space: pre-wrap; }
 .message-markdown .markdown-image { overflow-wrap: anywhere; }
@@ -26,4 +26,4 @@ ferry-message-text, ferry-agent-text { display: block; min-width: 0; }
 .message-markdown :is(th, td) { border: 1px solid var(--border); padding: .3em .6em; text-align: start; vertical-align: top; }
 /* A narrow screen scrolls the table instead of splitting dates and identifiers. */
 .message-markdown :is(th, td) { overflow-wrap: normal; word-break: normal; min-width: 4.5em; }
-.message-markdown th { white-space: nowrap; background: var(--raised); font-weight: 600; }
+.message-markdown th { white-space: nowrap; background: var(--soft); font-weight: 600; }

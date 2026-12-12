@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -90,15 +91,24 @@ internal fun TagDot(color: TagColor, size: Dp = 10.dp) {
     Box(Modifier.size(size).background(tagBaseColor(color), CircleShape))
 }
 
-@Composable
-private fun Pill(text: String, color: TagColor?) {
-    val scheme = MaterialTheme.colorScheme
+internal data class TagPillColors(val background: Color, val content: Color)
+
+/** Keep tag hues while making small labels readable over canvas, grouped bubbles and selection. */
+internal fun tagPillColors(color: TagColor?, scheme: ColorScheme): TagPillColors {
     val dark = scheme.background.luminance() < 0.5f
     val colors = color?.let(palette::getValue)
-    val background = colors?.base?.copy(alpha = if (dark) 0.30f else 0.16f) ?: scheme.surfaceVariant
+    // An opaque composite prevents a parent's own tint from reducing contrast a second time.
+    val background = colors?.base?.copy(alpha = if (dark) 0.20f else 0.16f)?.compositeOver(scheme.surface)
+        ?: scheme.surfaceVariant
     val content = colors?.let { if (dark) it.dark else it.light } ?: scheme.onSurfaceVariant
-    Text(text, Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
-        color = content, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+    return TagPillColors(background, content)
+}
+
+@Composable
+private fun Pill(text: String, color: TagColor?) {
+    val colors = tagPillColors(color, MaterialTheme.colorScheme)
+    Text(text, Modifier.background(colors.background, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
+        color = colors.content, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
 }
 
 /** Compact tag pills for a metadata line: two at most, then `+N`. One accessible label lists every name. */
@@ -181,13 +191,13 @@ internal fun TagPicker(query: SearchQuery, state: FerryUiState, choose: (String?
     val catalog = state.tags.catalog ?: return
     Box {
         var expanded by remember { mutableStateOf(false) }
-        OutlinedButton({ expanded = true }, Modifier.widthIn(max = 240.dp)) {
+        FerryOutlinedButton({ expanded = true }, Modifier.widthIn(max = 240.dp)) {
             Text("Tag: " + (query.tag?.let { catalog[it]?.name ?: "Deleted tag" } ?: "Any tag"), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded, { expanded = false }) {
-            DropdownMenuItem({ Text("Any tag") }, { expanded = false; choose(null) }, trailingIcon = { if (query.tag == null) Text("✓") })
-            for (tag in catalog.availableIn(state.timelineId)) DropdownMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                { expanded = false; choose(tag.id) }, leadingIcon = { TagDot(tag.color) }, trailingIcon = { if (query.tag == tag.id) Text("✓") })
+            FerryChoiceMenuItem({ Text("Any tag") }, selected = query.tag == null, onClick = { expanded = false; choose(null) })
+            for (tag in catalog.availableIn(state.timelineId)) FerryChoiceMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                selected = query.tag == tag.id, onClick = { expanded = false; choose(tag.id) }, leadingIcon = { TagDot(tag.color) })
         }
     }
 }
@@ -237,7 +247,7 @@ private fun TagsContent(state: FerryUiState, model: FerryViewModel) {
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button({ model.openTagEditor(null) }, enabled = catalog != null && !panel.busy) { Text("Add tag") }
-                OutlinedButton(model::openTagCopy, enabled = own.isNotEmpty() && !panel.busy) { Text("Copy tags…") }
+                FerryOutlinedButton(model::openTagCopy, enabled = own.isNotEmpty() && !panel.busy) { Text("Copy tags…") }
                 if (tags.error != null) TextButton(model::refreshTags, enabled = !tags.loading) { Text("Retry") }
             }
             if (catalog != null && own.isEmpty()) Text("This timeline has no tags of its own.", style = MaterialTheme.typography.bodySmall,
@@ -274,7 +284,7 @@ private fun TagSection(title: String) {
 
 @Composable
 private fun TagRow(tag: TagInfo, panel: TagsPanel, model: FerryViewModel) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    ManagementRow {
         TagDot(tag.color, 14.dp)
         Column(Modifier.weight(1f)) {
             Text(tag.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -362,13 +372,12 @@ private fun TagCopyDialog(copy: TagCopy, catalog: TagCatalog, panel: TagsPanel, 
             Text("Copy this timeline’s own tags to another timeline. Messages keep their tags; only the tag names and colors are copied.")
             Box {
                 var expanded by remember { mutableStateOf(false) }
-                OutlinedButton({ expanded = true }, enabled = enabled && targets.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                FerryOutlinedButton({ expanded = true }, enabled = enabled && targets.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                     Text("To: " + (chosen?.name ?: "Choose a timeline"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 DropdownMenu(expanded, { expanded = false }) {
-                    for (timeline in targets) DropdownMenuItem({ Text(timeline.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        { expanded = false; model.updateTagCopy(timeline.id, copy.selected) },
-                        trailingIcon = { if (timeline.id == copy.target) Text("✓") })
+                    for (timeline in targets) FerryChoiceMenuItem({ Text(timeline.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        selected = timeline.id == copy.target, onClick = { expanded = false; model.updateTagCopy(timeline.id, copy.selected) })
                 }
             }
             if (targets.isEmpty()) Text("There are no other timelines.", style = MaterialTheme.typography.bodySmall)

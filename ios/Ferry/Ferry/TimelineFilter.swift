@@ -64,7 +64,7 @@ struct FilteredTimeline: View {
                 LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
                     Text(verbatim: title).font(.headline)
                     Text("All matching messages, newest first.").font(.footnote).foregroundStyle(.secondary)
-                    if let issue { Text(issue).foregroundStyle(.red); Button("Retry") { load(more: false) }.disabled(job != nil) }
+                    if let issue { Text(issue).foregroundStyle(FerryTheme.errorText); Button("Retry") { load(more: false) }.disabled(job != nil) }
                     if job != nil { ProgressView("Loading…") }
                     if locating != nil { ProgressView("Finding the original message…") }
                     if loaded && hits.isEmpty { Text("No matching messages.") }

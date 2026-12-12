@@ -2,7 +2,6 @@ package com.max1874.ferry
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -42,7 +41,7 @@ class SelectionActionsUiTest {
 
     @Test fun narrowSelectionBarOffersEveryActionAndATouchNavigableTagMenu() {
         compose.setContent {
-            MaterialTheme {
+            FerryTheme {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SelectionToolbar(state, model)
                 }
@@ -70,13 +69,13 @@ class SelectionActionsUiTest {
     }
 
     @Test fun anEmptySelectionCannotOpenActions() {
-        compose.setContent { MaterialTheme { SelectionActionsMenu(state.copy(bulkRecall = BulkRecall()), model) } }
+        compose.setContent { FerryTheme { SelectionActionsMenu(state.copy(bulkRecall = BulkRecall()), model) } }
         compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
     }
 
     @Test fun anUploadKeepsDeleteRetryAvailableWhileMenuActionsAreDisabled() {
         val retry = state.copy(isSending = true, bulkRecall = state.bulkRecall?.copy(attemptSize = 2))
-        compose.setContent { MaterialTheme { Row { SelectionToolbar(retry, model) } } }
+        compose.setContent { FerryTheme { Row { SelectionToolbar(retry, model) } } }
         compose.onNodeWithText("Retry 1").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
     }
@@ -85,7 +84,7 @@ class SelectionActionsUiTest {
         val file = FerryMessage.File("2".repeat(32), 2, "Other device", DeviceKind.BROWSER,
             "2026-12-07T13:17:00Z", FerryFile("notes.txt", "text/plain", 2, "/file"))
         val mixed = state.copy(messages = listOf(row, file), bulkRecall = BulkRecall(setOf(row.id, file.id)))
-        compose.setContent { MaterialTheme { SelectionActionsMenu(mixed, model) } }
+        compose.setContent { FerryTheme { SelectionActionsMenu(mixed, model) } }
         compose.onNodeWithContentDescription("Selected message actions").performClick()
         compose.onNodeWithText("Copy").assertIsNotEnabled()
         compose.onNodeWithText("Forward").assertIsDisplayed()

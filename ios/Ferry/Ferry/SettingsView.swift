@@ -40,7 +40,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Form {
+        FerryForm {
             Section {
                 LocalProfileAvatar(photo: prefs.photo, size: 96)
                     .frame(maxWidth: .infinity).padding(.vertical, 4)
@@ -49,9 +49,9 @@ struct SettingsView: View {
                     .disabled(aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines) == prefs.alias)
                 Button("Choose profile photo from Files") { photoSession = model.sessionID; pickingPhoto = true }
                 if !prefs.photo.isEmpty { Button("Remove photo") { prefs.photo = Data(); model.shareProfile(name: false) } }
-                if let photoError { Text(photoError).foregroundStyle(.red) }
+                if let photoError { Text(photoError).foregroundStyle(FerryTheme.errorText) }
                 if let issue = model.profileShareIssue {
-                    Text(issue).foregroundStyle(.red)
+                    Text(issue).foregroundStyle(FerryTheme.errorText)
                     Button("Retry sharing profile") { model.shareProfile() }
                 }
                 if model.currentDevice != nil && (!model.supportsSenderNames || !model.supportsSenderPhotos) {
@@ -81,9 +81,9 @@ struct SettingsView: View {
                     Text("Continuous line").tag(StorageIndicatorStyle.line)
                     Text("Segments").tag(StorageIndicatorStyle.segments)
                 }.disabled(!prefs.showStorageIndicator)
-                Text("Interface language: English").font(.footnote).foregroundStyle(.secondary)
+                Text("Interface language: English").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Preview").font(.caption).foregroundStyle(.secondary)
+                    Text("Preview").font(.caption).foregroundStyle(FerryTheme.secondaryText)
                     VStack(spacing: prefs.timelineSpacing) {
                         ChatText(text: AttributedString("Meet at the ferry?")).messageBubble(mine: false)
                         ChatText(text: AttributedString("See you at the pier.")).messageBubble(mine: true)
@@ -203,7 +203,7 @@ struct SettingsSectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-            if let scope { Text(scope).font(.caption).foregroundStyle(.secondary) }
+            if let scope { Text(scope).font(.caption).foregroundStyle(FerryTheme.secondaryText) }
         }.textCase(nil)
     }
 }
@@ -216,7 +216,7 @@ private struct AuthenticationGroup<Controls: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            Text(purpose).font(.footnote).foregroundStyle(.secondary)
+            Text(purpose).font(.footnote).foregroundStyle(FerryTheme.secondaryText)
             controls()
         }
     }
@@ -314,7 +314,7 @@ private struct LinkPreviewControls: View {
             Button("Cancel", role: .cancel) { }
         } message: { Text("Your Ferry server will contact the sites that visible links point to, for links sent from any device on this server. Those sites receive your server’s IP address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.") }
         .task { try? await model.refreshLinkPreviews() } // Another device may have changed it.
-        if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+        if let issue { Text(issue).font(.footnote).foregroundStyle(FerryTheme.errorText) }
     }
 
     private func save(_ enabled: Bool) {
@@ -370,7 +370,7 @@ private struct FileLimitControls: View {
                     }.labelsHidden()
                     Button("Save") { if let draft { request(draft) } }.disabled(draft == nil)
                 }
-                if draft == nil { Text(FileLimitFormat.rangeMessage).font(.footnote).foregroundStyle(.red) }
+                if draft == nil { Text(FileLimitFormat.rangeMessage).font(.footnote).foregroundStyle(FerryTheme.errorText) }
             } else if operation != nil { ProgressView("Reading maximum file size…") }
             else { Button("Read maximum file size") { request(nil) } }
             if !feedback.isEmpty { Text(feedback).font(.footnote) }
@@ -440,7 +440,7 @@ private struct LocalLockControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.caption).foregroundStyle(FerryTheme.secondaryText)
             HStack {
                 SecureField(label, text: $entry, prompt: lock.enabled ? Text(verbatim: "********") : nil)
                     .textContentType(needsCurrent ? .password : .newPassword)
@@ -514,8 +514,8 @@ struct UnlockView: View {
         VStack(spacing: 16) {
             Label("FerryDrop is locked", systemImage: "lock.fill").font(.title2.bold())
             SecureField("Local password", text: $password).textFieldStyle(.roundedBorder).onSubmit(unlock)
-            if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
-            Button("Unlock", action: unlock).buttonStyle(.glassProminent).disabled(password.isEmpty || operation != nil)
+            if !errorText.isEmpty { Text(errorText).foregroundStyle(FerryTheme.errorText) }
+            Button("Unlock", action: unlock).ferryProminentAction().disabled(password.isEmpty || operation != nil)
         }
         .frame(maxWidth: 360).padding(24)
         .onDisappear { reset() }

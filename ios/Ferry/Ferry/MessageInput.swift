@@ -136,7 +136,7 @@ final class PastingTextView: UITextView {
         super.init(frame: frame, textContainer: textContainer)
         placeholder.font = .preferredFont(forTextStyle: .body)
         placeholder.adjustsFontForContentSizeCategory = true
-        placeholder.textColor = .placeholderText
+        placeholder.textColor = FerryTheme.secondaryUIColor
         placeholder.isAccessibilityElement = false
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(placeholder)

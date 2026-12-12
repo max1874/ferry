@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -37,6 +38,7 @@ import org.robolectric.annotation.GraphicsMode
 class ComposerLayoutTest {
     @get:Rule val compose = createComposeRule()
     private val width = mutableStateOf(360.dp)
+    private val dark = mutableStateOf(false)
     private val state = mutableStateOf(FerryUiState(deviceName = "Pixel", timelinePage = PagePosition(before = 0)))
     private lateinit var host: View
     private val model = FerryViewModel(
@@ -52,7 +54,7 @@ class ComposerLayoutTest {
         compose.setContent {
             host = LocalView.current
             val modelState = model.state.collectAsState().value
-            MaterialTheme {
+            FerryTheme(darkTheme = dark.value) {
                 Box(Modifier.width(width.value).background(MaterialTheme.colorScheme.background).testTag("composer-review")) {
                     Composer(state.value.copy(draft = modelState.draft), model, onPickPhoto = {}, onPickFile = {}, onCamera = {})
                 }
@@ -136,6 +138,37 @@ class ComposerLayoutTest {
                 assertEquals(2, BaseInputConnection.getComposingSpanStart(current.text))
                 assertEquals(7, BaseInputConnection.getComposingSpanEnd(current.text))
             }
+        }
+    }
+
+    @Test fun changingThemeKeepsTheDraftSelectionFocusAndImeComposition() {
+        show()
+        val original = compose.runOnIdle {
+            editor().apply {
+                requestFocus()
+                setText("A draft with an unfinished word")
+                setSelection(2, 7)
+                requireNotNull(onCreateInputConnection(EditorInfo())).setComposingRegion(2, 7)
+            }
+        }
+        for (isDark in listOf(true, false, true)) {
+            compose.runOnIdle { dark.value = isDark }
+            compose.waitForIdle()
+            compose.runOnIdle {
+                val current = editor()
+                assertSame("Changing theme must not replace the native editor", original, current)
+                assertTrue(current.hasFocus())
+                assertEquals("A draft with an unfinished word", current.text.toString())
+                assertEquals(current.text.toString(), model.state.value.draft)
+                assertEquals(2, current.selectionStart)
+                assertEquals(7, current.selectionEnd)
+                assertEquals(2, BaseInputConnection.getComposingSpanStart(current.text))
+                assertEquals(7, BaseInputConnection.getComposingSpanEnd(current.text))
+                assertEquals(ferryColorScheme(isDark).onSurface.toArgb(), current.currentTextColor)
+                assertEquals(ferryColorScheme(isDark).onSurfaceVariant.toArgb(), current.currentHintTextColor)
+            }
+            compose.onNodeWithTag("composer-review").saveUiScreenshot(
+                "android-theme-focused-composer-${if (isDark) "dark" else "light"}.png")
         }
     }
 

@@ -103,7 +103,7 @@ struct PhotoEditorView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
-                    Text("Drag the photo or pinch to zoom.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Drag the photo or pinch to zoom.").font(.subheadline).foregroundStyle(FerryTheme.secondaryText)
                     GeometryReader { proxy in
                         stage(view: Double(min(proxy.size.width, proxy.size.height)) * Self.cropShare)
                     }
@@ -128,11 +128,12 @@ struct PhotoEditorView: View {
                         Spacer()
                     }
                     .buttonStyle(.bordered)
-                    if let error { Text(error).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
+                    if let error { Text(error).foregroundStyle(FerryTheme.errorText).frame(maxWidth: .infinity, alignment: .leading) }
                 }
                 .padding()
             }
             .scrollBounceBehavior(.basedOnSize)
+            .ferryScreen()
             .navigationTitle("Edit profile photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -168,7 +169,7 @@ struct PhotoEditorView: View {
             context.fill(shade, with: .color(.black.opacity(0.54)), style: FillStyle(eoFill: true))
             context.stroke(Path(ellipseIn: circle), with: .color(.white), lineWidth: 1)
         }
-        .background(Color(.secondarySystemBackground))
+        .background(FerryTheme.inset)
         .clipShape(.rect(cornerRadius: 10))
         .contentShape(.rect)
         .gesture(SimultaneousGesture(DragGesture(), MagnifyGesture())
