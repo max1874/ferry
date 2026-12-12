@@ -33,7 +33,11 @@ internal const val SELECTED_TAGS_KEY = "selection:tags"
 
 /** The selected originals in timeline order, independent of the order in which they were tapped. */
 internal val FerryUiState.selectedMessages: List<FerryMessage>
-    get() = messages.filter { it.id in bulkRecall?.selectedIds.orEmpty() }.sortedBy { it.sequence }
+    get() {
+        val batch = bulkRecall ?: return emptyList()
+        if (batch.context != messageActionContext) return emptyList()
+        return visibleActionMessages.filter { it.id in batch.selectedIds }.distinctBy { it.id }.sortedBy { it.sequence }
+    }
 
 internal val FerryUiState.selectedTexts: List<FerryMessage.Text>?
     get() {
@@ -43,10 +47,11 @@ internal val FerryUiState.selectedTexts: List<FerryMessage.Text>?
     }
 
 internal val FerryUiState.canChangeSelection: Boolean
-    get() = bulkRecall?.phase == BulkRecallPhase.SELECTING && !locked && forward?.busy != true
+    get() = bulkRecall?.phase == BulkRecallPhase.SELECTING && bulkRecall.context == messageActionContext &&
+        !locked && forward?.busy != true
 
 internal val FerryUiState.selectionActionsReady: Boolean
-    get() = canChangeSelection && currentDevice != null &&
+    get() = canChangeSelection && currentDevice != null && selectedMessages.size == bulkRecall?.selectedIds?.size &&
         edit == null && forward == null && !isSending && !preparingFile && selectedMessages.none {
             it.id in favorites.pending || it.id in tags.pending || it.id in recalling
         }
@@ -54,21 +59,23 @@ internal val FerryUiState.selectionActionsReady: Boolean
 /** The confirmation is bound to these IDs, timeline and favorite versions, never a later selection. */
 data class SelectionFavoriteRequest(
     val selection: Set<String>, val ids: List<String>, val favorite: Boolean,
-    val versions: Map<String, FavoriteChange?>, val timeline: String,
+    val versions: Map<String, FavoriteChange?>, val timeline: String, val context: MessageActionContext,
 )
 
 data class SelectionFavoriteAttempt(
     val request: SelectionFavoriteRequest, val remaining: Set<String>,
     val failures: Map<String, String> = emptyMap(), val id: String = java.util.UUID.randomUUID().toString(),
+    val skipped: Set<String> = emptySet(),
 ) {
-    val completed: Int get() = request.ids.size - remaining.size
+    val completed: Int get() = request.ids.size - remaining.size - skipped.size
 }
 
 data class SelectionTagAttempt(
     val tagId: String, val name: String, val adding: Boolean, val ids: List<String>, val remaining: Set<String>,
     val failures: Map<String, String> = emptyMap(), val id: String = java.util.UUID.randomUUID().toString(),
+    val skipped: Set<String> = emptySet(),
 ) {
-    val completed: Int get() = ids.size - remaining.size
+    val completed: Int get() = ids.size - remaining.size - skipped.size
 }
 
 @Composable
@@ -93,9 +100,9 @@ internal fun RowScope.SelectionToolbar(state: FerryUiState, model: FerryViewMode
 @Composable
 internal fun SelectionActionsMenu(state: FerryUiState, model: FerryViewModel) {
     val batch = state.bulkRecall ?: return
-    var open by remember(state.timelineId, batch.selectedIds) { mutableStateOf(false) }
-    var tags by remember(state.timelineId, batch.selectedIds) { mutableStateOf(false) }
-    var unstar by remember(state.timelineId, batch.selectedIds) { mutableStateOf<SelectionFavoriteRequest?>(null) }
+    var open by remember(state.messageActionContext, batch.selectedIds) { mutableStateOf(false) }
+    var tags by remember(state.messageActionContext, batch.selectedIds) { mutableStateOf(false) }
+    var unstar by remember(state.messageActionContext, batch.selectedIds) { mutableStateOf<SelectionFavoriteRequest?>(null) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val ready = state.selectionActionsReady && batch.selectedIds.isNotEmpty()
@@ -152,12 +159,14 @@ internal fun SelectionActionFeedback(state: FerryUiState) {
     val attempt = batch.favoriteAttempt
     if (attempt != null) {
         Text("${attempt.completed} of ${attempt.request.ids.size} favorites updated.")
+        if (attempt.skipped.isNotEmpty()) Text("${attempt.skipped.size} no longer in these results; not changed.")
         if (batch.busy) Text(if (batch.phase == BulkRecallPhase.STOPPING) "Stopping after the current request." else "Updating favorites…")
         if (attempt.failures.isNotEmpty()) ErrorText("${attempt.failures.size} favorite updates were not confirmed and may already be applied. Retry favorites keeps the same action for remaining messages.")
         else if (!batch.busy && attempt.remaining.isNotEmpty()) Text("${attempt.remaining.size} favorites not attempted. Choose Retry favorites.")
     }
     batch.tagAttempt?.let { tags ->
         Text("${tags.completed} of ${tags.ids.size} tag updates confirmed.")
+        if (tags.skipped.isNotEmpty()) Text("${tags.skipped.size} no longer in these results; not changed.")
         if (batch.busy) Text(if (batch.phase == BulkRecallPhase.STOPPING) "Stopping after the current request." else if (tags.adding) "Applying ${tags.name}…" else "Removing ${tags.name}…")
         else if (tags.remaining.isNotEmpty()) Text("Choose Tags, then Retry ${if (tags.adding) "Apply" else "Remove"} to process only remaining messages.")
     }
@@ -168,7 +177,7 @@ internal fun SelectionActionFeedback(state: FerryUiState) {
 /** Explicit directions keep a mixed tag state or a late stream update from reversing a retry. */
 @Composable
 private fun SelectedTagsMenu(state: FerryUiState, model: FerryViewModel, back: () -> Unit, close: () -> Unit) {
-    var chosenId by remember(state.timelineId, state.bulkRecall?.selectedIds) { mutableStateOf<String?>(null) }
+    var chosenId by remember(state.messageActionContext, state.bulkRecall?.selectedIds) { mutableStateOf<String?>(null) }
     val members = state.selectedMessages
     val available = state.tags.catalog?.availableIn(state.timelineId).orEmpty()
     val chosen = available.find { it.id == chosenId }

@@ -28,10 +28,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
-/** [latest] is null once the message was deleted: the draft stays readable for copying. */
+/** [latest] is null once the original is no longer available: the draft stays readable for copying. */
 @Composable
 internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, supported: Boolean, status: String?, model: FerryViewModel) {
     val state by model.state.collectAsState()
+    val inContext = edit.context == state.messageActionContext && state.visibleActionMessages.any { it.id == edit.id }
     AlertDialog(
         onDismissRequest = model::cancelEdit,
         // A stray tap outside must not discard the draft; Back and Cancel still close it.
@@ -69,7 +70,7 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
                     if (edit.dismissedPreviews.any { it !in latest.dismissedPreviews })
                         Text("Removed previews stay hidden after Save. Cancel keeps the original message.", style = MaterialTheme.typography.bodySmall)
                 }
-                if (latest == null) Text("This message was deleted. Copy your draft before closing it.", color = MaterialTheme.colorScheme.error)
+                if (latest == null || !inContext) Text("This message is no longer available in this view. Copy your draft before closing it.", color = MaterialTheme.colorScheme.error)
                 else edit.validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 edit.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (!supported) Text("Editing is unavailable on this server. Your draft has been kept.")
@@ -112,7 +113,7 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
                 }
             }
         },
-        confirmButton = { TextButton(model::saveEdit, enabled = latest != null && supported && edit.canSave(latest)) { Text(if (edit.saving) "Saving…" else "Save") } },
+        confirmButton = { TextButton(model::saveEdit, enabled = inContext && latest != null && supported && edit.canSave(latest)) { Text(if (edit.saving) "Saving…" else "Save") } },
         dismissButton = { TextButton(model::cancelEdit, enabled = !edit.saving) { Text(if (latest == null) "Close" else "Cancel") } },
     )
 }

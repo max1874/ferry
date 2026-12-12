@@ -1093,7 +1093,7 @@ class FerryViewModelTest {
         val partial = model.state.value
         assertEquals(listOf("m2", "m4"), partial.messages.map { it.id })
         assertTrue(partial.images.isEmpty())
-        assertEquals(BulkRecall(setOf("m2"), attemptSize = 3, failures = mapOf("m2" to "Disk unavailable")), partial.bulkRecall)
+        assertEquals(BulkRecall(setOf("m2"), attemptSize = 3, failures = mapOf("m2" to "Disk unavailable"), context = partial.messageActionContext), partial.bulkRecall)
 
         service.retractResult = {}
         model.requestBulkRecall()
@@ -1120,7 +1120,7 @@ class FerryViewModelTest {
         runCurrent()
         assertEquals(listOf("m1", "m2"), service.retractCalls)
         assertEquals(listOf("m3"), model.state.value.messages.map { it.id })
-        assertEquals(BulkRecall(setOf("m3"), attemptSize = 3), model.state.value.bulkRecall)
+        assertEquals(BulkRecall(setOf("m3"), attemptSize = 3, context = model.state.value.messageActionContext), model.state.value.bulkRecall)
         model.requestBulkRecall()
         model.confirmBulkRecall()
         runCurrent()
@@ -1173,7 +1173,7 @@ class FerryViewModelTest {
         runCurrent()
         assertEquals(listOf("m1"), service.retractCalls)
         assertEquals(listOf("m1", "m2"), model.state.value.messages.map { it.id })
-        assertEquals(BulkRecall(setOf("m2")), model.state.value.bulkRecall)
+        assertEquals(BulkRecall(setOf("m2"), context = model.state.value.messageActionContext), model.state.value.bulkRecall)
         model.disconnect()
     }
 
@@ -2760,13 +2760,13 @@ class FerryViewModelTest {
         model.requestBulkRecall()
         model.confirmBulkRecall(); runCurrent()
         assertEquals(BulkRecall(setOf("m2", "m3"), attemptSize = 3,
-            failures = mapOf("m2" to "Disk unavailable", "m3" to "Disk unavailable")), model.state.value.bulkRecall)
+            failures = mapOf("m2" to "Disk unavailable", "m3" to "Disk unavailable"), context = model.state.value.messageActionContext), model.state.value.bulkRecall)
         model.beginForwardSelection()
         model.chooseForwardTarget(work.id)
         model.forwardMessage(); runCurrent()
         assertEquals(1, model.state.value.forward?.completedCount)
         // m2 now lives in Work too: it is neither a deleted nor a failed row of the old Delete attempt.
-        assertEquals(BulkRecall(setOf("m3"), failures = mapOf("m3" to "Disk unavailable")), model.state.value.bulkRecall)
+        assertEquals(BulkRecall(setOf("m3"), failures = mapOf("m3" to "Disk unavailable"), context = model.state.value.messageActionContext), model.state.value.bulkRecall)
         model.disconnect()
     }
 
