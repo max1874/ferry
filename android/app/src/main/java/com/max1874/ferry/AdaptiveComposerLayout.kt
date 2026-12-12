@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun AdaptiveComposerLayout(
     minimumInlineEditorWidth: () -> Float,
+    editorFocused: () -> Boolean,
+    onCollapsedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     leadingActions: @Composable () -> Unit,
     editor: @Composable () -> Unit,
@@ -30,7 +32,11 @@ internal fun AdaptiveComposerLayout(
         val leading = children[0].measure(loose)
         val trailing = children[2].measure(loose)
         val inlineWidth = width - leading.width - trailing.width - 2 * gap
-        val inline = inlineWidth >= minimumInlineEditorWidth()
+        val needsStacked = inlineWidth < minimumInlineEditorWidth()
+        // A resting compact editor keeps a native-sized touch target; focusing restores the writing area.
+        val collapsed = needsStacked && !editorFocused() && inlineWidth >= 48.dp.toPx()
+        onCollapsedChange(collapsed)
+        val inline = !needsStacked || collapsed
         val controlsFit = leading.width + gap + trailing.width <= width
         val controlsHeight = if (controlsFit) maxOf(leading.height, trailing.height)
             else leading.height + gap + trailing.height

@@ -122,37 +122,40 @@ test('narrow composer puts writing above tools while keeping the focused draft, 
   assert.deepEqual(errors, []);
 });
 
-test('available composer space reacts to the sidebar, visible controls and editor font size', async t => {
+test('available writing space reacts to the sidebar, visible controls and editor font size', async t => {
   const {page, errors} = await startFixture(t, null, null, {
     contextOptions: {viewport: {width: 700, height: 840}, reducedMotion: 'reduce', locale: 'en-US'},
     launchArgs: ['--no-sandbox'],
   });
-  assertStacked(await geometry(page));
+  // These measurements concern the active writing area. The narrow bar
+  // now folds between editing sessions, including after a toolbar action.
+  const writing = async () => { await page.locator('#text').focus(); return geometry(page); };
+  assertStacked(await writing());
   await page.locator('#sidebar-toggle').click();
-  assertInline(await geometry(page));
+  assertInline(await writing());
   assert.equal(page.viewportSize().width, 700, 'Sidebar changes must be handled without a viewport resize');
   await page.locator('#sidebar-toggle').click();
-  assertStacked(await geometry(page));
+  assertStacked(await writing());
 
   // A duration label consumes more space than the unset timer at the same
   // viewport. Hiding that optional control must return its space to writing.
   await page.setViewportSize({width: 900, height: 840});
-  const beforeLabel = await geometry(page);
+  const beforeLabel = await writing();
   assertInline(beforeLabel);
   // Locate the same usable-width boundary with either classic or overlay
   // scrollbars; do not assume the browser reserves a 15px gutter.
   const boundaryWidth = Math.ceil(900 - beforeLabel.usableWidth + 205);
   await page.setViewportSize({width: boundaryWidth, height: 840});
-  assertInline(await geometry(page));
+  assertInline(await writing());
   await page.locator('#expiry-button').click();
   await page.locator('#expiry-menu').getByRole('menuitemradio', {name: '1 week', exact: true}).click();
   await page.locator('#expiry-menu').waitFor({state: 'hidden'});
-  assertStacked(await geometry(page));
+  assertStacked(await writing());
   assert.equal(page.viewportSize().width, boundaryWidth);
   await page.locator('#settings-button').click();
   await page.locator('#show-expiry').uncheck();
   await page.locator('#timeline-button').click();
-  const hidden = await geometry(page);
+  const hidden = await writing();
   assertInline(hidden);
   assert.equal(hidden.buttons.length, 3);
   await page.locator('#settings-button').click();
@@ -160,20 +163,20 @@ test('available composer space reacts to the sidebar, visible controls and edito
   await page.locator('#timeline-button').click();
   // Changing this preference clears the one-send override. The restored
   // default timer has no duration label until the user chooses one again.
-  const restoredTimer = await geometry(page);
+  const restoredTimer = await writing();
   assertInline(restoredTimer);
   assert.equal(restoredTimer.buttons.length, 4);
   assert.equal(await page.locator('#expiry-value').innerText(), '');
   await page.locator('#expiry-button').click();
   await page.locator('#expiry-menu').getByRole('menuitemradio', {name: '1 week', exact: true}).click();
   await page.locator('#expiry-menu').waitFor({state: 'hidden'});
-  assertStacked(await geometry(page));
+  assertStacked(await writing());
 
   await page.setViewportSize({width: 900, height: 840});
-  assertInline(await geometry(page));
+  assertInline(await writing());
   const input = page.locator('#text');
   await input.fill('Larger text needs a comfortable writing area.');
-  const standard = await geometry(page);
+  const standard = await writing();
   assertInline(standard);
   // Choose a larger font that exceeds the measured inline writing space,
   // regardless of sidebar state or the browser's native scrollbar width.
@@ -185,7 +188,7 @@ test('available composer space reacts to the sidebar, visible controls and edito
     // controls and container keep their real packaged dimensions.
     element.style.fontSize = `${fontSize}px`;
   }, enlargedFontSize);
-  const enlarged = await geometry(page);
+  const enlarged = await writing();
   assert.equal(enlarged.fontSize, enlargedFontSize, JSON.stringify({standard, enlarged}));
   assertStacked(enlarged);
   assert.deepEqual(await input.evaluate(element => ({
@@ -194,6 +197,54 @@ test('available composer space reacts to the sidebar, visible controls and edito
   })), {same: true, focused: true, start: 0, end: 6});
   await screenshot(page, 'composer-large-text.png');
   await input.evaluate(element => element.style.removeProperty('font-size'));
-  assertInline(await geometry(page));
+  assertInline(await writing());
+  assert.deepEqual(errors, []);
+});
+
+test('only a narrow writing row folds at rest and reveals the unchanged editor on activation', async t => {
+  const {page, errors} = await startFixture(t, null, null, {
+    contextOptions: {viewport: {width: 390, height: 840}, reducedMotion: 'reduce', locale: 'en-US', hasTouch: true},
+    launchArgs: ['--no-sandbox'],
+  });
+  const input = page.locator('#text');
+  await page.locator('#attach').focus();
+  const folded = await geometry(page);
+  assert.ok(folded.buttons.every(button => Math.abs(button.bottom - folded.text.bottom) <= 1),
+    'The resting narrow composer shares one row with its controls');
+  assert.ok(folded.usableWidth >= 44 && folded.usableWidth < Math.max(200, 12 * folded.fontSize),
+    'The short field remains an activation target, without claiming enough room for writing');
+  assert.equal(await input.evaluate(element => element.scrollHeight <= element.clientHeight), true,
+    'The empty hint must remain on one line in the resting narrow field');
+  await input.evaluate(element => { window.foldedComposerEditor = element; });
+  await input.click();
+  assertStacked(await geometry(page));
+
+  const draft = 'Keep the draft.\nKeep this selection.\nDo not send when the composer folds.';
+  await input.fill(draft);
+  await input.evaluate(element => element.setSelectionRange(5, 14));
+  const expanded = await geometry(page);
+  assertStacked(expanded);
+  await page.locator('#attach').focus();
+  const foldedDraft = await geometry(page);
+  assert.ok(Math.abs(foldedDraft.text.height - folded.text.height) <= 1, 'An unfocused narrow draft folds to the same single-row height');
+  assert.equal(await input.inputValue(), draft);
+  await input.focus();
+  const restored = await geometry(page);
+  assertStacked(restored);
+  assert.deepEqual(await input.evaluate(element => ({
+    same: element === window.foldedComposerEditor, value: element.value,
+    start: element.selectionStart, end: element.selectionEnd,
+  })), {same: true, value: draft, start: 5, end: 14});
+  assert.ok(Math.abs(restored.text.height - expanded.text.height) <= 1);
+
+  await page.setViewportSize({width: 1280, height: 840});
+  const wideFocused = await geometry(page);
+  assertInline(wideFocused);
+  await page.locator('#attach').focus();
+  const wideResting = await geometry(page);
+  assertInline(wideResting);
+  assert.ok(Math.abs(wideResting.text.height - wideFocused.text.height) <= 1,
+    'A composer with enough inline writing space never folds its multiline draft');
+  assert.equal(await input.inputValue(), draft);
   assert.deepEqual(errors, []);
 });

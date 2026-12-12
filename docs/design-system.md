@@ -176,6 +176,8 @@ Before adding a component, look for the existing primitive and its semantic clas
 
 App-owned typography distinguishes body content, headings and metadata through the existing platform text styles. Preserve font scaling, wrapping and the current message text-size preference. Do not fix heights that clip translated labels or large text, reduce touch targets to match an icon's painted bounds, or replace native selectors with custom lists merely to match pixels between platforms.
 
+The upper writing row folds only when the narrow composer is unfocused and enough room remains for an activation target. Focus reveals the existing writing layout; an already usable inline composer remains unchanged. This is a spatial change within the same surface and editor, not a separate input or style.
+
 Use the existing [adaptive composer contract](composer-layout.md): changes to width or text size preserve the same editor, draft, focus and selection. Theme changes recompose or repaint the existing view; they do not recreate an input, reset an IME composition or replace navigation state. Menus and dialogs preserve their existing action order, cancel/default focus, keyboard behavior and screen-reader names.
 
 ### Result actions and selection
