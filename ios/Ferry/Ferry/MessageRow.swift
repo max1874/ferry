@@ -9,6 +9,8 @@ struct MessageRow: View {
     var history = false
     var playerActive = true
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
     var prefs = LocalPreferences()
     let image: UIImage??
     let senderPhoto: UIImage?
@@ -63,9 +65,9 @@ struct MessageRow: View {
     /// "iPhone · 14:08". The server writes RFC 3339 with up to nanosecond
     /// fractions, which the ISO 8601 parser rejects, and minutes are enough.
     private var meta: String {
-        let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
+        let date = DeviceJSON.instant(message.createdAt)
         let alias = mine && !prefs.alias.isEmpty ? prefs.alias : message.senderDisplayName
-        return [alias == message.senderName ? nil : alias, message.senderName, date?.formatted(date: .omitted, time: .shortened), message.kind == .text && message.editSequence > 0 ? (message.editedBy.map { by in "Edited by \(message.editedByDisplayName.map { "\($0) · \(by)" } ?? by)" } ?? "Edited") : nil].compactMap(\.self).joined(separator: " · ")
+        return [alias == message.senderName ? nil : alias, message.senderName, date.map { TimeDisplay.text($0, in: timeZone, locale: locale, date: .omitted) }, message.kind == .text && message.editSequence > 0 ? (message.editedBy.map { by in "Edited by \(message.editedByDisplayName.map { "\($0) · \(by)" } ?? by)" } ?? "Edited") : nil].compactMap(\.self).joined(separator: " · ")
     }
 
     // Other devices' text reads as plain full-width text; this device's sends sit

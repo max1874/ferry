@@ -77,9 +77,8 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
     }
 
     /// The join date in the reader's calendar, or the server's text when it cannot be read.
-    var joined: String {
-        guard let date = try? Date(createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601) else { return createdAt }
-        return date.formatted(date: .abbreviated, time: .omitted)
+    func joined(in timeZone: TimeZone, locale: Locale) -> String {
+        TimeDisplay.text(createdAt, in: timeZone, locale: locale, time: .omitted)
     }
 }
 
@@ -185,6 +184,8 @@ nonisolated enum ConnectQR {
 struct DevicesView: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
     @State private var copyNote: String?
     @State private var qr: UIImage?
 
@@ -276,7 +277,7 @@ struct DevicesView: View {
                 // Ticks every second between lists.
                 SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                     let presence = DeviceJSON.presenceText(device.presence, elapsed: context.date.timeIntervalSince(panel.listedAt ?? context.date))
-                    Text(verbatim: mine ? "This device" : "Connected \(device.joined)" + (presence.map { " · \($0)" } ?? ""))
+                    Text(verbatim: mine ? "This device" : "Connected \(device.joined(in: timeZone, locale: locale))" + (presence.map { " · \($0)" } ?? ""))
                         .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
             }
