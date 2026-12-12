@@ -26,12 +26,18 @@
       editor.offsetWidth - editor.clientWidth;
     const available = contentWidth - controlsWidth - 2 * gap - editorInsets;
     const minimum = Math.max(200, 12 * px(editorStyle.fontSize));
-    composer.classList.toggle('is-stacked', available < minimum);
+    // Only a composer that needs the upper writing row can fold at rest.
+    // Keep a usable activation target; very narrow/large-text layouts retain
+    // their existing stacked fallback instead of squeezing out the editor.
+    const wasCollapsed = composer.classList.contains('is-collapsed');
+    const collapsed = available < minimum && available >= 44 && document.activeElement !== editor;
+    composer.classList.toggle('is-collapsed', collapsed);
+    composer.classList.toggle('is-stacked', available < minimum && !collapsed);
     composer.classList.toggle('is-tools-wrapped', controlsWidth + gap > contentWidth);
 
     const width = editor.clientWidth;
     const font = [editorStyle.fontSize, editorStyle.lineHeight, editorStyle.fontFamily].join('/');
-    if (width !== lastEditorWidth || font !== lastFont) {
+    if (width !== lastEditorWidth || font !== lastFont || collapsed !== wasCollapsed) {
       lastEditorWidth = width;
       lastFont = font;
       // app.js owns auto-height and its existing scroll/clearance behavior.
@@ -52,6 +58,8 @@
   for (const element of [document.documentElement, document.body]) {
     attributes.observe(element, {attributes: true, attributeFilter: ['class', 'style']});
   }
+  editor.addEventListener('focus', schedule);
+  editor.addEventListener('blur', schedule);
   // A font transition may finish after the attribute observer measures its
   // starting size, without changing this fixed-height editor's observed box.
   editor.addEventListener('transitionend', schedule);

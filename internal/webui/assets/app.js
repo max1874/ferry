@@ -1203,7 +1203,11 @@ function updateComposer() {
 
 function resizeComposer() {
   textInput.style.height = "auto";
-  textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
+  // The folded narrow composer uses the textarea's existing single row.
+  // Focus restores the same editor and its normal content-driven height.
+  if (!composer.classList.contains('is-collapsed')) {
+    textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
+  }
 }
 
 function formatSize(bytes) {
