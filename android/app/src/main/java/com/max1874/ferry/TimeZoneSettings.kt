@@ -86,10 +86,11 @@ internal fun TimeZoneSettings(state: FerryUiState, model: FerryViewModel) {
             }
             Text("Only changes how times are shown on this device.", style = MaterialTheme.typography.bodySmall)
         } else {
-            Text("This device follows the server timezone: " + FerryTimeZones.label(state.serverTimeZone) + ".",
+            Text(if (state.timeZoneSupported == null) "Connect to check the server timezone. Times are shown in UTC until then."
+                else "This device follows the server timezone: " + FerryTimeZones.label(state.serverTimeZone) + ".",
                 style = MaterialTheme.typography.bodySmall)
         }
-        if (!display.customTimeZone && !FerryTimeZones.supported(state.serverTimeZone))
+        if (!FerryTimeZones.supported(if (display.customTimeZone) display.deviceTimeZone else state.serverTimeZone))
             Text("This time zone is unavailable on this device. Times are shown in UTC. Choose a device time zone or update Android.",
                 style = MaterialTheme.typography.bodySmall)
         state.timeZoneRefreshError?.let {

@@ -43,6 +43,7 @@ class TimeZoneTimelineTest {
         val model = FerryViewModel(FerryViewModelTest.FakeService(), FerryViewModelTest.MemoryCredentials(),
             FerryViewModelTest.MemorySettings(), FerryViewModelTest.MemoryContentStore(), "Review phone")
         val base = FerryUiState(serverTimeZone = "UTC", phase = ConnectionPhase.CONNECTED, sessionInfoLoaded = true,
+            currentDevice = FerryDevice("a".repeat(32), "Review phone", DeviceKind.ANDROID, "2026-01-01T00:00:00Z"),
             deviceName = "Review phone", messages = listOf(midnight, transition), timelinePage = PagePosition(before = 0))
         compose.setContent {
             val state = base.copy(display = display.value)

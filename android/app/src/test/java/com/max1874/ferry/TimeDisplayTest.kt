@@ -48,6 +48,15 @@ class TimeDisplayTest {
         assertFalse(invalid.customTimeZone)
     }
 
+    @Test fun aNewerIanaPreferenceIsPreservedWithAnExplicitUtcFallback() {
+        val restored = DisplayOptions.decode("""{"customTimeZone":true,"deviceTimeZone":"Future/New_City"}""")
+        assertTrue(restored.customTimeZone)
+        assertEquals("Future/New_City", restored.deviceTimeZone)
+        assertEquals(restored, DisplayOptions.decode(restored.encode()))
+        assertEquals(java.time.ZoneOffset.UTC, FerryTimeZones.effective("Asia/Tokyo", restored))
+        assertEquals("Asia/Tokyo", FerryTimeZones.effective("Asia/Tokyo", restored.copy(customTimeZone = false)).id)
+    }
+
     @Test fun catalogueIncludesInternationalZonesAndSearchAcceptsWordsAndAccents() {
         assertTrue(FerryTimeZones.supported("UTC"))
         assertTrue(FerryTimeZones.supported("Asia/Kathmandu"))

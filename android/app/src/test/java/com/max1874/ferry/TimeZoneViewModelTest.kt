@@ -77,6 +77,25 @@ class TimeZoneViewModelTest {
         model.disconnect()
     }
 
+    @Test fun aDelayedSessionReadCannotUndoANewerConfirmedSave() = runTest {
+        var stored = "UTC"
+        lateinit var sessionReply: Continuation<SessionInfo>
+        val service = service().apply {
+            sessionInfoResult = { suspendCoroutine { sessionReply = it } }
+            timeZoneResult = { stored }
+            setTimeZoneResult = { value, _ -> stored = value; value }
+        }
+        val model = connected(service)
+        assertFalse(model.state.value.sessionInfoLoaded)
+        model.openSettings(); runCurrent()
+        model.saveTimeZone("Asia/Tokyo"); runCurrent()
+        sessionReply.resume(SessionInfo(device, timeZone = "UTC")); runCurrent()
+        assertTrue(model.state.value.sessionInfoLoaded)
+        assertEquals("Asia/Tokyo", model.state.value.serverTimeZone)
+        assertEquals("Asia/Tokyo", model.state.value.timeZonePanel.expected)
+        model.disconnect()
+    }
+
     @Test fun aConflictNeedsAnExplicitReadAndNeverRetriesTheWriteAutomatically() = runTest {
         var stored = "UTC"
         var reads = 0
@@ -138,6 +157,34 @@ class TimeZoneViewModelTest {
         model.disconnect()
     }
 
+    @Test fun resumingAnUpgradedOldServerRefreshesItsDefaultWithoutChangingLocalPreferences() = runTest {
+        val service = service(null)
+        val model = connected(service)
+        assertEquals(false, model.state.value.timeZoneSupported)
+        model.setActive(false)
+        service.timeZoneResult = { "Europe/Paris" }
+        model.setActive(true); runCurrent()
+        assertEquals(true, model.state.value.timeZoneSupported)
+        assertEquals("Europe/Paris", model.state.value.serverTimeZone)
+        assertFalse(model.state.value.display.customTimeZone)
+        model.disconnect()
+    }
+
+    @Test fun unavailableRestoredDeviceZoneDoesNotBlockOtherPreferencesOrSilentlyFollowTheServer() = runTest {
+        val preferences = DisplayOptions(customTimeZone = true, deviceTimeZone = "Future/New_City")
+        val settings = FerryViewModelTest.MemorySettings(display = preferences)
+        val model = connected(service("Asia/Tokyo"), settings)
+        model.openSettings(); runCurrent()
+        model.updateDisplay(model.state.value.display.copy(theme = ThemeChoice.Dark))
+        assertEquals(ThemeChoice.Dark, settings.display.theme)
+        assertTrue(settings.display.customTimeZone)
+        assertEquals("Future/New_City", settings.display.deviceTimeZone)
+        assertEquals(java.time.ZoneOffset.UTC, FerryTimeZones.effective(model.state.value.serverTimeZone, settings.display))
+        model.updateDisplay(model.state.value.display.copy(customTimeZone = false))
+        assertEquals("Asia/Tokyo", FerryTimeZones.effective(model.state.value.serverTimeZone, settings.display).id)
+        model.disconnect()
+    }
+
     @Test fun changingServersRejectsLateRepliesAndResetsSharedState() = runTest {
         lateinit var late: Continuation<String>
         val service = service("America/Sao_Paulo")
@@ -168,6 +215,36 @@ class TimeZoneViewModelTest {
         late.resume("Europe/Paris"); runCurrent()
         assertEquals("Asia/Tokyo", model.state.value.serverTimeZone)
         assertNull(model.state.value.timeZonePanel.expected)
+        model.disconnect()
+    }
+
+    @Test fun resumingTheSameSettingsVisitDoesNotRebaseItsCasSnapshot() = runTest {
+        var stored = "UTC"
+        val writes = mutableListOf<Pair<String, String>>()
+        val service = service().apply {
+            timeZoneResult = { stored }
+            setTimeZoneResult = { value, expected ->
+                writes += value to expected
+                if (expected != stored) throw FerryApiException(409, "time_zone_changed", "changed")
+                stored = value
+                value
+            }
+        }
+        val model = connected(service)
+        model.openSettings(); runCurrent()
+        model.setActive(false)
+        stored = "Asia/Tokyo"
+        model.setActive(true); runCurrent()
+        assertEquals("Asia/Tokyo", model.state.value.serverTimeZone)
+        assertEquals("UTC", model.state.value.timeZonePanel.expected)
+        model.saveTimeZone("America/New_York"); runCurrent()
+        assertEquals(listOf("America/New_York" to "UTC"), writes)
+        assertNull(model.state.value.timeZonePanel.expected)
+        model.setActive(false); model.setActive(true); runCurrent()
+        assertNull(model.state.value.timeZonePanel.expected)
+        assertNotNull(model.state.value.timeZonePanel.error)
+        model.requestTimeZone(); runCurrent()
+        assertEquals("Asia/Tokyo", model.state.value.timeZonePanel.expected)
         model.disconnect()
     }
 

@@ -53,7 +53,7 @@ data class DisplayOptions(
             val alias = (opt("alias") as? String)?.takeIf(::validProfileName).orEmpty()
             val photo = (opt("photo") as? String)?.takeIf { it.length in 1..MAX_PHOTO_ENCODING }
             val expiry = when (val raw = opt("defaultExpiry")) { is Int -> raw.toLong(); is Long -> raw; else -> 0L }
-            val timeZone = (opt("deviceTimeZone") as? String)?.takeIf(FerryTimeZones::supported)
+            val timeZone = (opt("deviceTimeZone") as? String)?.takeIf(TimeZoneSetting::validId)
             DisplayOptions(alias, photo, option("theme", ThemeChoice.System), option("size", MessageSize.Standard),
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),

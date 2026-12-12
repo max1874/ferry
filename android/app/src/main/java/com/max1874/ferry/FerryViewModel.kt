@@ -1800,7 +1800,10 @@ class FerryViewModel(
         if (!active || mutableState.value.locked || mutableState.value.access == null) return
         try {
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
-            require(FerryTimeZones.supported(value.deviceTimeZone)) { "Choose a time zone available on this device." }
+            require(FerryTimeZones.supported(value.deviceTimeZone) ||
+                value.deviceTimeZone == state.value.display.deviceTimeZone && TimeZoneSetting.validId(value.deviceTimeZone)) {
+                "Choose a time zone available on this device."
+            }
             val old = mutableState.value.display
             settings.display = value
             if (!value.inlineMedia || !value.playBar) { playbackJob?.cancel(); playbackJob = null }
@@ -3301,11 +3304,12 @@ class FerryViewModel(
         job.start()
     }
 
-    private fun pauseTimeZoneReads() {
+    private fun pauseTimeZoneReads(clearPanel: Boolean = true) {
         timeZoneRevision++
         timeZoneRefreshJob?.cancel(); timeZoneRefreshJob = null
         if (!timeZoneWriting) { timeZoneJob?.cancel(); timeZoneJob = null }
-        mutableState.update { it.copy(timeZonePanel = TimeZonePanel(busy = timeZoneWriting)) }
+        mutableState.update { it.copy(timeZonePanel = if (clearPanel) TimeZonePanel(busy = timeZoneWriting)
+            else it.timeZonePanel.copy(busy = timeZoneWriting, saving = timeZoneWriting)) }
     }
 
     private fun beginSessionTimeZoneRead(): Long {
@@ -3325,7 +3329,7 @@ class FerryViewModel(
     /** Foreground-only refresh; a failed read keeps the last confirmed display zone and never interrupts messages. */
     private fun readTimeZoneIfDue(force: Boolean = false) {
         val snapshot = state.value
-        if (!active || snapshot.locked || snapshot.currentDevice == null || snapshot.timeZoneSupported != true ||
+        if (!active || snapshot.locked || snapshot.currentDevice == null || !force && snapshot.timeZoneSupported != true ||
             !snapshot.sessionInfoLoaded || timeZoneWriting || timeZoneJob?.isActive == true ||
             timeZoneRefreshJob != null || !force && elapsedMillis() < nextTimeZoneRead) return
         val server = endpoint ?: return
@@ -4220,8 +4224,13 @@ class FerryViewModel(
             finishPickerIfReady()
             finishCameraIfReady()
             if (mutableState.value.devices != null) refreshDevices()
-            if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews(); requestTimeZone() }
-            else readTimeZoneIfDue(force = true)
+            if (mutableState.value.access != null) {
+                requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews()
+                val zonePanel = state.value.timeZonePanel
+                // A resumed Settings visit keeps its CAS snapshot and draft. Only an explicit read rebases it.
+                if (zonePanel.expected == null && zonePanel.error == null) requestTimeZone()
+                else readTimeZoneIfDue(force = true)
+            } else readTimeZoneIfDue(force = true)
             if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation)
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
@@ -4248,7 +4257,7 @@ class FerryViewModel(
             finishPaste(false)
             cancelSharedPasswordRemoval()
             pauseLinkPreviewRead()
-            pauseTimeZoneReads()
+            pauseTimeZoneReads(clearPanel = false)
             // Settings can remain underneath the system photo picker; secret fields clear on pause.
             // Ferry does not transfer in the background: the queue stops after the upload in flight.
             stopUploads()
