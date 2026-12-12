@@ -824,8 +824,9 @@ private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count 
 internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
+    var editorCollapsed by remember { mutableStateOf(false) }
     val minimumTextWidth = with(LocalDensity.current) { 200.dp.toPx() }
-    // Start stacked until the native editor reports its actual scaled font and insets.
+    // Admit the full inline writing area only after the native editor reports its scaled font and insets.
     var minimumEditorWidth by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     if (state.pasteOffer != null) AlertDialog(
         onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
@@ -858,6 +859,8 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
             border = BorderStroke(1.dp, if (editorFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
             AdaptiveComposerLayout(
                 minimumInlineEditorWidth = { minimumEditorWidth },
+                editorFocused = { editorFocused },
+                onCollapsedChange = { editorCollapsed = it },
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                 leadingActions = {
                     Row(verticalAlignment = Alignment.Bottom) {
@@ -872,7 +875,7 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                     }
                 },
                 editor = {
-                    MessageInput(state, model, Modifier.fillMaxWidth(), onTextMetrics = { textSize, padding ->
+                    MessageInput(state, model, Modifier.fillMaxWidth(), collapsed = editorCollapsed, onTextMetrics = { textSize, padding ->
                         minimumEditorWidth = maxOf(minimumTextWidth, 12 * textSize) + padding
                     }, onFocus = { editorFocused = it })
                 },
