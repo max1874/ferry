@@ -197,6 +197,76 @@ class ResultMessageActionsTest {
         }
     }
 
+    @Test fun removingAFailedFavoriteOrTagResultRetiresItsRetryWithoutInventingAnAck() = runTest {
+        for (context in listOf(Results.Favorites, Results.Tags)) for (recalled in listOf(false, true)) {
+            val (model, peer, rows) = fixture(context)
+            model.startRecallSelection(); rows.forEach { model.toggleRecallSelection(it.id) }
+            if (context == Results.Favorites) {
+                peer.favoriteResult = { _, _ -> throw FerryApiException(503, "unavailable", "Try later") }
+                model.setSelectedFavorites(model.selectionFavoriteRequest()!!)
+            } else {
+                peer.tagWriteResult = { _, _, _ -> throw FerryApiException(503, "unavailable", "Try later") }
+                model.setSelectedTag(tag.id, adding = false)
+            }
+            runCurrent()
+            peer.taggedFeedResult = { after, retract, edit, favorite, mark -> MessagesPage(emptyList(), after,
+                retractedIds = if (recalled && retract < 1) listOf(rows[0].id) else emptyList(),
+                nextRetractionCursor = if (recalled) 1 else retract, nextEditCursor = edit, nextFavoriteCursor = 10,
+                nextTagCursor = 2, tagsRevision = revision,
+                favoriteChanges = if (!recalled && context == Results.Favorites && favorite < 10) listOf(FavoriteChange(rows[0].id, false, 10)) else emptyList(),
+                tagChanges = if (!recalled && context == Results.Tags && (mark ?: 0) < 2) listOf(TagChange(rows[0].id, emptyList(), 2)) else emptyList()) }
+            advanceTimeBy(2_000); runCurrent()
+            val batch = model.state.value.bulkRecall!!
+            assertEquals(setOf(rows[1].id), batch.selectedIds)
+            if (context == Results.Favorites) {
+                assertEquals(setOf(rows[1].id), batch.favoriteAttempt!!.remaining)
+                assertEquals(setOf(rows[0].id), batch.favoriteAttempt.skipped)
+                assertEquals(0, batch.favoriteAttempt.completed)
+                assertFalse(rows[0].id in batch.favoriteAttempt.failures)
+            } else {
+                assertEquals(setOf(rows[1].id), batch.tagAttempt!!.remaining)
+                assertEquals(setOf(rows[0].id), batch.tagAttempt.skipped)
+                assertEquals(0, batch.tagAttempt.completed)
+                assertFalse(rows[0].id in batch.tagAttempt.failures)
+            }
+            model.disconnect()
+        }
+    }
+
+    @Test fun inFlightFavoriteAndTagAcksStillCountAfterAPeerRemovesTheirResult() = runTest {
+        for (context in listOf(Results.Favorites, Results.Tags)) {
+            val (model, peer, rows) = fixture(context)
+            val response = CompletableDeferred<Unit>()
+            peer.favoriteResult = { id, value -> response.await(); FavoriteChange(id, value, 20) }
+            peer.tagWriteResult = { ids, _, _ -> response.await(); ids.map { TagChange(it, emptyList(), 20) } }
+            model.startRecallSelection(); rows.forEach { model.toggleRecallSelection(it.id) }
+            if (context == Results.Favorites) model.setSelectedFavorites(model.selectionFavoriteRequest()!!)
+            else model.setSelectedTag(tag.id, adding = false)
+            runCurrent()
+            peer.taggedFeedResult = { after, retract, edit, favorite, mark -> MessagesPage(emptyList(), after,
+                nextRetractionCursor = retract, nextEditCursor = edit, nextFavoriteCursor = 10,
+                nextTagCursor = 2, tagsRevision = revision,
+                favoriteChanges = if (context == Results.Favorites && favorite < 10) listOf(FavoriteChange(rows[0].id, false, 10)) else emptyList(),
+                tagChanges = if (context == Results.Tags && (mark ?: 0) < 2) listOf(TagChange(rows[0].id, emptyList(), 2)) else emptyList()) }
+            advanceTimeBy(2_000); runCurrent()
+            assertEquals(setOf(rows[1].id), model.state.value.bulkRecall!!.selectedIds)
+            response.complete(Unit); runCurrent()
+            val batch = model.state.value.bulkRecall!!
+            assertEquals(BulkRecallPhase.SELECTING, batch.phase)
+            assertTrue(batch.selectedIds.isEmpty())
+            if (context == Results.Favorites) {
+                assertEquals(2, batch.favoriteAttempt!!.completed)
+                assertTrue(batch.favoriteAttempt.skipped.isEmpty())
+            } else {
+                assertEquals(2, batch.tagAttempt!!.completed)
+                assertTrue(batch.tagAttempt.skipped.isEmpty())
+            }
+            assertTrue(model.state.value.favorites.pending.isEmpty())
+            assertTrue(model.state.value.tags.pending.isEmpty())
+            model.disconnect()
+        }
+    }
+
     @Test fun changingQueryOrTimelineRejectsCapturedActionsAndPreservesDraftAndQueue() = runTest {
         val (model, peer, rows, writes) = fixture(Results.Search)
         model.finishFilePick(model.beginFilePick(), listOf("queued")); runCurrent()

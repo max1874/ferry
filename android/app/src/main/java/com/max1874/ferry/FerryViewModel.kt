@@ -1251,7 +1251,7 @@ class FerryViewModel(
                         bulkRecall = selection.copy(favoriteAttempt = progress.copy(
                         remaining = if (error == null) progress.remaining - id else progress.remaining,
                         failures = if (error == null) progress.failures - id else progress.failures + (id to error),
-                        skipped = if (skipped) progress.skipped + id else progress.skipped)))
+                        skipped = if (skipped) progress.skipped + id else if (error == null) progress.skipped - id else progress.skipped)))
                 }
             }
             try {
@@ -1330,7 +1330,7 @@ class FerryViewModel(
                     state.copy(bulkRecall = selection.copy(tagAttempt = progress.copy(
                         remaining = if (failure == null) progress.remaining - done.toSet() else progress.remaining,
                         failures = if (failure == null) progress.failures - done.toSet() else progress.failures + done.associateWith { failure },
-                        skipped = if (skipped) progress.skipped + done else progress.skipped)))
+                        skipped = if (skipped) progress.skipped + done else if (failure == null) progress.skipped - done.toSet() else progress.skipped)))
                 }
             }
             try {
@@ -1477,7 +1477,7 @@ class FerryViewModel(
         if (mutableState.value.edit?.id == id) { editJob?.cancel(); editJob = null }
         mutableState.update { state ->
             val messages = state.messages.filterNot { it.id == id }
-            val batch = state.bulkRecall?.let {
+            val batch = state.bulkRecall?.withoutPendingActionTargets(setOf(id))?.let {
                 val ids = it.selectedIds - id
                 if (!it.busy && it.context?.surface == PreviewSurface.Timeline && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id, skippedIds = it.skippedIds - id,

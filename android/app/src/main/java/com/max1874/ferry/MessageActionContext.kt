@@ -38,12 +38,22 @@ internal fun FerryUiState.reconcileMessageSelection(): FerryUiState {
     val visible = visibleActionMessages.mapTo(HashSet()) { it.id }
     val removed = batch.selectedIds - visible
     if (removed.isEmpty()) return this
-    return copy(bulkRecall = batch.copy(selectedIds = batch.selectedIds - removed,
+    return copy(bulkRecall = batch.withoutPendingActionTargets(removed).copy(selectedIds = batch.selectedIds - removed,
         failures = batch.failures - removed,
         skippedIds = if (batch.attemptSize > 0) batch.skippedIds + removed else batch.skippedIds,
         phase = if (batch.phase == BulkRecallPhase.CONFIRMING) BulkRecallPhase.SELECTING else batch.phase,
         notice = if (batch.phase == BulkRecallPhase.CONFIRMING) "Results changed. Review the selection before deleting." else batch.notice))
 }
+
+/** A disappearing target cannot remain a retry; a later real ACK may still confirm its submitted write. */
+internal fun BulkRecall.withoutPendingActionTargets(removed: Set<String>): BulkRecall = copy(
+    favoriteAttempt = favoriteAttempt?.let { attempt -> attempt.copy(
+        remaining = attempt.remaining - removed, failures = attempt.failures - removed,
+        skipped = attempt.skipped + (attempt.remaining intersect removed)) },
+    tagAttempt = tagAttempt?.let { attempt -> attempt.copy(
+        remaining = attempt.remaining - removed, failures = attempt.failures - removed,
+        skipped = attempt.skipped + (attempt.remaining intersect removed)) },
+)
 
 /** A submitted write may finish, but an old menu/confirmation cannot authorize the next write. */
 internal fun FerryUiState.retireMessageActions(): FerryUiState = copy(
