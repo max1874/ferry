@@ -34,13 +34,16 @@ data class DisplayOptions(
     val autoCleanup: Boolean = true,
     val tags: Boolean = true,
     val compactMedia: Boolean = true,
+    val customTimeZone: Boolean = false,
+    val deviceTimeZone: String = FerryTimeZones.deviceDefault(),
 ) {
     val profileConfigured: Boolean get() = aliasConfigured || photoConfigured
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name).put("autoImages", automaticImages)
         .put("aliasConfigured", aliasConfigured).put("photoConfigured", photoConfigured)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
-        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).put("groupFiles", groupFiles).put("autoYouTube", automaticYouTubeThumbnails).put("inlineMedia", inlineMedia).put("playBar", playBar).put("defaultExpiry", defaultExpiry).put("expiringMessages", expiringMessages).put("autoCleanup", autoCleanup).put("tags", tags).put("compactMedia", compactMedia).toString()
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).put("groupFiles", groupFiles).put("autoYouTube", automaticYouTubeThumbnails).put("inlineMedia", inlineMedia).put("playBar", playBar).put("defaultExpiry", defaultExpiry).put("expiringMessages", expiringMessages).put("autoCleanup", autoCleanup).put("tags", tags).put("compactMedia", compactMedia)
+        .put("customTimeZone", customTimeZone).put("deviceTimeZone", deviceTimeZone).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, fallback: T): T =
@@ -50,11 +53,13 @@ data class DisplayOptions(
             val alias = (opt("alias") as? String)?.takeIf(::validProfileName).orEmpty()
             val photo = (opt("photo") as? String)?.takeIf { it.length in 1..MAX_PHOTO_ENCODING }
             val expiry = when (val raw = opt("defaultExpiry")) { is Int -> raw.toLong(); is Long -> raw; else -> 0L }
+            val timeZone = (opt("deviceTimeZone") as? String)?.takeIf(TimeZoneSetting::validId)
             DisplayOptions(alias, photo, option("theme", ThemeChoice.System), option("size", MessageSize.Standard),
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
-                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), false, optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true), expiry.takeIf(Durations::valid) ?: 0L, optBoolean("expiringMessages", true), optBoolean("autoCleanup", true), optBoolean("tags", true), optBoolean("compactMedia", true))
+                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), false, optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true), expiry.takeIf(Durations::valid) ?: 0L, optBoolean("expiringMessages", true), optBoolean("autoCleanup", true), optBoolean("tags", true), optBoolean("compactMedia", true),
+                optBoolean("customTimeZone", false) && timeZone != null, timeZone ?: FerryTimeZones.deviceDefault())
         }
     }
 }

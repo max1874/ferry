@@ -96,6 +96,10 @@ data class FerryUiState(
     val maxImageBytes: Long = FerryImageLimit.DEFAULT_BYTES,
     val imageLimit: FileLimitPanel = FileLimitPanel(),
     val linkPreviewPanel: LinkPreviewPanel = LinkPreviewPanel(),
+    val serverTimeZone: String = "UTC",
+    val timeZoneSupported: Boolean? = null,
+    val timeZonePanel: TimeZonePanel = TimeZonePanel(),
+    val timeZoneRefreshError: String? = null,
     val display: DisplayOptions = DisplayOptions(),
     val features: ServerFeatures = ServerFeatures(),
     val settingsMessage: String? = null,
@@ -264,6 +268,11 @@ class FerryViewModel(
     private var linkPreviewJob: Job? = null
     private var linkPreviewWriting = false
     private var linkPreviewRevision = 0L
+    private var timeZoneJob: Job? = null
+    private var timeZoneRefreshJob: Job? = null
+    private var timeZoneWriting = false
+    private var timeZoneRevision = 0L
+    private var nextTimeZoneRead = 0L
     private var sessionInfoJob: Job? = null
     private val metadata = PreviewMemory<LinkPreview> { it.image?.allocationByteCount ?: 0 }
     private val videoImages = PreviewMemory<Bitmap> { it.allocationByteCount }
@@ -1791,6 +1800,10 @@ class FerryViewModel(
         if (!active || mutableState.value.locked || mutableState.value.access == null) return
         try {
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
+            require(FerryTimeZones.supported(value.deviceTimeZone) ||
+                value.deviceTimeZone == state.value.display.deviceTimeZone && TimeZoneSetting.validId(value.deviceTimeZone)) {
+                "Choose a time zone available on this device."
+            }
             val old = mutableState.value.display
             settings.display = value
             if (!value.inlineMedia || !value.playBar) { playbackJob?.cancel(); playbackJob = null }
@@ -2489,11 +2502,13 @@ class FerryViewModel(
         stopStorageRead(clear = true)
         mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting),
             imageLimit = FileLimitPanel(busy = imageLimitWriting),
-            linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting)) }
+            linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting),
+            timeZonePanel = TimeZonePanel(busy = timeZoneWriting)) }
         if (!accessWriting) requestAccess()
         if (!fileLimitWriting) requestFileLimit()
         if (!imageLimitWriting) requestImageLimit()
         if (!linkPreviewWriting) linkPreviews()
+        if (!timeZoneWriting) requestTimeZone()
     }
 
     fun closeSettings() {
@@ -2510,6 +2525,7 @@ class FerryViewModel(
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
         if (!imageLimitWriting) { imageLimitJob?.cancel(); imageLimitJob = null }
         pauseLinkPreviewRead()
+        pauseTimeZoneReads()
         mutableState.update { it.copy(access = null, fileLimit = FileLimitPanel(busy = fileLimitWriting), imageLimit = FileLimitPanel(busy = imageLimitWriting)) }
     }
 
@@ -3217,6 +3233,137 @@ class FerryViewModel(
         mutableState.update { it.copy(display = it.display.copy(linkCards = enabled)) }
     }
 
+    fun requestTimeZone() = performTimeZone(null)
+
+    fun saveTimeZone(value: String) {
+        if (FerryTimeZones.supported(value) && value != state.value.timeZonePanel.expected) performTimeZone(value)
+    }
+
+    /** Settings owns a separate confirmed CAS value; changing display through polling never changes that value. */
+    private fun performTimeZone(value: String?) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val snapshot = state.value
+        val panel = snapshot.timeZonePanel
+        if (!active || snapshot.locked || snapshot.currentDevice == null || snapshot.access == null ||
+            timeZoneWriting || panel.busy || value != null && panel.expected == null) return
+        pauseTimeZoneReads()
+        val revision = timeZoneRevision
+        val owner = sessionGeneration
+        val current = generation
+        val writing = value != null
+        timeZoneWriting = writing
+        val pending = TimeZonePanel(expected = panel.expected, busy = true, saving = writing)
+        mutableState.update { it.copy(timeZonePanel = pending) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            fun live() = owner == sessionGeneration && if (writing) timeZoneWriting else
+                revision == timeZoneRevision && current == generation && active && !state.value.locked &&
+                    state.value.access != null && state.value.timeZonePanel === pending
+            try {
+                val stored = if (value == null) service.timeZone(server, credential)
+                    else service.setTimeZone(server, credential, value, checkNotNull(panel.expected))
+                if (!live()) return@launch
+                if (!TimeZoneSetting.validId(stored) || writing && stored != value)
+                    throw FerryProtocolException("The server returned a different time zone.")
+                timeZoneRevision++
+                timeZoneRefreshJob?.cancel(); timeZoneRefreshJob = null
+                nextTimeZoneRead = elapsedMillis() + 15_000L
+                if (writing) timeZoneWriting = false
+                val visible = active && !state.value.locked && state.value.access != null
+                val reopened = visible && state.value.timeZonePanel !== pending
+                mutableState.update { it.copy(serverTimeZone = stored, timeZoneSupported = true, timeZoneRefreshError = null,
+                    timeZonePanel = if (!visible || reopened) TimeZonePanel() else
+                        TimeZonePanel(expected = stored, notice = if (writing) "Server time zone saved." else null)) }
+                if (reopened) requestTimeZone()
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (!live()) return@launch
+                timeZoneRevision++
+                if (isUnauthorized(error)) handle(error, generation, authenticated = true)
+                else {
+                    val unsupported = (error as? FerryApiException)?.status in listOf(404, 405)
+                    val conflict = (error as? FerryApiException)?.let { it.status == 409 && it.code == "time_zone_changed" } == true
+                    val reason = when {
+                        unsupported -> "Update this server to set a default timezone. Devices following the server use UTC until then."
+                        conflict -> "The default timezone changed on another device. Read the current value and review it before saving."
+                        writing -> "Change not confirmed. Read the server timezone before saving again. " + readable(error)
+                        else -> "Could not read the server timezone. " + readable(error)
+                    }
+                    mutableState.update { it.copy(
+                        serverTimeZone = if (unsupported) "UTC" else it.serverTimeZone,
+                        timeZoneSupported = if (unsupported) false else it.timeZoneSupported,
+                        timeZonePanel = if (it.access == null) TimeZonePanel() else TimeZonePanel(error = reason)) }
+                }
+            } finally {
+                if (writing && owner == sessionGeneration) timeZoneWriting = false
+                if (timeZoneJob === currentCoroutineContext()[Job]) timeZoneJob = null
+            }
+        }
+        timeZoneJob = job
+        job.start()
+    }
+
+    private fun pauseTimeZoneReads(clearPanel: Boolean = true) {
+        timeZoneRevision++
+        timeZoneRefreshJob?.cancel(); timeZoneRefreshJob = null
+        if (!timeZoneWriting) { timeZoneJob?.cancel(); timeZoneJob = null }
+        mutableState.update { it.copy(timeZonePanel = if (clearPanel) TimeZonePanel(busy = timeZoneWriting)
+            else it.timeZonePanel.copy(busy = timeZoneWriting, saving = timeZoneWriting)) }
+    }
+
+    private fun beginSessionTimeZoneRead(): Long {
+        if (timeZoneWriting || timeZoneJob?.isActive == true) return -1L
+        timeZoneRevision++
+        timeZoneRefreshJob?.cancel(); timeZoneRefreshJob = null
+        return timeZoneRevision
+    }
+
+    private fun applySessionTimeZone(value: String?, revision: Long) {
+        if (revision != timeZoneRevision || timeZoneWriting || timeZoneJob?.isActive == true) return
+        mutableState.update { it.copy(serverTimeZone = value ?: "UTC", timeZoneSupported = value != null,
+            timeZoneRefreshError = null) }
+        nextTimeZoneRead = 0L
+    }
+
+    /** Foreground-only refresh; a failed read keeps the last confirmed display zone and never interrupts messages. */
+    private fun readTimeZoneIfDue(force: Boolean = false) {
+        val snapshot = state.value
+        if (!active || snapshot.locked || snapshot.currentDevice == null || !force && snapshot.timeZoneSupported != true ||
+            !snapshot.sessionInfoLoaded || timeZoneWriting || timeZoneJob?.isActive == true ||
+            timeZoneRefreshJob != null || !force && elapsedMillis() < nextTimeZoneRead) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val owner = sessionGeneration
+        val revision = ++timeZoneRevision
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val request = currentCoroutineContext()[Job]
+            fun live() = timeZoneRefreshJob === request && owner == sessionGeneration && revision == timeZoneRevision &&
+                active && !state.value.locked && !timeZoneWriting
+            try {
+                nextTimeZoneRead = elapsedMillis() + 15_000L
+                val stored = service.timeZone(server, credential)
+                if (!TimeZoneSetting.validId(stored)) throw FerryProtocolException("Invalid server time zone.")
+                if (live()) mutableState.update { it.copy(serverTimeZone = stored, timeZoneSupported = true,
+                    timeZoneRefreshError = null) }
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (!live()) return@launch
+                val unsupported = (error as? FerryApiException)?.status in listOf(404, 405)
+                mutableState.update { it.copy(
+                    serverTimeZone = if (unsupported) "UTC" else it.serverTimeZone,
+                    timeZoneSupported = if (unsupported) false else it.timeZoneSupported,
+                    timeZoneRefreshError = if (unsupported) "Update this server to set a default timezone. Devices following the server use UTC until then."
+                        else "Could not refresh the server timezone. The last confirmed value is still used.") }
+            } finally {
+                if (timeZoneRefreshJob === request) timeZoneRefreshJob = null
+            }
+        }
+        timeZoneRefreshJob = job
+        job.start()
+    }
+
     fun requestFileLimit() = performFileLimit(null)
 
     fun saveFileLimit(value: Long) {
@@ -3334,6 +3481,7 @@ class FerryViewModel(
                 while (current == generation && active) {
                     try {
                         val previewRevision = linkPreviewRevision
+                        val zoneRevision = beginSessionTimeZoneRead()
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(sessionInfoLoaded = true, features = session.features,
@@ -3341,6 +3489,7 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
+                        applySessionTimeZone(session.timeZone, zoneRevision)
                         loadTimelines()
                         shareProfile()
                         return@launch
@@ -3412,6 +3561,7 @@ class FerryViewModel(
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
         if (!imageLimitWriting) { imageLimitJob?.cancel(); imageLimitJob = null }
         pauseLinkPreviewRead()
+        pauseTimeZoneReads()
         photoRevision++; photoJob?.cancel(); photoJob = null
         if (mutableState.value.preparingFile) cancelPreparation()
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
@@ -4074,7 +4224,13 @@ class FerryViewModel(
             finishPickerIfReady()
             finishCameraIfReady()
             if (mutableState.value.devices != null) refreshDevices()
-            if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews() }
+            if (mutableState.value.access != null) {
+                requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews()
+                val zonePanel = state.value.timeZonePanel
+                // A resumed Settings visit keeps its CAS snapshot and draft. Only an explicit read rebases it.
+                if (zonePanel.expected == null && zonePanel.error == null) requestTimeZone()
+                else readTimeZoneIfDue(force = true)
+            } else readTimeZoneIfDue(force = true)
             if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation)
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
@@ -4101,6 +4257,7 @@ class FerryViewModel(
             finishPaste(false)
             cancelSharedPasswordRemoval()
             pauseLinkPreviewRead()
+            pauseTimeZoneReads(clearPanel = false)
             // Settings can remain underneath the system photo picker; secret fields clear on pause.
             // Ferry does not transfer in the background: the queue stops after the upload in flight.
             stopUploads()
@@ -4199,6 +4356,13 @@ class FerryViewModel(
         linkPreviewWriting = false
         linkPreviewRevision++
         linkPreviewJob?.cancel(); linkPreviewJob = null
+        timeZoneWriting = false
+        timeZoneRevision++
+        timeZoneJob?.cancel(); timeZoneJob = null
+        timeZoneRefreshJob?.cancel(); timeZoneRefreshJob = null
+        nextTimeZoneRead = 0L
+        mutableState.update { it.copy(serverTimeZone = "UTC", timeZoneSupported = null,
+            timeZonePanel = TimeZonePanel(), timeZoneRefreshError = null) }
         mutableState.update { it.copy(linkPreviewPanel = LinkPreviewPanel()) }
         sessionInfoJob?.cancel(); sessionInfoJob = null
         mutableState.update { it.copy(sessionInfoLoaded = false) }
@@ -4272,6 +4436,7 @@ class FerryViewModel(
             while (current == generation) {
                 refreshAgentIfDue()
                 readStorageIfDue()
+                readTimeZoneIfDue()
                 pollWake.tryReceive()
                 if (refresh(current)) yield() else kotlinx.coroutines.withTimeoutOrNull(2_000) { pollWake.receive() }
             }
@@ -4288,6 +4453,7 @@ class FerryViewModel(
                     val credential = token ?: return@launch
                     try {
                         val previewRevision = linkPreviewRevision
+                        val zoneRevision = beginSessionTimeZoneRead()
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         restoreLastTimeline(parsed, credential, session.device.id, current)
@@ -4298,6 +4464,7 @@ class FerryViewModel(
                             features = session.features, statusMessage = null) }
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
+                        applySessionTimeZone(session.timeZone, zoneRevision)
                         shareProfile()
                         refresh(current)
                         startPolling()

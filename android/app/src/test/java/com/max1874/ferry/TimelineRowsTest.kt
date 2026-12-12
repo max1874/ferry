@@ -48,7 +48,7 @@ class TimelineRowsTest {
         assertEquals("15:35", formatTime("2026-11-28T10:05:00Z", ZoneId.of("Asia/Kolkata")))
         assertEquals("23:59", formatTime("2026-11-28T23:59:59.999Z", ZoneId.of("UTC")))
         assertEquals("", formatTime("yesterday", ZoneId.of("UTC")))
-        assertEquals(formatTime("2026-11-28T10:05:00Z", ZoneId.systemDefault()), formatTime("2026-11-28T10:05:00Z"))
+        assertEquals(formatTime("2026-11-28T10:05:00Z", ZoneId.of("UTC")), formatTime("2026-11-28T10:05:00Z"))
     }
 
     @Test fun iconPathsAreParsedOncePerPathList() {

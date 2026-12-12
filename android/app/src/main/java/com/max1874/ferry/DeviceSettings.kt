@@ -75,6 +75,8 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         }
         Text("Interface language: English", style = MaterialTheme.typography.bodySmall)
         AppearancePreview(display)
+        HorizontalDivider()
+        TimeZoneSettings(state, model)
     }
     SettingsGroup("Timeline & sending") {
         SettingsSectionTitle("Timeline content", "This device · All timelines")

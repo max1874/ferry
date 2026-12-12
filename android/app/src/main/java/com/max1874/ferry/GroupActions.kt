@@ -55,7 +55,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                             ExpiryBadge(earliestExpiry(row.members))
                             OriginIcon(first)
                             if (state.display.tags) TagPills(state.tags.union(row.members, state.timelineId))
-                            Text(formatTime(first.createdAt), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(formatTime(first.createdAt, LocalDisplayTimeZone.current), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", style = MaterialTheme.typography.titleSmall)
                     }

@@ -37,10 +37,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.net.URI
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 
 /** The Web Devices page: the address other devices open, and the joined devices. No QR code:
@@ -144,7 +140,7 @@ private fun DeviceRow(device: FerryDevice, mine: Boolean, panel: DevicesPanel, m
                 device.displayName?.let { append(" · $it") }
             }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val presence = presenceText(device.lastSeen, elapsed)
-            Text(if (mine) "This device" else "Connected ${joinedDate(device.createdAt)}" + (presence?.let { " · $it" } ?: ""),
+            Text(if (mine) "This device" else "Connected ${formatDisplayDate(device.createdAt, LocalDisplayTimeZone.current)}" + (presence?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         // The current device is never offered: revoking it would end this session, and the server refuses it.
@@ -178,9 +174,6 @@ internal fun lastSeenText(millis: Long): String {
     }
     return "$count $unit${if (count == 1L) "" else "s"} ago"
 }
-
-private fun joinedDate(createdAt: String): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault()).format(Instant.parse(createdAt))
 
 /** Only on the user's Copy tap. The address carries no password or token. */
 private fun copyAddress(context: Context, address: String): Boolean {
