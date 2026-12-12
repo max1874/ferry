@@ -16,7 +16,7 @@ The editor moves above both control groups when that threshold does not fit. But
 
 **Decided (Xalalau, 2026-12-12)**: only a composer that needs the upper writing row folds into a normal single-row bar while its editor is unfocused. Activating the same editor reveals the existing writing row above the controls. Losing editor focus folds it again. A composer with enough inline writing space keeps its existing layout and content-driven height in both focus states.
 
-The folded editor shows one text line without changing the draft or its multiline input behavior. Focus restores the existing growth and scroll limits; it does not introduce a two-line text minimum. Colors, borders, corners, insets, control sizes and action behavior stay as they are.
+The folded editor shows one text line without changing the draft or its multiline input behavior. Focus restores the existing growth and scroll limits; it does not introduce a two-line text minimum. Colors, borders, corners, insets, control sizes and action behavior stay as they are. Only the inactive preview clips adjacent-line text using the existing line metrics and insets; the complete draft remains in the same editor.
 
 Folding must leave a usable activation target: at least 44 CSS pixels on Web, 48 dp on Android and 44 pt on iOS. These are activation-target minima, not the comfortable writing-space budget. If very narrow space or large text prevents that, keep the existing stacked/wrapped fallback. Do not hide controls, shrink their touch targets or let them overlap the editor to force a single row.
 
