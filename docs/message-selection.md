@@ -22,7 +22,7 @@ The action controls are reachable by touch without long-pressing a selected mess
 
 ## Result contexts
 
-**Requested (Xalalau, 2026-12-12)**: Favorites, Search, tag filters and message-type filters support the same applicable message context actions and **Select messages** on Web, Android and iOS. Right-click, the native touch context gesture and the platform keyboard menu route open actions without entering selection. **More options → Select messages** starts an empty selection in the current results. A message or represented file-group menu can start selection with that original or those members selected. Select messages appears before Delete; destructive actions remain last.
+**Requested (Xalalau, 2026-12-12)**: Favorites, Search, tag filters and message-type filters support the same applicable message context actions and **Select messages** on Web, Android and iOS. Right-click, the native touch context gesture and the platform keyboard menu route open actions without entering selection. The header's **Select messages** action (inside **More options** on Web and Android) starts an empty selection in the current results. A message or represented file-group menu can start selection with that original or those members selected. Select messages appears before Delete; destructive actions remain last.
 
 The current result list owns the action scope, including originals older than the loaded chat. A hidden chat row with the same ID is not a substitute. Results remain newest first; Copy and Forward use creation order, oldest first, regardless of tap order. A group contributes only its represented matching members, including collapsed members. Loading another page does not select new arrivals or add hidden siblings.
 

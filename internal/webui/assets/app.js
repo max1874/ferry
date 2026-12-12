@@ -222,6 +222,8 @@ const favorites = createFavorites({
   rows: rendered, recalled: retracted, messagesElement,
   session: () => localGate.open && currentDevice && authController.signal,
   actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
+  actionRows: id => [...resultLists.values()].map(result => result.rows.get(id)),
+  canAct: row => actionRowIsCurrent(row) && !selectingMessages,
   latest: id => messageData.get(id) || currentEdits.pending(id), searchRow: id => messageSearch.row(id),
   checkOriginals: currentEdits.commit, observeProfiles: followSenderProfiles,
   fetchPage: (before, signal) => readCurrentOriginals((supportsHistory ? '/api/v1/messages?history=favorites&limit=' : '/api/v1/favorites?limit=') + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
@@ -294,6 +296,7 @@ timelineVirtualizer = createTimelineVirtualizer(messagesElement, {
 });
 const searchButton = document.querySelector('#chat-search'), searchPage = document.querySelector('#search-page');
 const messageSearch = createMessageSearch({
+  queryChanged: () => retireResultContext(document.querySelector('#search-results')),
   isActive: () => localGate.open && currentDevice && activeView === 'search' && !searchPage.hidden,
   fetchPage: (params, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams(params), signal),
   hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
@@ -2057,8 +2060,13 @@ recallSelectedButton.addEventListener('click', async () => {
   recallingSelection = false;
   if (!remaining.length && list === messagesElement) resetMessageSelection();
   else if (!remaining.length) recallAttempt = null;
-  setRecallResult('Deleted ' + confirmed + ' of ' + rows.length + '.' +
-    (failed ? ' ' + failed + ' failed.' : '') + (unsent ? ' ' + unsent + ' not sent.' : ''), failed > 0);
+  // A peer's confirmed retraction is also a known deletion. Merely leaving
+  // a result filter is not: keep that outcome separate from successful DELETEs.
+  const deleted = Math.max(confirmed, rows.filter(row => retracted.has(row.message.id)).length);
+  const removed = rows.length - deleted - remaining.length;
+  setRecallResult('Deleted ' + deleted + ' of ' + rows.length + '.' +
+    (failed ? ' ' + failed + ' failed.' : '') + (unsent ? ' ' + unsent + ' not sent.' : '') +
+    (removed > 0 ? ' ' + removed + ' no longer in this view.' : ''), failed > 0);
   renderRecallToolbar();
   if (document.activeElement === document.body) {
     const next = selectingMessages ? remaining.length ? recallSelectedButton : cancelSelectionButton : rendered.size ? chatMenu.button : textInput;

@@ -75,7 +75,9 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   await selector.click(); await page.locator('#timeline-filter-menu [data-value="media"]').click(); await page.keyboard.press('Escape'); await filtered.locator(tile).waitFor();
   const hits = (await (await response).json()).messages;
   assert.deepEqual(hits.map(m=>m.id),[message_id]); assert.ok(!Object.hasOwn(hits[0],'reply_markup'));
-  assert.equal(await filtered.locator('.reply-keyboard, .message-actions, .file-batch').count(),0);
+  assert.equal(await filtered.locator('.reply-keyboard, .file-batch').count(),0);
+  assert.equal(await filtered.locator('.message-actions').count(),1);
+  assert.ok(await filtered.locator('.message-actions').isHidden(), 'Result actions require an explicit context gesture');
   assert.ok(await page.locator('#composer').isHidden());
   await hiddenChoice.evaluate(b=>b.click());
   await filtered.evaluate(el=>{const dt=new DataTransfer(); dt.items.add(new File(['dropped'],'ignored.txt'));

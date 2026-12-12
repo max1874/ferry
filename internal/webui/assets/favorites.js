@@ -1,6 +1,6 @@
 // The live feed, a PUT acknowledgement and a history page have different scopes.
 // Only the opening chat snapshot and the ordered feed own the poll cursor.
-function createFavorites({rows, recalled, messagesElement, put, session, actionScope = session, reveal, fetchPage, latest, searchRow, checkOriginals, observeProfiles = () => {}}) {
+function createFavorites({rows, recalled, messagesElement, put, session, actionScope = session, reveal, fetchPage, latest, searchRow, checkOriginals, observeProfiles = () => {}, actionRows = () => [], canAct = () => true}) {
   const page = document.querySelector('#favorites-page'), list = document.querySelector('#favorites-results');
   const status = document.querySelector('#favorites-status'), more = document.querySelector('#favorites-more');
   const versions = new Map(), pending = new Set(), results = createResultList(list);
@@ -47,9 +47,14 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
     more.textContent = pageError ? 'Retry loading favorites' : 'More favorites';
   }
 
+  function owners(id) {
+    return new Set([rows.get(id), results.rows.get(id), searchRow(id), ...actionRows(id)].filter(Boolean));
+  }
+
   function updateButtons(id) {
     const on = versions.get(id)?.favorite === true;
-    for (const button of new Set([rows.get(id)?.article.querySelector('.favorite-action'), ...document.querySelectorAll('article[data-message-id="' + id + '"] .favorite-action, article[data-message-id="' + id + '"] .favorite-star')])) {
+    const buttons = [...owners(id)].flatMap(row => [row.article.querySelector('.favorite-action'), row.star]);
+    for (const button of new Set(buttons)) {
       if (!button) continue;
       setActionLabel(button, on ? 'Remove from favorites' : 'Add to favorites');
       button.setAttribute('aria-pressed', String(on));
@@ -260,7 +265,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
   async function toggle(row, button) {
     const signal = session(), {id} = row.message;
     const current = () => signal && !signal.aborted && session() === signal && supported && !recalled.has(id) &&
-      actionRowIsCurrent(row) && !selectingMessages;
+      owners(id).has(row) && canAct(row);
     if (!current() || button.disabled) return;
     const before = versions.get(id), favorite = !before?.favorite;
     if (!favorite) {
