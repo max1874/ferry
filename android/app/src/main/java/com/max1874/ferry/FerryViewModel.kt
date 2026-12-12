@@ -3285,7 +3285,7 @@ class FerryViewModel(
                     val unsupported = (error as? FerryApiException)?.status in listOf(404, 405)
                     val conflict = (error as? FerryApiException)?.let { it.status == 409 && it.code == "time_zone_changed" } == true
                     val reason = when {
-                        unsupported -> "Update this server to set a default timezone. UTC is used until then."
+                        unsupported -> "Update this server to set a default timezone. Devices following the server use UTC until then."
                         conflict -> "The default timezone changed on another device. Read the current value and review it before saving."
                         writing -> "Change not confirmed. Read the server timezone before saving again. " + readable(error)
                         else -> "Could not read the server timezone. " + readable(error)
@@ -3354,7 +3354,7 @@ class FerryViewModel(
                 mutableState.update { it.copy(
                     serverTimeZone = if (unsupported) "UTC" else it.serverTimeZone,
                     timeZoneSupported = if (unsupported) false else it.timeZoneSupported,
-                    timeZoneRefreshError = if (unsupported) "Update this server to set a default timezone. UTC is used until then."
+                    timeZoneRefreshError = if (unsupported) "Update this server to set a default timezone. Devices following the server use UTC until then."
                         else "Could not refresh the server timezone. The last confirmed value is still used.") }
             } finally {
                 if (timeZoneRefreshJob === request) timeZoneRefreshJob = null

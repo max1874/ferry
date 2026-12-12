@@ -54,7 +54,7 @@ internal fun TimeZoneSettings(state: FerryUiState, model: FerryViewModel) {
         else {
             if (panel.busy) Text(if (panel.saving) "Saving server timezone…" else "Checking server…", style = MaterialTheme.typography.bodySmall)
             if (state.timeZoneSupported == false)
-                Text("This server does not support time zone settings yet. Update it to set a default timezone. UTC is used until then.",
+                Text("This server does not support time zone settings yet. Update it to set a default timezone. Devices following the server use UTC until then.",
                     style = MaterialTheme.typography.bodySmall)
             if (panel.expected != null && (state.serverTimeZone != panel.expected || draft != null && draft != panel.expected)) {
                 Text("Current server timezone: " + FerryTimeZones.label(state.serverTimeZone), style = MaterialTheme.typography.bodySmall)
