@@ -213,6 +213,8 @@ test('only a narrow writing row folds at rest and reveals the unchanged editor o
     'The resting narrow composer shares one row with its controls');
   assert.ok(folded.usableWidth >= 44 && folded.usableWidth < Math.max(200, 12 * folded.fontSize),
     'The short field remains an activation target, without claiming enough room for writing');
+  assert.equal(await input.evaluate(element => element.scrollHeight <= element.clientHeight), true,
+    'The empty hint must remain on one line in the resting narrow field');
   await input.evaluate(element => { window.foldedComposerEditor = element; });
   await input.click();
   assertStacked(await geometry(page));
