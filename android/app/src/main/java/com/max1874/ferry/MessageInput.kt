@@ -3,6 +3,7 @@ package com.max1874.ferry
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Canvas
 import android.os.Build
 import android.text.InputType
 import android.view.KeyEvent
@@ -46,6 +47,26 @@ private class Lease(private var payload: ContentInfoCompat?) : Closeable {
 /** A real editor: its context menu, accessibility/IME paste action and hardware Paste shortcut
  * share one explicit command. Normal edits/IME commits never get classified as paste by size. */
 private class PasteEditor(context: Context, val model: FerryViewModel) : EditText(context) {
+    var collapsedPreview = false
+        set(value) {
+            if (field != value) { field = value; invalidate() }
+        }
+
+    // Native scrolling can reveal adjacent-line ink even with maxLines=1. Mask only the resting preview.
+    override fun onDraw(canvas: Canvas) {
+        val textLayout = layout
+        if (!collapsedPreview || text.isEmpty() || textLayout == null) {
+            super.onDraw(canvas)
+            return
+        }
+        val line = textLayout.getLineForOffset(selectionEnd.coerceIn(0, length()))
+        val saved = canvas.save()
+        canvas.clipRect(scrollX + compoundPaddingLeft, totalPaddingTop + textLayout.getLineTop(line),
+            scrollX + width - compoundPaddingRight, totalPaddingTop + textLayout.getLineBottom(line))
+        super.onDraw(canvas)
+        canvas.restoreToCount(saved)
+    }
+
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         maxLines = 5; minLines = 1; hint = "Send to other devices"; isSaveEnabled = false
@@ -116,6 +137,7 @@ internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: 
         metrics(it.textSize, it.totalPaddingLeft + it.totalPaddingRight)
         // Keep the resting hint on one native row; maxLines alone does not constrain a wrapped hint.
         // Horizontal layout and the viewport limit do not change multiline input, text or selection.
+        it.collapsedPreview = collapsed
         it.setHorizontallyScrolling(collapsed)
         val visibleLines = if (collapsed) 1 else 5
         if (it.maxLines != visibleLines) it.maxLines = visibleLines
