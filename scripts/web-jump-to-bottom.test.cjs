@@ -304,6 +304,9 @@ for (const touch of [false, true]) test(`Own send follows only from the newest m
     await press(send);
     await page.waitForFunction(old => document.querySelector('#text').value === '' && document.scrollingElement.scrollHeight <= old + 1, rest);
     assert.ok(await gap() <= 48, 'The cleared draft must leave this reader inside the end zone');
+    // Reopening the compact editor while the read is still pending must keep
+    // the older reading position sampled before the previous draft shrank.
+    await field.focus();
   } finally { await rowsArrive(); }
   await sent('Away with a tall draft').waitFor({state:'attached'});
   await kept('A confirmed send after an interrupted timeline read');

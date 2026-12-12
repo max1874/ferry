@@ -24,6 +24,8 @@ Folding must leave a usable activation target: at least 44 CSS pixels on Web, 48
 
 Changing available width only changes placement. It must not create a second editor, replace the current native text view, clear the draft, move the selection, dismiss the keyboard or cancel an active input-method composition. The same rule applies while showing or hiding an expiry control and while changing text size.
 
+Composer size changes also preserve the current reading position and follow-newest decision, including a confirmed send still waiting for a fresh timeline read.
+
 The queue, reply context, voice capture and explicit Send retain their existing behavior. Rearranging the composer never submits a draft or reads the clipboard.
 
 ## Acceptance

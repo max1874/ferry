@@ -3513,7 +3513,7 @@ window.addEventListener("resize", updateJumpToBottom);
 function updateComposerClearance(preserveEndZone = false) {
   const root = document.documentElement;
   const oldHeight = root.scrollHeight;
-  const atEnd = preserveEndZone ? nearChatBottom() : nearChatBottom(1);
+  const atEnd = preserveEndZone ? followsNewest() : nearChatBottom(1);
   conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
   if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
 }
