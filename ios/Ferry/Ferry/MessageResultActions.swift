@@ -98,7 +98,8 @@ struct MessageResultPresentation: ViewModifier {
                 if !selection.isBusy {
                     ToolbarItem(placement: .topBarTrailing) { SelectionActionsMenu(model: model) }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(selection.attempted == 0 ? "Delete \(selection.ids.count)" : "Retry \(selection.ids.count)", role: .destructive) {
+                        // A result selection outlives a fully confirmed batch; with nothing left it is a new Delete.
+                        Button(selection.attempted == 0 || selection.ids.isEmpty ? "Delete \(selection.ids.count)" : "Retry \(selection.ids.count)", role: .destructive) {
                             deletion = model.recallReview()
                         }
                         .disabled(selection.ids.isEmpty).accessibilityIdentifier("recall-selected")

@@ -947,7 +947,10 @@ function selectView(view) {
     for (const request of imageRequests.values()) request.abort();
   }
   if (!localGate.open) return;
-  if (view !== activeView) { invalidateConfirmation(); resetMessageSelection(); batches.clearActions(); }
+  if (view !== activeView) {
+    const chatBatch = recallingSelection && recallAttempt?.list === messagesElement;
+    invalidateConfirmation(); if (!chatBatch) resetMessageSelection(); batches.clearActions();
+  }
   if (view !== "timeline") { closeEditor(); pager.leave(); resetTimelineFilter(); restoreChatPosition = null; }
   activeView = view;
   const connected = Boolean(currentDevice);
@@ -2015,9 +2018,12 @@ recallSelectedButton.addEventListener('click', async () => {
   if (!selectingMessages || recallingSelection || selectionActions.busy || forwarding.opened) return;
   const rows = selectedMessageRows();
   if (!rows.length) return;
-  const visit = confirmationVisit, generation = authGeneration, list = activeMessageContainer();
-  const liveVisit = () => visit === confirmationVisit && generation === authGeneration && localGate.open &&
-    !authController.signal.aborted && selectingMessages && activeMessageContainer() === list;
+  const visit = confirmationVisit, generation = authGeneration, list = activeMessageContainer(), chat = list === messagesElement;
+  // A chat batch outlives a view change (message-recall.md: opening Devices keeps a running batch);
+  // a result batch belongs to its result view and ends with it.
+  const liveVisit = () => generation === authGeneration && localGate.open && !authController.signal.aborted && selectingMessages &&
+    (chat || visit === confirmationVisit && activeMessageContainer() === list);
+  const listed = row => chat ? rendered.get(row.message.id) === row && !retracted.has(row.message.id) : actionRowIsCurrent(row);
   const isCurrent = () => confirmationIsCurrent(visit, generation) && liveVisit() && !recallingSelection && !selectionActions.busy && !forwarding.opened &&
     selectedMessageRows().length === rows.length && rows.every(row => actionRowIsCurrent(row) && row.article.querySelector('.recall-choice').checked);
   const scope = rows.length + ' selected ' + (rows.length === 1 ? 'message' : 'messages');
@@ -2026,7 +2032,7 @@ recallSelectedButton.addEventListener('click', async () => {
     message: 'Delete ' + scope + ' from all devices? Copies, downloads and backups outside Ferry will remain.',
     action: 'Delete selected', returnFocus: recallSelectedButton, isCurrent,
   }) !== true || !isCurrent()) return;
-  const attempt = recallAttempt = {stopping:false};
+  const attempt = recallAttempt = {stopping:false, list};
   recallingSelection = true;
   const requested = new Set();
   let confirmed = 0;
@@ -2036,7 +2042,7 @@ recallSelectedButton.addEventListener('click', async () => {
   for (const row of rows) {
     if (!liveVisit() || recallAttempt !== attempt) return;
     if (attempt.stopping || document.hidden) break;
-    if (!actionRowIsCurrent(row)) continue;
+    if (!listed(row)) continue;
     const id = row.message.id;
     requested.add(id);
     try {
@@ -2045,7 +2051,7 @@ recallSelectedButton.addEventListener('click', async () => {
       confirmed++;
     } catch (error) {
       if (!liveVisit() || recallAttempt !== attempt) return;
-      if (actionRowIsCurrent(row)) {
+      if (listed(row)) {
         const failure = row.article.querySelector('.recall-failure') || document.createElement('span');
         failure.className = 'recall-failure'; failure.setAttribute('role', 'status');
         failure.textContent = 'Delete failed: ' + error.message;
@@ -2054,7 +2060,7 @@ recallSelectedButton.addEventListener('click', async () => {
     }
   }
   if (!liveVisit() || recallAttempt !== attempt) return;
-  const remaining = rows.filter(actionRowIsCurrent);
+  const remaining = rows.filter(listed);
   const failed = remaining.filter(row => requested.has(row.message.id)).length;
   const unsent = remaining.length - failed;
   recallingSelection = false;
@@ -2068,7 +2074,7 @@ recallSelectedButton.addEventListener('click', async () => {
     (failed ? ' ' + failed + ' failed.' : '') + (unsent ? ' ' + unsent + ' not sent.' : '') +
     (removed > 0 ? ' ' + removed + ' no longer in this view.' : ''), failed > 0);
   renderRecallToolbar();
-  if (document.activeElement === document.body) {
+  if (activeMessageContainer() === list && document.activeElement === document.body) {
     const next = selectingMessages ? remaining.length ? recallSelectedButton : cancelSelectionButton : rendered.size ? chatMenu.button : textInput;
     next.focus({preventScroll:true});
   }
