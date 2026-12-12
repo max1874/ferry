@@ -90,6 +90,7 @@ struct SettingsView: View {
                     }.font(prefs.textSize.font)
                 }.padding(.vertical, 6)
             } header: { SettingsSectionHeader(title: "Appearance", scope: "This device") }
+            TimeDisplaySettings(model: model)
             Section {
                 Toggle("Group files sent together", isOn: prefs.$groupFiles)
                 Toggle("YouTube video previews", isOn: prefs.$autoYouTubeThumbnails).disabled(!model.linkPreviews)

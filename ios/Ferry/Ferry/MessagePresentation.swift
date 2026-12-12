@@ -83,9 +83,12 @@ struct MessageMetadata: View {
 struct MessageTime: View {
     let message: MessagePayload
     var includeDate = false
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
+
     var body: some View {
-        let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
-        Text(date?.formatted(date: includeDate ? .abbreviated : .omitted, time: .shortened) ?? message.createdAt)
+        Text(verbatim: TimeDisplay.text(message.createdAt, in: timeZone, locale: locale,
+                                       date: includeDate ? .abbreviated : .omitted))
     }
 }
 

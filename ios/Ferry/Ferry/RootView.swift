@@ -31,6 +31,8 @@ struct RootView: View {
             ChangeServerView(model: model)
         }
         .task { await model.start() }
+        .environment(\.timeZone, TimeDisplay.effective(server: model.serverTimeZone.identifier,
+                                                      custom: prefs.customTimeZone, device: prefs.deviceTimeZone))
     }
 }
 
