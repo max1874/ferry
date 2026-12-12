@@ -654,7 +654,7 @@ struct TimelineView: View {
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
                 ComposerLayout(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
-                               + 2 * MessageInput.horizontalInset) {
+                               + 2 * MessageInput.horizontalInset, isFocused: composerFocused) {
                     HStack(alignment: .bottom, spacing: 10) {
                         attachMenu
                         if prefs.expiringMessages && !model.plainFeed {
