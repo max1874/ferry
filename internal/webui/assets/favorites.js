@@ -49,7 +49,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
 
   function updateButtons(id) {
     const on = versions.get(id)?.favorite === true;
-    for (const button of [rows.get(id)?.article.querySelector('.favorite-action'), results.rows.get(id)?.star, searchRow(id)?.star]) {
+    for (const button of new Set([rows.get(id)?.article.querySelector('.favorite-action'), ...document.querySelectorAll('article[data-message-id="' + id + '"] .favorite-action, article[data-message-id="' + id + '"] .favorite-star')])) {
       if (!button) continue;
       setActionLabel(button, on ? 'Remove from favorites' : 'Add to favorites');
       button.setAttribute('aria-pressed', String(on));
@@ -199,6 +199,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
   }
 
   function viewChanged() {
+    if (Boolean(visit) === (!page.hidden && Boolean(session()))) return;
     resetScroll(); visit?.abort(); jump?.abort(); visit = jump = null; jumpError = ''; reading = false;
     results.clear();
     if (page.hidden || !session()) return;
@@ -259,7 +260,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
   async function toggle(row, button) {
     const signal = session(), {id} = row.message;
     const current = () => signal && !signal.aborted && session() === signal && supported && !recalled.has(id) &&
-      (rows.get(id) === row || results.rows.get(id) === row || searchRow(id) === row);
+      actionRowIsCurrent(row) && !selectingMessages;
     if (!current() || button.disabled) return;
     const before = versions.get(id), favorite = !before?.favorite;
     if (!favorite) {
@@ -305,6 +306,6 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
   }
   return {query: () => supported === false ? '' : `&after_favorite=${cursor}`, viewChanged, readPage, seedHistory, seedSearch,
     has: id => results.rows.has(id), addStar, toggle, updateRow, forget, failed, reset,
-    set, version: id => versions.get(id), get supported() { return supported === true; },
+    set, refreshButtons: updateButtons, version: id => versions.get(id), get supported() { return supported === true; },
     get shown() { return supported === true && preferences['show-favorites'] !== false; }, preferenceChanged: results.preferenceChanged};
 }

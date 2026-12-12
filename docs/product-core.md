@@ -192,3 +192,5 @@ First ask: **does it let the user ferry text or files between devices they contr
 - Reduces sending steps, improves transfer reliability or makes history easier to find again: prioritise.
 - Mainly serves social chat, content creation or cloud-drive management: not by default.
 - Requires giving up self-hosting, data control or clear authorisation: reject, unless the user redefines the product core.
+
+- **Requested (Xalalau, 2026-12-12)**: Favorites, Search, tag filters and message-type filters support applicable right-click/native context actions and Select messages on Web, Android and iOS. Selection belongs to current result originals, including unloaded history; it never imports hidden chat copies or nonmatching group members. Bulk Copy/Forward preserve conversation order, result-removing acknowledgements stay counted, and query/filter/view/session changes retire decisions and selection ([Result contexts](message-selection.md#result-contexts)).

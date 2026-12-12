@@ -57,7 +57,7 @@ function fileBatchLayout(timeline, grouping, {
     const checked = selectingMessages ? group.view.line.querySelectorAll('.recall-choice:checked').length : 0;
     choice.checked = checked === total;
     choice.indeterminate = checked > 0 && checked < total;
-    choice.disabled = recallingSelection;
+    choice.disabled = recallingSelection || selectionActions.busy || forwarding.opened;
     choice.setAttribute('aria-label', `Select all ${total} files in this group`);
   }
   function createView(group) {
@@ -77,7 +77,8 @@ function fileBatchLayout(timeline, grouping, {
       choice = document.createElement('input');
       choice.type = 'checkbox'; choice.className = 'batch-choice';
       choice.addEventListener('change', () => {
-        if (!selectingMessages || recallingSelection || !timeline.contains(line)) return;
+        if (!selectingMessages || recallingSelection || selectionActions.busy || forwarding.opened ||
+            activeMessageContainer() !== timeline || !timeline.contains(line)) return;
         for (const {article} of group.rows) {
           article.querySelector('.recall-choice').checked = choice.checked;
           article.querySelector('.recall-failure')?.remove();

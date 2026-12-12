@@ -84,6 +84,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     });
   }
 
+  form.addEventListener('input', () => retireResultContext(list));
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!isActive()) return;

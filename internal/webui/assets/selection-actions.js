@@ -149,8 +149,8 @@ function createSelectionActions({context, selectedRows, live, favorites, tags, f
           await FerryTransfer.bounded(attempt.controller.signal,
             signal => favorites.set(item.id, desired, item.before, owner.session, signal));
           if (!current(owner) || operation !== attempt) return;
-          if (!live(item.row)) { remaining.delete(item.id); continue; }
-          // A valid ACK confirms this attempt even if a newer peer change won the live state.
+          // A valid ACK confirms this attempt even when unstar removed its result,
+          // or a newer peer change won the live state.
           remaining.delete(item.id); confirmed++;
         } catch (error) {
           if (!current(owner) || operation !== attempt) return;

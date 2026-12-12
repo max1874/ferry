@@ -18,6 +18,8 @@ On Web, right-click or long-press a message to open its menu; with the message f
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
 
+Favorites, Search, tag filters and type filters offer these menus and **Select messages** directly in their current results, including older originals outside the loaded chat. More starts selection; a message or file-group menu can preselect its represented members. Copy and Forward use conversation order. Removing favorites, tags or messages reconciles the visible selection. Changing its query, filter, view or session retires decisions. Reply explicitly opens the original composer; Web Edit opens its existing editor. See [Selected message actions](message-selection.md#result-contexts) for scope and retry rules.
+
 ## Forward to another timeline
 
 When more than one timeline is active, an eligible message's menu or **Select messages** offers **Forward**. Choose another active timeline and confirm **Forward** to copy text, files, photos or a mixed selection in conversation order. The picker shows destination timelines without a message preview. The original, current timeline and unsent drafts stay in place. File copies keep their original bytes, name and MIME type and remain available after the source is deleted. Quoted originals, tags and favorites are not copied. File forwarding requires an updated server with forwarding support; older servers retain text forwarding.
@@ -219,7 +221,7 @@ Native Tags, search results and the playback bar share the same current timeline
 
 ## Native navigation menu
 
-The native navigation menu keeps the profile and storage summary at the top, followed by the current shared timeline and its management controls. Its destinations follow the same order: Tags, Export chat, Devices, Settings and Change server. The chat bar owns Clear history and selection actions. Its More menu stays hidden while filtering, so a filtered result does not expose actions meant for the complete timeline.
+The native navigation menu keeps the profile and storage summary at the top, followed by the current shared timeline and its management controls. Its destinations follow the same order: Tags, Export chat, Devices, Settings and Change server. The chat bar owns Clear history and selection actions. While filtering, More offers Select messages for the current results; Clear history and other whole-timeline controls remain hidden. Favorites and Search use the same result-selection actions in their own headers.
 
 ## Native media controls
 

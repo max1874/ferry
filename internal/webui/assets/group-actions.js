@@ -152,6 +152,7 @@ function createGroupActions(list, {
     if (favorites.shown) button(allStarred ? 'Unfavorite group' : 'Favorite group', ACTION_ICON_PATHS.favorite,
       () => change(allStarred ? 'unfavorite' : 'favorite', items));
     if (messageTags.shown) popup.append(messageTags.menuItem(() => items.filter(live), () => current() && !busy && list.contains(line)));
+    button('Select messages', ACTION_ICON_PATHS.copied, () => beginMessageSelection(rows));
     button('Delete group', ACTION_ICON_PATHS.recall, () => change('delete', items));
     return popup;
   }
