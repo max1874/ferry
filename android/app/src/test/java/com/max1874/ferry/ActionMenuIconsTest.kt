@@ -2,11 +2,15 @@ package com.max1874.ferry
 
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -14,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +29,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,10 +65,10 @@ class ActionMenuIconsTest {
     )
 
     /** Action admission needs the same connected session and visible originals as the rendered row. */
-    private fun connected(rows: List<FerryMessage>): FerryUiState {
+    private fun connected(rows: List<FerryMessage>, features: ServerFeatures = ServerFeatures()): FerryUiState {
         val device = FerryDevice("d".repeat(32), "Pixel", DeviceKind.ANDROID, "2026-12-06T13:17:00Z")
         peer.joinResult = { AccessClaim(device, "synthetic-test-token") }
-        peer.sessionInfoResult = { SessionInfo(device) }
+        peer.sessionInfoResult = { SessionInfo(device, features = features) }
         peer.historyResult = { _, _ -> HistoryPage(SearchPage(rows, 0), rows.maxOf { it.sequence }, 0, 0, 0, 0, "initial") }
         peer.tagsResult = { TagCatalog("initial", emptyList()) }
         peer.taggedFeedResult = { after, retract, edit, favorite, tag -> MessagesPage(emptyList(), after,
@@ -140,6 +146,67 @@ class ActionMenuIconsTest {
         }
         compose.onNodeWithText("2 files").performTouchInput { longClick() }
         assertActionIcons("Save group", "Favorite group", "Tags", "Select messages", "Delete group")
+    }
+
+    @Test fun aPartialFavoriteGroupOmitsWholeGroupReplyButKeepsIndividualReply() = partialGroupReply(favorites = true)
+
+    @Test fun aPartialSearchGroupOmitsWholeGroupReplyButKeepsIndividualReply() = partialGroupReply(favorites = false)
+
+    private fun partialGroupReply(favorites: Boolean) {
+        val batch = "e".repeat(32)
+        val files = (1..3).map {
+            FerryMessage.File(it.toString().padStart(32, '0'), it.toLong(), "Pixel", DeviceKind.ANDROID,
+                "2026-12-06T13:17:00Z", FerryFile(if (it < 3) "document-$it.txt" else "other.txt", "text/plain", 10, "/file-$it"), batchId = batch)
+        }
+        val shown = files.take(2).reversed()
+        connected(files, ServerFeatures(search = true, replies = true, replyGroups = true))
+        val stars = shown.mapIndexed { index, row -> FavoriteChange(row.id, true, index + 1L) }
+        peer.historyResult = { kind, _ -> HistoryPage(SearchPage(if (kind == History.FAVORITES) shown else files, 0,
+            if (kind == History.FAVORITES) stars else emptyList()), 3, 0, 0, 2, 0, "initial") }
+        peer.searchResult = { _, _ -> SearchPage(shown, 0) }
+        peer.messagesResult = { after, retract -> MessagesPage(files.filter { it.sequence > after }, 3, nextRetractionCursor = retract) }
+        model.updateDraft("Keep this draft")
+        if (favorites) model.openFavorites()
+        else { model.openSearch(); model.updateSearch(SearchQuery("document")); model.search() }
+        scheduler.runCurrent()
+        assertEquals(shown, model.state.value.visibleActionMessages)
+        compose.setContent {
+            val state by model.state.collectAsState()
+            FerryTheme {
+                when {
+                    state.viewingFavorites -> FavoritesScreen(state, model, save = { _, _ -> })
+                    state.search != null -> SearchDialog(checkNotNull(state.search), state, model, save = { _, _ -> })
+                    else -> BatchBubble(TimelineEntry.Batch(batch, files), state, model, save = { _, _ -> })
+                }
+            }
+        }
+        fun menu(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(isPopup()))
+        compose.onNodeWithText("2 files").performScrollTo().performTouchInput { longClick() }
+        menu("Reply").assertDoesNotExist()
+        menu("Select messages").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(shown.map { it.id }.toSet(), model.state.value.bulkRecall!!.selectedIds)
+            assertNull(model.state.value.reply)
+            model.cancelBulkRecall()
+        }
+        compose.onNodeWithText(files.first().file.name).performScrollTo().performTouchInput { longClick() }
+        menu("Reply").assertIsDisplayed().performClick()
+        compose.runOnIdle { scheduler.runCurrent() }
+        compose.runOnIdle {
+            assertFalse(model.state.value.viewingFavorites)
+            assertNull(model.state.value.search)
+            assertEquals(files.first().id, model.state.value.reply!!.id)
+            assertEquals(0, model.state.value.reply!!.group)
+            assertEquals("Keep this draft", model.state.value.draft)
+            model.cancelReply()
+        }
+        compose.onNodeWithText("3 files").performTouchInput { longClick() }
+        menu("Reply").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(files.first().id, model.state.value.reply!!.id)
+            assertEquals(3, model.state.value.reply!!.group)
+            assertEquals("Keep this draft", model.state.value.draft)
+        }
     }
 
     @Test fun timelineActionsKeepIconsEvenWhenAnActionIsDisabled() {

@@ -788,6 +788,9 @@ class FerryViewModel(
 
     /** A group's Reply: its first file stands for the whole send, on a server that accepts reply_to_group. */
     fun canReplyGroup(members: List<FerryMessage.File>): Boolean {
+        // reply_to_group resolves the whole server batch, never just a filtered subset.
+        // Results keep each member's individual Reply; only chat offers the whole-send action.
+        if (state.value.messageActionContext.surface != PreviewSurface.Timeline) return false
         val target = groupReplyTarget(members) ?: return false
         return state.value.features.replyGroups && canReply(target)
     }
