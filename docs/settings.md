@@ -51,7 +51,7 @@ Acceptance: save from one client and read the same value from another; race two 
 
 The palette, role correspondence and component reuse rules live in the canonical [design system](design-system.md); this section defines the preference and behavior boundary.
 
-**Decided (Xalalau, 2026-12-10)**: Web, Android and iOS distinguish navigation, the main canvas, panels, fields and overlays through a common tonal hierarchy. Light uses a soft neutral canvas with brighter content surfaces; Dark uses charcoal levels with visible panels and controls. This is a presentation change across the app, including Settings, history views, export, editors and management sheets, rather than a separate appearance mode.
+**Decided (Max, 2026-12-12)**: Web, Android and iOS distinguish navigation, the main canvas, panels, fields and overlays through a common tonal hierarchy. Light uses a soft neutral canvas with brighter content surfaces; Dark uses charcoal levels with visible panels and controls. iOS uses the system grouped backgrounds for these surfaces instead, with a black canvas in Dark. This is a presentation change across the app, including Settings, history views, export, editors and management sheets, rather than a separate appearance mode.
 
 Native controls retain their platform conventions and materials. Ferry keeps its existing action identity, intentional dark image viewers, white QR backing and semantic tag, playback and status colors. Text, interactive outlines and focus indicators must remain readable on the actual composite background, including hover and selected states. Color is not a replacement for a control's label or state indicator. The palette does not recolor attachment pixels.
 

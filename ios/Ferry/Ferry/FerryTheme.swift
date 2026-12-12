@@ -2,17 +2,17 @@ import SwiftUI
 import UIKit
 
 /// Palette contract and update checks: docs/design-system.md (repository root).
-/// App-owned surfaces share a neutral hierarchy in either appearance. Native controls and Liquid Glass
-/// keep their system rendering; media viewers, QR codes, tag hues and the playback bar keep their own colors.
+/// Surfaces are the system's grouped backgrounds (Decided, Max, 2026-12-12), so iOS keeps its own
+/// appearance, Increase Contrast and Liquid Glass compositing. Native controls keep their system colors;
+/// only app-owned roles below are explicit. Media viewers, QR codes, tag hues and the playback bar keep their own colors.
 enum FerryTheme {
     static let accent = Color("AccentColor")
-    static let canvasUIColor = adaptive(0xF5F5F7, 0x18191C)
+    static let canvasUIColor = UIColor.systemGroupedBackground
     static let secondaryUIColor = adaptive(0x535B67, 0xB8BDC7, increasedLight: 0x394455, increasedDark: 0xE0E7F1)
     static let canvas = Color(uiColor: canvasUIColor)
-    static let navigation = color(0xEBECEF, 0x131416)
-    static let panel = color(0xFFFFFF, 0x222428)
-    static let inset = color(0xF8F8FA, 0x1D1F23)
-    static let input = color(0xFFFFFF, 0x151619)
+    static let panel = Color(uiColor: .secondarySystemGroupedBackground)
+    static let inset = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let input = panel
     static let outgoing = color(0xE9EDF5, 0x292E39)
     static let selected = color(0xCDD7E8, 0x363B49)
     static let divider = color(0xDFE1E5, 0x36383D)
@@ -48,10 +48,9 @@ enum FerryTheme {
 
 extension View {
     /// A local container background, never a process-wide UIKit appearance override. Navigation bars
-    /// retain the system's automatic visibility and glass controls.
-    func ferryScreen(_ background: Color = FerryTheme.canvas) -> some View {
-        self.background(background.ignoresSafeArea())
-            .toolbarBackground(FerryTheme.navigation, for: .navigationBar)
+    /// keep the system's scroll-edge glass.
+    func ferryScreen() -> some View {
+        background(FerryTheme.canvas.ignoresSafeArea())
     }
 
     /// Apply inside a Form/List, so the native rows and section structure remain in charge of layout.
@@ -59,9 +58,10 @@ extension View {
         listRowBackground(FerryTheme.panel).listRowSeparatorTint(FerryTheme.divider)
     }
 
-    /// Filled primary actions share a readable label; each call site keeps its native size and state.
+    /// Filled primary actions carry the accent and a readable label; each call site keeps its native
+    /// size and state. The tint is local so switches and menu-picker values keep their system colors.
     func ferryProminentAction() -> some View {
-        buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent)
+        buttonStyle(.glassProminent).tint(FerryTheme.accent).foregroundStyle(FerryTheme.onAccent)
     }
 
     /// The composer is one editing surface. Its existing focus binding highlights the outer glass;
@@ -98,13 +98,13 @@ struct FerryForm<Content: View>: View {
     }
 }
 
-/// Navigation uses the same row treatment against a quieter chrome surface.
+/// Navigation uses the same row treatment as Forms.
 struct FerryNavigationList<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         List { content().ferryRows() }
             .scrollContentBackground(.hidden)
-            .ferryScreen(FerryTheme.navigation)
+            .ferryScreen()
     }
 }

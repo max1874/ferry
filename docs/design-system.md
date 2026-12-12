@@ -2,11 +2,11 @@
 
 > English | [简体中文](design-system.zh-Hans.md)
 
-**Decided (Xalalau, 2026-12-10)**: this is the canonical reference for Ferry's visual hierarchy, palette and component construction across Web, Android and iOS. Read it before changing UI. It complements the [product core](product-core.md), [Settings contract](settings.md), [contribution guide](../CONTRIBUTING.md) and [repository rules](../AGENTS.md).
+**Decided (Max, 2026-12-12)**: this is the canonical reference for Ferry's visual hierarchy, palette and component construction across Web, Android and iOS. Read it before changing UI. It complements the [product core](product-core.md), [Settings contract](settings.md), [contribution guide](../CONTRIBUTING.md) and [repository rules](../AGENTS.md).
 
 The shared goal is a legible LAN sharing workspace: navigation, content, cards, editing and transient actions should be distinguishable without introducing a new layout or identity. Light uses a soft canvas and brighter panels. Dark uses several charcoal levels. Common semantic roles connect the clients; native controls, text scaling and platform behavior remain native.
 
-**Decided (Xalalau, 2026-12-11)**: retain this hierarchy with a darker, more neutral charcoal palette, restrained cool accents and quieter borders in both appearances. Microsoft Teams informs the balance between surfaces and emphasis; Ferry keeps its own colors, layout and identity. Selected navigation uses a clearly filled row without a colored leading strip. A composer has one outer surface and focus boundary, never a second framed text box inside it.
+**Decided (Max, 2026-12-12)**: retain this hierarchy with a darker, more neutral charcoal palette, restrained cool accents and quieter borders in both appearances. Microsoft Teams informs the balance between surfaces and emphasis; Ferry keeps its own colors, layout and identity. Selected navigation uses a clearly filled row without a colored leading strip. A composer has one outer surface and focus boundary, never a second framed text box inside it. iOS keeps the system grouped backgrounds (a black canvas in Dark) and the system colors of switches and menu-picker values; the accent marks actions, links and selection.
 
 ## Source of truth
 
@@ -22,7 +22,7 @@ Web deliberately retains an explicit CSS system-dark fallback for a missing boot
 
 ## Palette and role correspondence
 
-The shared rows describe opaque app-owned surfaces. iOS native menus and hover behavior do not receive fabricated app colors; its cyan accent is a deliberate platform variant. Most iOS body labels retain native `primary` styling; `primaryText` is the explicit role for app-owned text that needs it.
+The shared rows describe opaque app-owned surfaces. iOS native menus and hover behavior do not receive fabricated app colors; its canvas, panels, inset panels and fields are the system grouped backgrounds rather than these values, and its cyan accent is a deliberate platform variant. Most iOS body labels retain native `primary` styling; `primaryText` is the explicit role for app-owned text that needs it.
 
 <!-- theme-palette:start -->
 
@@ -30,11 +30,11 @@ This region is generated from production definitions. Update it with the command
 
 | Role | Use | Light | Dark | Web | Android | iOS |
 | --- | --- | --- | --- | --- | --- | --- |
-| Main canvas | Page content behind cards | `#F5F5F7` | `#18191C` | `--base` | `canvas` | `canvasUIColor` |
-| Navigation | Sidebar, app chrome | `#EBECEF` | `#131416` | `--navigation` | `navigation` | `navigation` |
-| Panel | Cards and incoming messages | `#FFFFFF` | `#222428` | `--raised` | `panel` | `panel` |
-| Inset panel | Nested content and code/quote blocks | `#F8F8FA` | `#1D1F23` | `--soft` | `inset` | `inset` |
-| Input | App-owned text fields | `#FFFFFF` | `#151619` | `--field` | `input` | `input` |
+| Main canvas | Page content behind cards | `#F5F5F7` | `#18191C` | `--base` | `canvas` | Native / see below |
+| Navigation | Sidebar, app chrome | `#EBECEF` | `#131416` | `--navigation` | `navigation` | Native / see below |
+| Panel | Cards and incoming messages | `#FFFFFF` | `#222428` | `--raised` | `panel` | Native / see below |
+| Inset panel | Nested content and code/quote blocks | `#F8F8FA` | `#1D1F23` | `--soft` | `inset` | Native / see below |
+| Input | App-owned text fields | `#FFFFFF` | `#151619` | `--field` | `input` | Native / see below |
 | Overlay | Web menus; Android elevated surfaces | `#FFFFFF` | `#2B2D32` | `--menu` | `elevated` | Native / see below |
 | Hover | Pointer hover and highest Android surface | `#E2E4E9` | `#34363C` | `--hover` | `hover` | Native / see below |
 | Selected | Selection with a separate state indicator | `#CDD7E8` | `#363B49` | `--selected` | `selected` | `selected` |
@@ -156,7 +156,7 @@ The same border responsibilities apply in Light and Dark:
 
 Border widths, corner shapes and insets remain owned by each existing component. A quieter border is a change of semantic role or color, not permission to shrink a hit target or replace a native control. Keep any error border and accompanying explanation distinct from focus.
 
-Android's queue fill and error containers are derived from the palette, not independent constants. Its queue frame uses the decorative divider role. Material3 fixed roles intentionally retain their documented light pair; inverse roles use the opposite palette. Elevation uses explicit neutral surface levels. On iOS, secondary text and essential outlines strengthen under Increase Contrast. The root tint and the idle microphone control use `FerryTheme.accent`, which loads the named `AccentColor` asset explicitly. The server-change full-screen presentation also binds this token at its content root, so the native controls in that modal explicitly receive the same palette. Cyan filled actions use the explicit on-accent foreground; ordinary native buttons keep native label rendering. Verify the rendered controls in both appearances: a contrast test of the asset alone cannot establish tint propagation or glass compositing.
+Android's queue fill and error containers are derived from the palette, not independent constants. Its queue frame uses the decorative divider role. Material3 fixed roles intentionally retain their documented light pair; inverse roles use the opposite palette. Elevation uses explicit neutral surface levels. On iOS, secondary text and essential outlines strengthen under Increase Contrast. Filled actions (`ferryProminentAction`) and the idle microphone control tint themselves with `FerryTheme.accent`, which loads the named `AccentColor` asset explicitly, so the accent reaches full-screen presentations too. No container tint is set, so switches and menu-picker values keep their system colors. Cyan filled actions use the explicit on-accent foreground; ordinary native buttons keep native label rendering. Verify the rendered controls in both appearances: a contrast test of the asset alone cannot establish tint propagation or glass compositing.
 
 ## Components and reuse
 
@@ -180,7 +180,7 @@ Use the existing [adaptive composer contract](composer-layout.md): changes to wi
 
 ### Mobile navigation identity
 
-**Decided (Xalalau, 2026-12-11)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
+**Decided (Max, 2026-12-12)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
 
 Web keeps its existing **Ferry** identity in the expanded sidebar. The compact rail hides the brand until the navigation drawer is opened; do not add a second brand to the conversation toolbar or rename the Web app to match native store names. Keep the menu toggle's accessible name and expanded state, and preserve drafts, focus, selection and the desktop sidebar preference when opening or closing the mobile drawer.
 

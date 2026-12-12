@@ -24,13 +24,11 @@ struct RootView: View {
         .background { SwitcherShield(enabled: model.localLock.enabled).frame(width: 0, height: 0) }
         .playbackBar(model.playback)
         .preferredColorScheme(prefs.theme.scheme)
-        .tint(FerryTheme.accent)
         .onChange(of: model.localLock.locked) { _, locked in
             if !locked { Task { await model.resumeAfterUnlock() } }
         }
         .fullScreenCover(isPresented: Binding(get: { model.changingServer }, set: { if !$0 { model.cancelServerChange() } })) {
             ChangeServerView(model: model)
-                .tint(FerryTheme.accent)
         }
         .task { await model.start() }
     }

@@ -74,11 +74,11 @@ function loadPalette() {
 }
 // Role correspondence contains names and meanings only. Colors come from the files above.
 const common=[
-  ['Main canvas','主背景','Page content behind cards','卡片后方的页面内容','--base','canvas','canvasUIColor'],
-  ['Navigation','导航','Sidebar, app chrome','侧栏与应用框架','--navigation','navigation','navigation'],
-  ['Panel','面板','Cards and incoming messages','卡片与收到的消息','--raised','panel','panel'],
-  ['Inset panel','内嵌面板','Nested content and code/quote blocks','嵌套内容、代码与引用块','--soft','inset','inset'],
-  ['Input','输入框','App-owned text fields','应用自有文字输入区','--field','input','input'],
+  ['Main canvas','主背景','Page content behind cards','卡片后方的页面内容','--base','canvas',null],
+  ['Navigation','导航','Sidebar, app chrome','侧栏与应用框架','--navigation','navigation',null],
+  ['Panel','面板','Cards and incoming messages','卡片与收到的消息','--raised','panel',null],
+  ['Inset panel','内嵌面板','Nested content and code/quote blocks','嵌套内容、代码与引用块','--soft','inset',null],
+  ['Input','输入框','App-owned text fields','应用自有文字输入区','--field','input',null],
   ['Overlay','浮层','Web menus; Android elevated surfaces','Web 菜单与 Android 浮层','--menu','elevated',null],
   ['Hover','悬停','Pointer hover and highest Android surface','指针悬停与 Android 最高层表面','--hover','hover',null],
   ['Selected','选中','Selection with a separate state indicator','配合独立状态指示的选择','--selected','selected','selected'],
