@@ -72,11 +72,11 @@ test('composer timer: menu, Custom and Change default dialogs, wire fields and r
   assert.equal((Date.parse(ack.expires_at) - Date.parse(ack.created_at)) / 1000 >= HOUR - 1, true);
   assert.ok((Date.parse(ack.expires_at) - Date.parse(ack.created_at)) / 1000 <= HOUR + 1);
   assert.equal(await shown(page), '', 'Back to the default after a confirmed send');
-  // The badge: timer icon and time left beside the time, with the exact local expiry.
+  // The badge follows the server's UTC default and names that zone in its exact expiry.
   const badge = article(page, 'expiring hello').locator('.message-head > time + .expiry-badge');
   await badge.waitFor();
   assert.match(await badge.locator('.expiry-left').innerText(), /^(59m|1h)$/);
-  const title = await page.evaluate(at => `Expires at ${new Intl.DateTimeFormat([], {dateStyle: 'medium', timeStyle: 'short'}).format(Date.parse(at))}`, ack.expires_at);
+  const title = await page.evaluate(at => `Expires at ${new Intl.DateTimeFormat([], {dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC'}).format(Date.parse(at))} · UTC`, ack.expires_at);
   assert.equal(await badge.getAttribute('title'), title);
   assert.equal(await badge.locator('.sr-only').innerText(), title);
   assert.equal(await badge.locator('svg.expiry-icon').count(), 1);
