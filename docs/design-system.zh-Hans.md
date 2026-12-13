@@ -180,9 +180,9 @@ Android 的队列填充和错误容器由调色板派生，不另设独立常量
 
 ### 时间显示控件
 
-将 **Time display** 放在 Profile & appearance 内的 Appearance 后，保留现有分组表面。**Default timezone** 标明 Server 范围并提供明确 Save；本机复选框/开关开启后才显示 **Device time zone**。Web 使用现有 Settings 选择器和复选框行，Android 使用共享复选框及原生对话框/列表，iOS 使用原生 Form 行、Toggle 和可搜索选择视图。两种主题均保留标准焦点、选中、禁用、错误、文字换行及触摸目标行为。
+将 **Time display** 放在 Profile & appearance 内的 Appearance 后，保留现有分组表面。本机复选框/开关开启后才显示 **Device time zone**，否则跟随当前系统时区显示。在控件旁标明浏览器或安装范围。Web 使用现有 Settings 选择器和复选框行，Android 使用共享复选框及原生对话框/列表，iOS 使用原生 Form 行、Toggle 和可搜索选择视图。两种主题均保留标准焦点、选中、禁用、错误、文字换行及触摸目标行为。
 
-不新增时区专用调色板值、边框或字体。时间元数据保留既有角色；更改显示时区只更新文字及辅助功能描述，不替换编辑器或行。简短 UTC 提示、异步范围与回退规则见[时间显示](time-display.zh-Hans.md)。
+不新增时区专用调色板值、边框或字体。时间元数据保留既有角色；更改显示时区只更新文字及辅助功能描述，不替换编辑器或行。简短 UTC 提示、本机范围与回退规则见[时间显示](time-display.zh-Hans.md)。
 
 ### 结果操作与选择
 

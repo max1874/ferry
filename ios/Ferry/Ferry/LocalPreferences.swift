@@ -9,7 +9,7 @@ struct LocalPreferences: DynamicProperty {
     nonisolated static let photoKey = "ferry.profile.photo"
     @AppStorage("ferry.display.theme") var theme: Theme = .system
     @AppStorage(TimeDisplay.customKey) var customTimeZone = false
-    @AppStorage(TimeDisplay.deviceKey) var deviceTimeZone = TimeDisplay.initialDeviceIdentifier
+    @AppStorage(TimeDisplay.deviceKey) var deviceTimeZone = ""
     @AppStorage("ferry.display.text") var textSize: TextSize = .standard
     @AppStorage("ferry.display.compact") var compact = false
     @AppStorage("ferry.display.serverStorage") var showStorageIndicator = true

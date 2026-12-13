@@ -35,7 +35,7 @@ data class DisplayOptions(
     val tags: Boolean = true,
     val compactMedia: Boolean = true,
     val customTimeZone: Boolean = false,
-    val deviceTimeZone: String = FerryTimeZones.deviceDefault(),
+    val deviceTimeZone: String = "",
 ) {
     val profileConfigured: Boolean get() = aliasConfigured || photoConfigured
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
@@ -53,13 +53,13 @@ data class DisplayOptions(
             val alias = (opt("alias") as? String)?.takeIf(::validProfileName).orEmpty()
             val photo = (opt("photo") as? String)?.takeIf { it.length in 1..MAX_PHOTO_ENCODING }
             val expiry = when (val raw = opt("defaultExpiry")) { is Int -> raw.toLong(); is Long -> raw; else -> 0L }
-            val timeZone = (opt("deviceTimeZone") as? String)?.takeIf(TimeZoneSetting::validId)
+            val timeZone = (opt("deviceTimeZone") as? String)?.takeIf(FerryTimeZones::validId)
             DisplayOptions(alias, photo, option("theme", ThemeChoice.System), option("size", MessageSize.Standard),
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
                 optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), false, optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true), expiry.takeIf(Durations::valid) ?: 0L, optBoolean("expiringMessages", true), optBoolean("autoCleanup", true), optBoolean("tags", true), optBoolean("compactMedia", true),
-                optBoolean("customTimeZone", false) && timeZone != null, timeZone ?: FerryTimeZones.deviceDefault())
+                optBoolean("customTimeZone", false) && timeZone != null, timeZone.orEmpty())
         }
     }
 }

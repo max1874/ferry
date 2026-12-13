@@ -44,10 +44,6 @@ interface FerryService {
         throw FerryProtocolException("Image size settings are unavailable on this server.")
     suspend fun setImageLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long =
         throw FerryProtocolException("Image size settings are unavailable on this server.")
-    suspend fun timeZone(endpoint: ServerEndpoint, token: String): String =
-        throw FerryApiException(404, "not_found", "This server does not support time zone settings.")
-    suspend fun setTimeZone(endpoint: ServerEndpoint, token: String, value: String, expected: String): String =
-        throw FerryApiException(404, "not_found", "This server does not support time zone settings.")
     suspend fun fileLimit(endpoint: ServerEndpoint, token: String): Long
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     /** Reads the server-wide link preview switch, or sets it to [enabled]; the answer is the stored value. */
@@ -245,7 +241,7 @@ class FerryClient(
                 imagePreviews = connection.getHeaderField("X-Ferry-Image-Previews") == "1")
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body),
-            FerryJson.sessionImageLimit(body, features.imageLimit), TimeZoneSetting.decode(body, optional = true))
+            FerryJson.sessionImageLimit(body, features.imageLimit))
     }
 
     override suspend fun arrivals(endpoint: ServerEndpoint, token: String, after: Long, limit: Int): MessagesPage = withContext(dispatcher) {
@@ -355,17 +351,6 @@ class FerryClient(
         val stored = FerryJson.imageLimit(jsonRequest(endpoint.url("/api/v1/settings/image-limit"), "PUT", token,
             FerryJson.imageLimitBody(value, expected), expectedStatus = 200))
         if (stored != value) throw FerryProtocolException("The server did not confirm this maximum image size.")
-        return stored
-    }
-
-    override suspend fun timeZone(endpoint: ServerEndpoint, token: String): String =
-        checkNotNull(TimeZoneSetting.decode(jsonRequest(endpoint.url("/api/v1/settings/time-zone"), "GET", token,
-            responseLimit = 4096, expectedStatus = 200)))
-
-    override suspend fun setTimeZone(endpoint: ServerEndpoint, token: String, value: String, expected: String): String {
-        val stored = checkNotNull(TimeZoneSetting.decode(jsonRequest(endpoint.url("/api/v1/settings/time-zone"), "PUT", token,
-            TimeZoneSetting.body(value, expected), responseLimit = 4096, expectedStatus = 200)))
-        if (stored != value) throw FerryProtocolException("The server returned a different time zone.")
         return stored
     }
 

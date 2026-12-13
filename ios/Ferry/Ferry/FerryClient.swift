@@ -17,8 +17,6 @@ protocol FerryServicing {
     func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws
     func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
-    func timeZone(endpoint: ServerEndpoint, token: String) async throws -> String
-    func setTimeZone(endpoint: ServerEndpoint, token: String, identifier: String, expected: String) async throws -> String
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func imageLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setImageLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
@@ -128,11 +126,6 @@ struct FerryClient: FerryServicing {
         let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/session"), token: token)
         let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
         var payload: SessionPayload = try decode(data, response, authenticated: true)
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let value = object["time_zone"] {
-            // Empty represents malformed metadata; nil specifically means an older server.
-            payload.time_zone = value as? String ?? ""
-        }
         guard payload.max_file_bytes.map(FileLimitFormat.valid) ?? true else { throw ClientError.invalidResponse }
         let headers = response as? HTTPURLResponse
         payload.supportsHistory = headers?.value(forHTTPHeaderField: "X-Ferry-History") == "1"

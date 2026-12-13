@@ -127,16 +127,16 @@ async function run(variant,profile) {
       },theme);
       for (const context of contexts) {
         await enter(page,context,tag);
-        if (variant==='after' && context==='settings') await page.locator('#default-time-zone:enabled').waitFor();
+        if (variant==='after' && context==='settings') await page.locator('#custom-time-zone:enabled').waitFor();
         await capture(page,variant,profile,theme,context,'comparison',true);
       }
       if (variant==='after') {
-        await enter(page,'settings',tag); await page.locator('#default-time-zone:enabled').waitFor();
+        await enter(page,'settings',tag); await page.locator('#custom-time-zone:enabled').waitFor();
         await align(page,'#time-display-settings');
-        await capture(page,variant,profile,theme,'settings','server-default',false);
+        await capture(page,variant,profile,theme,'settings','system-default',false);
         await page.locator('#custom-time-zone').check();
         await page.locator('#device-time-zone').selectOption('America/New_York');
-        await enter(page,'settings',tag); await page.locator('#default-time-zone:enabled').waitFor();
+        await enter(page,'settings',tag); await page.locator('#custom-time-zone:enabled').waitFor();
         await align(page,'#time-display-settings');
         await capture(page,variant,profile,theme,'settings','device-override',false);
         if (profile.name==='mobile') {
@@ -170,7 +170,7 @@ async function main() {
   manifest.driver={name:driver,version:require(driver+'/package.json').version,chromium:process.env.FERRY_CHROMIUM || 'bundled'};
   manifest.notes=[
     'Direct browser captures of independent packaged Ferry servers. No page markup, CSS or image pixels are replaced.',
-    'Before is the pinned upstream, using its original OS display timezone. After follows the server default UTC unless an override is explicitly shown.',
+    'Before is the pinned upstream. Both versions follow the device OS display time zone unless an override is explicitly shown.',
     'Both binaries use the same fixed UTC fixture. Tags and favorites are assigned through their real APIs.',
     'Comparison states have matching upstream/after captures. New settings details and New York midnight/DST are after-only demonstrations.',
     'Desktop and mobile browser viewports are Web evidence, not native Android/iOS evidence.',

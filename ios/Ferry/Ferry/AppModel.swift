@@ -191,7 +191,6 @@ final class AppModel {
             accessWrite?.task.cancel(); accessWrite = nil
             fileLimitWrite?.task.cancel(); fileLimitWrite = nil
             imageLimitWrite?.task.cancel(); imageLimitWrite = nil
-            serverTimeZone.reset()
         }
     }
     var sessionID: UUID { generation }
@@ -209,7 +208,6 @@ final class AppModel {
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
     let integrations = IntegrationsPanel()
-    let serverTimeZone = ServerTimeZoneState()
     private(set) var isActive = true
     private static let serverKey = "ferry.server.origin"
     private static let installKey = "ferry.installed"
@@ -1685,7 +1683,6 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         if !active {
-            serverTimeZone.pause()
             pauseImagePreviews()
             fullImages = [:]
         }
@@ -1740,7 +1737,6 @@ final class AppModel {
         closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
         // Manual locking must invalidate the validated disk set even without a scene transition.
-        serverTimeZone.pause()
         pauseImagePreviews()
         cancelServerChange()
         localLock.close()
@@ -2022,33 +2018,6 @@ final class AppModel {
         return next
     }
 
-    /// All timezone reads (Settings, resume and polling) use the same ordered store.
-    func refreshTimeZone(force: Bool = false) {
-        guard isActive, !localLock.locked, sessionConfirmed, currentDevice != nil else { return }
-        serverTimeZone.refreshIfDue(force: force) { [weak self] in
-            guard let self else { throw CancellationError() }
-            return try await self.settingsRequest { try await $0.timeZone(endpoint: $1, token: $2) }
-        }
-    }
-
-    func readTimeZone() async throws -> String {
-        try await serverTimeZone.read { [weak self] in
-            guard let self else { throw CancellationError() }
-            return try await self.settingsRequest { try await $0.timeZone(endpoint: $1, token: $2) }
-        }
-    }
-
-    func saveTimeZone(_ identifier: String, expected: String) async throws -> String {
-        let value = try await serverTimeZone.save(identifier, expected: expected) { [weak self] in
-            guard let self else { throw CancellationError() }
-            return try await self.settingsRequest {
-                try await $0.setTimeZone(endpoint: $1, token: $2, identifier: identifier, expected: expected)
-            }
-        }
-        refreshTimeZone(force: true)
-        return value
-    }
-
     func readFileLimit() async throws -> Int64 {
         let current = generation
         if let pending = fileLimitWrite {
@@ -2245,7 +2214,6 @@ final class AppModel {
     private func authenticate(generation current: UUID) async {
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return }
         let imageRevision = imageLimitRevision
-        let timeZoneTicket = serverTimeZone.beginSessionRead()
         do {
             let info = try await client.sessionInfo(endpoint: endpoint, token: token)
             guard current == generation, isActive, !localLock.locked else { return }
@@ -2256,7 +2224,6 @@ final class AppModel {
                 usesPagedHistory = info.supportsHistory; plainFeed = !info.supportsHistory
             }
             sessionConfirmed = true
-            serverTimeZone.acceptSession(info.time_zone, ticket: timeZoneTicket)
             TimelineSelection.save(timeline.id, in: defaults, origin: endpoint.origin, device: info.device.id)
             currentDevice = info.device
             restoreComposerDraft()
@@ -2312,7 +2279,6 @@ final class AppModel {
         refreshAgentIfDue()
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
         reconcileImagePreviewsIfDue(generation: current, endpoint: endpoint, token: token)
-        refreshTimeZone()
         do {
             if usesPagedHistory && timelineBefore == nil {
                 do {

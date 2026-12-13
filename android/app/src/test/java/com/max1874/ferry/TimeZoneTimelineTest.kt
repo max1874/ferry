@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -42,12 +43,12 @@ class TimeZoneTimelineTest {
         val display = mutableStateOf(DisplayOptions(customTimeZone = false, deviceTimeZone = "America/New_York"))
         val model = FerryViewModel(FerryViewModelTest.FakeService(), FerryViewModelTest.MemoryCredentials(),
             FerryViewModelTest.MemorySettings(), FerryViewModelTest.MemoryContentStore(), "Review phone")
-        val base = FerryUiState(serverTimeZone = "UTC", phase = ConnectionPhase.CONNECTED, sessionInfoLoaded = true,
+        val base = FerryUiState(phase = ConnectionPhase.CONNECTED, sessionInfoLoaded = true,
             currentDevice = FerryDevice("a".repeat(32), "Review phone", DeviceKind.ANDROID, "2026-01-01T00:00:00Z"),
             deviceName = "Review phone", messages = listOf(midnight, transition), timelinePage = PagePosition(before = 0))
         compose.setContent {
             val state = base.copy(display = display.value)
-            CompositionLocalProvider(LocalDisplayTimeZone provides FerryTimeZones.effective(state.serverTimeZone, state.display)) {
+            CompositionLocalProvider(LocalDisplayTimeZone provides FerryTimeZones.effective(state.display, ZoneId.of("UTC"))) {
                 FerryTheme(darkTheme = dark) {
                     Surface(Modifier.fillMaxSize().testTag("timezone-timeline"), color = MaterialTheme.colorScheme.background) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {

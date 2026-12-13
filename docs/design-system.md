@@ -180,9 +180,9 @@ Use the existing [adaptive composer contract](composer-layout.md): changes to wi
 
 ### Time display controls
 
-Place **Time display** after Appearance inside Profile & appearance, retaining the existing grouped surface. **Default timezone** carries the Server scope and explicit Save; the local checkbox/switch reveals **Device time zone** only when enabled. Web uses the existing Settings selects and checkbox row, Android uses its shared checkbox and native dialog/list, and iOS uses native Form rows, Toggle and a searchable selection view. Preserve the standard focus, selected, disabled, error, text-wrapping and touch-target behavior in both themes.
+Place **Time display** after Appearance inside Profile & appearance, retaining the existing grouped surface. The local checkbox/switch reveals **Device time zone** only when enabled; otherwise display follows the current OS time zone. Identify the browser or installation scope beside the control. Web uses the existing Settings selects and checkbox row, Android uses its shared checkbox and native dialog/list, and iOS uses native Form rows, Toggle and a searchable selection view. Preserve the standard focus, selected, disabled, error, text-wrapping and touch-target behavior in both themes.
 
-Do not introduce timezone-specific palette values, borders or typography. Existing timestamp metadata keeps its role; changing the display zone updates its text and accessible description without replacing editors or rows. The short UTC helper and asynchronous scope/fallback rules are defined in [Time display](time-display.md).
+Do not introduce timezone-specific palette values, borders or typography. Existing timestamp metadata keeps its role; changing the display zone updates its text and accessible description without replacing editors or rows. The short UTC helper and local scope/fallback rules are defined in [Time display](time-display.md).
 
 ### Result actions and selection
 

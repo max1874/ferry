@@ -101,8 +101,6 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.HandleFunc("PUT /api/v1/settings/image-limit", s.updateImageLimitSettings)
 	api.HandleFunc("GET /api/v1/settings/link-previews", s.linkPreviewSettings)
 	api.HandleFunc("PUT /api/v1/settings/link-previews", s.updateLinkPreviewSettings)
-	api.HandleFunc("GET /api/v1/settings/time-zone", s.timeZoneSettings)
-	api.HandleFunc("PUT /api/v1/settings/time-zone", s.updateTimeZoneSettings)
 
 	api.route("POST /api/v1/ai/claim", connectorOnly, s.aiClaim)
 	api.route("POST /api/v1/ai/attachment", connectorOnly, s.aiAttachment)
@@ -372,12 +370,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	zone, err := s.store.timeZone(r.Context())
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit, "max_image_bytes": imageLimit, "link_previews": previews, "time_zone": zone})
+	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit, "max_image_bytes": imageLimit, "link_previews": previews})
 }
 
 type accessJoinRequest struct {

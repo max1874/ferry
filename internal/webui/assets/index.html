@@ -756,19 +756,6 @@
               <p id="time-display-hint">Times are saved in UTC. These options only change how times are shown.</p>
             </div>
             <div class="settings-fields">
-              <form class="settings-fields" id="server-time-zone-settings">
-                <div class="panel-copy settings-choice">
-                  <div class="settings-section-head"><label for="default-time-zone">Default timezone</label><span class="settings-scope">Server</span></div>
-                  <select id="default-time-zone" aria-describedby="time-display-hint time-zone-current" disabled></select>
-                  <p>Applies to every device unless it uses a custom time zone.</p>
-                  <p id="time-zone-current"></p>
-                </div>
-                <div class="settings-buttons">
-                  <button class="secondary" id="time-zone-save" type="submit" disabled>Save</button>
-                  <button class="secondary" id="time-zone-retry" type="button" hidden>Read current value</button>
-                </div>
-                <output id="time-zone-status" role="status"></output>
-              </form>
               <div class="panel-copy">
                 <span class="settings-scope">This browser</span>
                 <div class="settings-checks"><label><input id="custom-time-zone" type="checkbox" aria-describedby="time-zone-effective">Use a custom time zone on this device</label></div>

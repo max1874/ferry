@@ -29,7 +29,7 @@ const browserSettings = (() => {
     if (previous !== value) changed(id, value);
   }
   function load(id) {
-    let value = defaults[id];
+    let value = id === 'device-time-zone' ? FerryTimeDisplay.device() : defaults[id];
     try {
       const raw = localStorage.getItem(prefix + id);
       if (raw !== null) {
@@ -45,9 +45,14 @@ const browserSettings = (() => {
       if (!valid(id, value)) throw new Error();
       // A custom choice is a fixed IANA ID, not a moving alias for the OS zone.
       // Persist it even when it happens to match this launch's device default.
-      if (id === 'custom-time-zone' && value) localStorage.setItem(prefix + 'device-time-zone', JSON.stringify(values['device-time-zone']));
+      let chosen;
+      if (id === 'custom-time-zone' && value) {
+        chosen = localStorage.getItem(prefix + 'device-time-zone') === null ? FerryTimeDisplay.device() : values['device-time-zone'];
+        localStorage.setItem(prefix + 'device-time-zone', JSON.stringify(chosen));
+      }
       if (value === defaults[id] && id !== 'device-time-zone') localStorage.removeItem(prefix + id);
       else localStorage.setItem(prefix + id, JSON.stringify(value));
+      if (chosen !== undefined) apply('device-time-zone', chosen);
       apply(id, value);
       notice('Saved in this browser.');
     } catch { apply(id, values[id]); notice('This preference could not be saved in this browser.'); }

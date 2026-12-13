@@ -3008,10 +3008,6 @@ class FerryViewModelTest {
         override suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto = throw FerryApiException(404, "not_found", "no photo")
         override suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String = error("unexpected photo")
         override suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String) = Unit
-        var timeZoneResult: suspend () -> String = { throw FerryApiException(404, "not_found", "old server") }
-        var setTimeZoneResult: suspend (String, String) -> String = { value, _ -> value }
-        override suspend fun timeZone(endpoint: ServerEndpoint, token: String) = timeZoneResult()
-        override suspend fun setTimeZone(endpoint: ServerEndpoint, token: String, value: String, expected: String) = setTimeZoneResult(value, expected)
         var fileLimitResult: suspend () -> Long = { FerryFileLimit.DEFAULT_BYTES }
         var setFileLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
         override suspend fun fileLimit(endpoint: ServerEndpoint, token: String) = fileLimitResult()

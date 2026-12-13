@@ -139,7 +139,7 @@ sealed interface FerryMessage {
 
 data class AccessClaim(val device: FerryDevice, val token: String)
 data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES, val features: ServerFeatures = ServerFeatures(),
-                       val linkPreviews: Boolean = false, val maxImageBytes: Long = FerryImageLimit.DEFAULT_BYTES, val timeZone: String? = null)
+                       val linkPreviews: Boolean = false, val maxImageBytes: Long = FerryImageLimit.DEFAULT_BYTES)
 data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: Long)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,

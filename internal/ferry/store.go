@@ -183,7 +183,6 @@ func (s *Store) initialize(ctx context.Context) error {
 		imageLimitSchema,
 		imagePreviewSchema,
 		linkPreviewSettingSchema,
-		timeZoneSchema,
 		deviceNamesSchema,
 		devicePhotosSchema,
 		editsSchema,

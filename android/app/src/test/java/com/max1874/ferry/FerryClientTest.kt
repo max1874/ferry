@@ -22,59 +22,6 @@ import org.junit.Test
 class FerryClientTest {
     private val id = "0123456789abcdef0123456789abcdef"
 
-    @Test fun timezoneEndpointsAreServerWideAndWritesIncludeTheExactExpectedValue() = runBlocking {
-        val paths = mutableListOf<String>()
-        val responses = mutableListOf<FakeConnection>()
-        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
-            paths += url.path
-            FakeConnection(200, """{"time_zone":"America/Sao_Paulo"}""".toByteArray(), "application/json").also { responses += it }
-        })
-        val endpoint = ServerEndpoint.parse("http://ferry.local").scoped("b".repeat(32))
-        assertEquals("America/Sao_Paulo", client.timeZone(endpoint, "token"))
-        assertEquals("America/Sao_Paulo", client.setTimeZone(endpoint, "token", "America/Sao_Paulo", "UTC"))
-        assertEquals(listOf("/api/v1/settings/time-zone", "/api/v1/settings/time-zone"), paths)
-        assertEquals("GET", responses[0].requestMethod)
-        assertEquals("PUT", responses[1].requestMethod)
-        assertEquals("Bearer token", responses[1].getRequestProperty("Authorization"))
-        val body = JSONObject(responses[1].sent.toString(Charsets.UTF_8))
-        assertEquals(setOf("time_zone", "expected_time_zone"), body.keys().asSequence().toSet())
-        assertEquals("UTC", body.getString("expected_time_zone"))
-        assertEquals("America/Sao_Paulo", body.getString("time_zone"))
-    }
-
-    @Test fun timezoneSessionFieldIsOptionalButMalformedOrDifferentAcknowledgementsAreRejected() = runBlocking {
-        val endpoint = ServerEndpoint.parse("http://ferry.local")
-        val device = """{"id":"$id","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z"}"""
-        for (zone in listOf(null, "UTC", "Asia/Kathmandu", "Future/New_City")) {
-            val response = JSONObject().put("device", JSONObject(device))
-            if (zone != null) response.put("time_zone", zone)
-            val client = FerryClient(MemoryContentStore(), openConnection = {
-                FakeConnection(200, response.toString().toByteArray(), "application/json")
-            })
-            assertEquals(zone, client.sessionInfo(endpoint, "token").timeZone)
-        }
-        for (body in listOf("""{"time_zone":"Europe/Paris"}""", """{"time_zone":"Local"}""", """{"time_zone":null}""")) {
-            val client = FerryClient(MemoryContentStore(), openConnection = {
-                FakeConnection(200, body.toByteArray(), "application/json")
-            })
-            assertTrue(runCatching { client.setTimeZone(endpoint, "token", "Asia/Tokyo", "UTC") }.exceptionOrNull() is FerryProtocolException)
-        }
-    }
-
-    @Test fun timezoneConflictIsSurfacedWithoutAnyAutomaticWriteRetry() = runBlocking {
-        var requests = 0
-        val client = FerryClient(MemoryContentStore(), openConnection = {
-            requests++
-            FakeConnection(409, """{"error":{"code":"time_zone_changed","message":"changed"}}""".toByteArray(), "application/json")
-        })
-        val error = runCatching {
-            client.setTimeZone(ServerEndpoint.parse("http://ferry.local"), "token", "Asia/Tokyo", "UTC")
-        }.exceptionOrNull()
-        assertTrue(error is FerryApiException)
-        assertEquals("time_zone_changed", (error as FerryApiException).code)
-        assertEquals(1, requests)
-    }
-
     @Test fun thumbnailRequestsNeverFallBackToTheOriginalAndRespectPersistedPresentation() = runBlocking {
         val paths = mutableListOf<String>()
         val client = FerryClient(MemoryContentStore(), openConnection = { url ->

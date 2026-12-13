@@ -45,7 +45,7 @@ Web captures with sample data; the narrow layouts are also Web. Lake photo: [“
 - **Send and pick up.** Share text and links, edit messages, reply or delete in bulk.
 - **Move files.** Review photos and files before sending, browse images and play supported media. Downloads preserve the original bytes Ferry receives.
 - **Find things again.** Search, favorites, tags, filters and shared timelines keep your history organized.
-- **Make it yours.** Shared profiles, local themes, [server and device time zones](docs/time-display.md), an optional app lock and notifications.
+- **Make it yours.** Shared profiles, local themes, [local display time zones](docs/time-display.md), an optional app lock and notifications.
 - **Keep a copy.** Export a timeline or file group with its original attachments.
 - **Connect your tools.** Scoped API tokens and an optional Agent timeline for your own connector.
 

@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
+    @Environment(\.timeZone) private var systemTimeZone
 
     var body: some View {
         ZStack {
@@ -31,8 +32,8 @@ struct RootView: View {
             ChangeServerView(model: model)
         }
         .task { await model.start() }
-        .environment(\.timeZone, TimeDisplay.effective(server: model.serverTimeZone.identifier,
-                                                      custom: prefs.customTimeZone, device: prefs.deviceTimeZone))
+        .environment(\.timeZone, TimeDisplay.effective(custom: prefs.customTimeZone,
+                                                      device: prefs.deviceTimeZone, system: systemTimeZone))
     }
 }
 

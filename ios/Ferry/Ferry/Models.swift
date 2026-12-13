@@ -168,8 +168,6 @@ struct SessionPayload: Decodable, Sendable {
     let device: Device
     var max_file_bytes: Int64? = nil
     var max_image_bytes: Int64? = nil
-    /// Optional presentation hint, read separately so malformed metadata cannot fail authentication.
-    var time_zone: String? = nil
     var supportsImageLimit = false
     var supportsImagePreviews = false
     var link_previews: Bool? = nil

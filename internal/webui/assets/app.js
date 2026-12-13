@@ -888,7 +888,6 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   accessSettings.close();
   fileLimitSettings.disconnect();
   imageLimitSettings.disconnect();
-  timeZoneSettings.clear(); timeZoneState.disconnect();
   linkPreviewSettings.clear();
   photoCrop.discard();
   profiles.reset();
@@ -993,7 +992,7 @@ function selectView(view) {
     void accessSettings.open();
     void fileLimitSettings.load();
     void imageLimitSettings.load();
-    void timeZoneSettings.load();
+    renderTimeDisplay();
     void linkPreviewSettings.load();
     void profiles.open();
     void localAI.refresh();
@@ -1003,7 +1002,6 @@ function selectView(view) {
     accessSettings.close();
     fileLimitSettings.clear();
     imageLimitSettings.clear();
-    timeZoneSettings.clear();
     linkPreviewSettings.clear();
     photoCrop.discard();
     profiles.close();
@@ -1019,7 +1017,7 @@ function selectView(view) {
   updateJumpToBottom();
 }
 
-async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageBytes, timeZone) {
+async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageBytes) {
   if (!localGate.open || document.hidden || !storageError && deviceToken !== readStoredToken()) return;
   stopDeviceReads();
   sidebarLayout.footer.clear();
@@ -1036,7 +1034,6 @@ async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageByte
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = device;
-  timeZoneState.connect(timeZone);
   imagePreviewCache.connect(device.id, headers?.get("X-Ferry-Image-Previews") === "1");
   supportsLocalAI = headers?.get("X-Ferry-Local-AI") === "1";
   supportsMessageForward = headers?.get("X-Ferry-Message-Forward") === "1";
@@ -2718,7 +2715,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews, payload.max_image_bytes, payload.time_zone);
+    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews, payload.max_image_bytes);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -2789,7 +2786,7 @@ async function joinAccess(password) {
     if (!session.ok) throw new Error(await readError(session));
     const joined = await session.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews, joined.max_image_bytes, joined.time_zone);
+    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews, joined.max_image_bytes);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -2807,7 +2804,6 @@ function pollServer() {
     if (document.hidden) return;
     void sidebarLayout.footer.poll();
     void timelines.refresh();
-    void timeZoneState.refresh();
     if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
     agentProgress.sync();
   } else if (deviceToken && !document.hidden) {
@@ -2966,11 +2962,11 @@ function renderDevices(devices, serverTime) {
 
 // Updating a display zone repaints only timestamp text/metadata. Editors,
 // selections, media, row identity and the virtualized backlog stay in place.
+let renderedTimeZone = null;
 function renderTimeDisplay() {
-  const zone = preferences['custom-time-zone'] ? preferences['device-time-zone'] : timeZoneState.state.zone;
-  const previous = FerryTimeDisplay.zone;
-  FerryTimeDisplay.setZone(zone);
-  if (previous !== FerryTimeDisplay.zone) {
+  FerryTimeDisplay.setZone(preferences['custom-time-zone'] ? preferences['device-time-zone'] : null);
+  if (renderedTimeZone !== FerryTimeDisplay.zone) {
+    renderedTimeZone = FerryTimeDisplay.zone;
     FerryTimeDisplay.refresh();
     for (const {article} of rendered.values()) if (!article.isConnected) { FerryTimeDisplay.refresh(article); expiryBadges.refresh(article); }
     expiryBadges.refresh();
@@ -2978,19 +2974,15 @@ function renderTimeDisplay() {
   }
   timeZoneSettings.sync();
 }
-const timeZoneState = createTimeZoneState({
-  request:authenticatedFetch,
-  session:() => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) && authController.signal,
-  changed:renderTimeDisplay, lostSession:() => connectionLost(),
-});
 const timeZoneSettings = createTimeZoneSettings({
-  root:document.querySelector('#time-display-settings'), store:timeZoneState, preferences,
-  active:() => currentDevice && localGate.open && activeView === 'settings' && !settingsPage.hidden,
+  root:document.querySelector('#time-display-settings'), preferences,
 });
+// The browser has no time-zone-change event. Refresh local labels when returning
+// to the page or opening Settings, without polling the server.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && currentDevice) void timeZoneState.refresh(true);
+  if (!document.hidden) renderTimeDisplay();
 });
-window.addEventListener('online', () => { if (!document.hidden && currentDevice) void timeZoneState.refresh(true); });
+window.addEventListener('focus', renderTimeDisplay);
 
 const accessSettings = createAccessSettings({
   writeSignal: () => authController.signal,
@@ -3524,7 +3516,6 @@ window.addEventListener("storage", (event) => {
     accessSettings.close();
     fileLimitSettings.clear();
     imageLimitSettings.clear();
-    timeZoneSettings.clear();
     photoCrop.discard();
     profiles.close();
     linkPreviewSettings.clear();

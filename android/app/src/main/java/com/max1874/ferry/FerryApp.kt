@@ -130,8 +130,9 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
+    val systemTimeZone = rememberSystemTimeZone()
     PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup, LocalNow provides rememberExpiryClock(),
-        LocalDisplayTimeZone provides FerryTimeZones.effective(state.serverTimeZone, state.display)) {
+        LocalSystemTimeZone provides systemTimeZone, LocalDisplayTimeZone provides FerryTimeZones.effective(state.display, systemTimeZone)) {
     FerryTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = LocalFerryColors.current.navigation, contentColor = MaterialTheme.colorScheme.onBackground) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {

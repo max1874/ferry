@@ -39,9 +39,9 @@ Acceptance: change presentation preferences on one client and confirm another is
 
 ## Time display
 
-**Decided (Xalalau, 2026-12-12)**: add **Time display** after Appearance in **Profile & appearance**. **Default timezone** is a server setting with explicit Save. **Use a custom time zone on this device** enables a local **Device time zone** picker; otherwise the interface follows the server default. Display the brief helper: “Times are saved in UTC. These options only change how times are shown.”
+**Requested (Xalalau, 2026-12-12; scope clarified by Max, 2026-12-13)**: add **Time display** after Appearance in **Profile & appearance**. **Use a custom time zone on this device** enables a local **Device time zone** picker; otherwise the interface follows the current OS time zone, preserving the existing default on upgrade. Display the brief helper: “Times are saved in UTC. These options only change how times are shown.”
 
-Keep the server control and local preference scopes distinct within the existing group. Reuse native selectors and the current theme/components. UTC instants, expiry, exports, drafts and selection remain unchanged; defaults refresh in connected foreground clients. The [time display contract](time-display.md) defines persistence, concurrent saves, old-server and unsupported-zone fallbacks, and acceptance.
+Identify the local scope within the existing group. Reuse native selectors and the current theme/components. UTC instants, expiry, exports, drafts and selection remain unchanged. The [time display contract](time-display.md) defines local persistence, OS changes, unsupported-zone fallback and acceptance. This preference adds no server setting or network requests and becomes Decided when merged.
 
 ## Image size and task groups
 
