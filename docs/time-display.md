@@ -34,7 +34,7 @@ Updated clients refresh on connection, foreground/resume, opening Settings and a
 
 One owner coordinates Session and settings reads/writes. Old-session responses and reads predating a successful Save must not restore an earlier default. The live display value and a Settings draft/expected snapshot have different lifetimes: a peer's update can change display while a local unsaved choice remains intact. Leaving and reopening Settings reads a new snapshot. Pausing a still-open visit must not silently rebase an unsaved draft.
 
-A conflict or an interrupted, timed-out or malformed write response does not authorize an automatic retry. The submitted change may already exist on the server. Offer **Read current value**, then let the user review and save again. Leaving Settings cannot undo a submitted write; a confirmed write can update its original session's display without reopening a screen.
+A conflict or an interrupted, timed-out or malformed write response does not authorize automatically repeating the PUT. The submitted change may already exist on the server. Read and show the current value for review before another explicit Save, preserving the unsaved choice. On iOS, a time-zone conflict (HTTP 409) can trigger this read automatically; a confirmed read shows the current value in feedback and keeps the draft. If the read cannot be confirmed, **Review current default** lets the user read again. Leaving Settings cannot undo a submitted write; a confirmed write can update its original session's display without reopening a screen.
 
 ## Compatibility and failures
 
