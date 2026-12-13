@@ -16,8 +16,8 @@ for i,(stamp,text) in enumerate(json.loads(sys.argv[2])):
 db.commit()
 `, path.join(dir, 'ferry.db'), JSON.stringify(instants.map((stamp,i) => [stamp,messages[i]]))]);
 }
-async function fixture(t) {
-  return startFixture(t, null, null, {seedStore, contextOptions:{locale:'en-GB', timezoneId:'America/Sao_Paulo'}});
+async function fixture(t, timezoneId = 'America/Sao_Paulo') {
+  return startFixture(t, null, null, {seedStore, contextOptions:{locale:'en-GB', ...(timezoneId ? {timezoneId} : {})}});
 }
 async function settings(page) {
   await page.locator('#settings-button').click();
@@ -133,11 +133,11 @@ test('time display uses the existing responsive controls in both themes', async 
     for (const [width,height,name] of [[1280,900,'desktop'],[390,844,'mobile'],[320,760,'small']]) {
       await page.setViewportSize({width,height});
       await page.locator('#custom-time-zone').uncheck();
-      await page.locator('#time-display-settings').scrollIntoViewIfNeeded();
+      await page.locator('#time-display-settings').evaluate(element => element.scrollIntoView({block:'start', behavior:'instant'}));
       await capture(page, theme + '-' + name + '-system-default.png');
       await page.locator('#custom-time-zone').check();
       await page.locator('#device-time-zone').selectOption('America/Sao_Paulo');
-      await page.locator('#time-display-settings').scrollIntoViewIfNeeded();
+      await page.locator('#time-display-settings').evaluate(element => element.scrollIntoView({block:'start', behavior:'instant'}));
       const size = await page.locator('#device-time-zone').boundingBox();
       assert.ok(size.width > 80 && size.x >= 0 && size.x + size.width <= width, JSON.stringify(size));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -148,7 +148,8 @@ test('time display uses the existing responsive controls in both themes', async 
 });
 
 test('following the OS refreshes on return and first enabling captures the current OS choice', async t => {
-  const {page, errors} = await fixture(t);
+  // This session owns the emulation; a separate context override would conflict.
+  const {page, errors} = await fixture(t, null);
   const session = await page.context().newCDPSession(page);
   try {
     await session.send('Emulation.setTimezoneOverride', {timezoneId:'Asia/Tokyo'});
@@ -158,6 +159,7 @@ test('following the OS refreshes on return and first enabling captures the curre
     assert.match(await page.locator('#time-zone-effective').innerText(), /Following the device time zone: Asia\/Tokyo/);
     await page.locator('#custom-time-zone').check();
     assert.equal(await page.locator('#device-time-zone').inputValue(), 'Asia/Tokyo');
+    await session.send('Emulation.setTimezoneOverride', {timezoneId:''});
     await session.send('Emulation.setTimezoneOverride', {timezoneId:'America/Sao_Paulo'});
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     assert.equal(await page.locator('#device-time-zone').inputValue(), 'Asia/Tokyo');
