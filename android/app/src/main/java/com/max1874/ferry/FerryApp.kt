@@ -11,6 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -86,6 +89,7 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -825,6 +829,11 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
     var menuOpen by remember { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
     var editorCollapsed by remember { mutableStateOf(false) }
+    val sendInteraction = remember { MutableInteractionSource() }
+    var leadingFocused by remember { mutableStateOf(false) }
+    var trailingFocused by remember { mutableStateOf(false) }
+    var sendFocused by remember { mutableStateOf(false) }
+    val sendPressed by sendInteraction.collectIsPressedAsState()
     val minimumTextWidth = with(LocalDensity.current) { 200.dp.toPx() }
     // Admit the full inline writing area only after the native editor reports its scaled font and insets.
     var minimumEditorWidth by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
@@ -859,11 +868,15 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
             border = BorderStroke(1.dp, if (editorFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
             AdaptiveComposerLayout(
                 minimumInlineEditorWidth = { minimumEditorWidth },
-                editorFocused = { editorFocused },
+                // Keep Send in place while a press or keyboard focus moves away from the editor.
+                editorFocused = { editorFocused || leadingFocused || trailingFocused || sendFocused || sendPressed },
+                hasPendingAttachments = state.files.isNotEmpty() || state.preparingFile ||
+                    state.pendingCamera?.preparing == true || state.agent.media != null,
                 onCollapsedChange = { editorCollapsed = it },
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                 leadingActions = {
-                    Row(verticalAlignment = Alignment.Bottom) {
+                    Row(Modifier.onFocusChanged { leadingFocused = it.hasFocus }.focusGroup(),
+                        verticalAlignment = Alignment.Bottom) {
                         Box {
                             TextButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp).semantics { contentDescription = "Add attachments" }) { Text("+", fontSize = 26.sp) }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -880,22 +893,26 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                     }, onFocus = { editorFocused = it })
                 },
                 trailingActions = {
-                    Row(verticalAlignment = Alignment.Bottom) {
+                    Row(Modifier.onFocusChanged { trailingFocused = it.hasFocus }.focusGroup(),
+                        verticalAlignment = Alignment.Bottom) {
                         val canCapture = state.captureEligible && !state.capturing
                         CameraButton(canCapture, onCamera)
                         VoiceButton(canCapture, model::requestVoice)
-                        val retry = state.files.firstOrNull()?.error != null && !state.isSending
-                        Button(
-                            onClick = model::send,
-                            enabled = state.canSend,
-                            shape = CircleShape,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                            modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
-                                contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
-                            },
-                            colors = ButtonDefaults.buttonColors(),
-                        ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
                     }
+                },
+                sendAction = {
+                    val retry = state.files.firstOrNull()?.error != null && !state.isSending
+                    Button(
+                        onClick = model::send,
+                        enabled = state.canSend,
+                        shape = CircleShape,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        modifier = Modifier.size(if (retry) 56.dp else 48.dp).onFocusChanged { sendFocused = it.hasFocus }.semantics {
+                            contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
+                        },
+                        interactionSource = sendInteraction,
+                        colors = ButtonDefaults.buttonColors(),
+                    ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
                 },
             )
         }

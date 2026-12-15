@@ -69,6 +69,11 @@ struct TimelineView: View {
     @State private var expirySheet: ExpirySheet?
 
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
+    /// Every intake eventually joins files; asynchronous copies and finalized captures exist first.
+    private var composerHasAttachments: Bool {
+        !model.files.isEmpty || model.preparingFiles || model.agent.media != nil
+            || model.camera.phase == .preparing || model.voice.phase == .finishing
+    }
     private var composerUncovered: Bool {
         path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && !showingMenu && !showingExport
             && galleryID == nil && editingMessage == nil && selectingText == nil && model.recallSelection == nil
@@ -653,24 +658,26 @@ struct TimelineView: View {
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
-                ComposerLayout(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
-                               + 2 * MessageInput.horizontalInset, isFocused: composerFocused) {
+                AdaptiveComposer(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
+                                 + 2 * MessageInput.horizontalInset, isFocused: composerFocused,
+                                 hasAttachments: composerHasAttachments) {
                     HStack(alignment: .bottom, spacing: 10) {
                         attachMenu
                         if prefs.expiringMessages && !model.plainFeed {
                             ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
                         }
                     }
+                } editor: { collapsed in
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                                 isCollapsed: collapsed, onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
                                  onPasteImageProvider: { model.pasteImageProvider($0) })
-                    HStack(alignment: .bottom, spacing: 10) {
-                        microphoneButton
-                        Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
-                            .labelStyle(.iconOnly).ferryProminentAction().controlSize(.large)
-                            .disabled(!model.canSend).accessibilityIdentifier("send-message")
-                    }
+                } microphone: {
+                    microphoneButton
+                } send: {
+                    Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
+                        .labelStyle(.iconOnly).ferryProminentAction().controlSize(.large)
+                        .disabled(!model.canSend).accessibilityIdentifier("send-message")
                 }
                 .ferryComposer(focused: composerFocused)
             }

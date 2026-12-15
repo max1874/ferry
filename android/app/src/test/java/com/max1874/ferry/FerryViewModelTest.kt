@@ -2309,19 +2309,21 @@ class FerryViewModelTest {
         model.updateDraft("keep this"); model.pick("existing"); runCurrent()
         var revoked = 0
         val shot = model.startCamera { CameraFiles(temp.root).create(CameraKind.Photo) { revoked++ } }!!
+        assertEquals(PendingCamera(shot.ticket), model.state.value.pendingCamera)
         model.requestVoice(); model.send(); model.clearFiles(); runCurrent()
         assertNull(model.state.value.voice); assertTrue(attempts.isEmpty()); assertTrue(!model.state.value.canAddFiles)
         model.setActive(false)
         java.io.RandomAccessFile(shot.file, "rw").use { cameraFd ->
             cameraFd.write(jpeg)
             model.cameraResult(shot.ticket, true); model.cameraResult(shot.ticket, false)
+            assertEquals(PendingCamera(shot.ticket, preparing = true), model.state.value.pendingCamera)
             assertEquals(1, revoked); assertTrue(!shot.file.exists()); runCurrent()
             assertEquals("existing", model.state.value.files.single().file.uri)
             // An open camera FD outlives URI revocation. It must not edit either upload attempt.
             cameraFd.seek(0); cameraFd.write(ByteArray(jpeg.size))
             model.setActive(true); runCurrent()
             val queued = model.state.value.files.last()
-            assertTrue(queued.file.name.endsWith(".jpg")); assertNull(model.state.value.cameraTicket)
+            assertTrue(queued.file.name.endsWith(".jpg")); assertNull(model.state.value.pendingCamera)
             assertTrue(attempts.isEmpty()); model.send(); runCurrent()
             assertEquals(queued.id, model.state.value.files.single().id); assertEquals("unconfirmed", model.state.value.files.single().error)
             model.send(); runCurrent(); assertTrue(model.state.value.files.isEmpty())
@@ -2329,6 +2331,25 @@ class FerryViewModelTest {
         }
         assertEquals(listOf("application/octet-stream", "image/jpeg", "image/jpeg"), attempts)
         assertEquals("keep this", model.state.value.draft); model.disconnect()
+    }
+
+    @Test fun acceptedCameraPreparationCanBeCanceledBeforeTheSnapshotIsQueued() = runTest {
+        val model = connectedComposer(MemoryContentStore())
+        val shot = model.startCamera { CameraFiles(temp.root).create(CameraKind.Photo) {} }!!
+        assertEquals(PendingCamera(shot.ticket), model.state.value.pendingCamera)
+        shot.file.writeBytes(byteArrayOf(-1, -40, -1, 0))
+        model.cameraResult(shot.ticket, true)
+        assertEquals(PendingCamera(shot.ticket, preparing = true), model.state.value.pendingCamera)
+        assertTrue(model.state.value.files.isEmpty())
+        assertFalse(model.state.value.canSend)
+        model.discardCamera()
+        assertNull(model.state.value.pendingCamera)
+        runCurrent()
+        model.cameraResult(shot.ticket, true)
+        assertNull(model.state.value.pendingCamera)
+        assertTrue(model.state.value.files.isEmpty())
+        assertTrue(temp.root.walk().none { it.isFile })
+        model.disconnect()
     }
 
     @Test fun cameraReturnKeepsOpeningLockAcrossPauseAndRebindAndQueuesOnlyAfterUnlock() = runTest {
@@ -2341,12 +2362,15 @@ class FerryViewModelTest {
         model.setActive(false)
         assertEquals(shot.ticket, model.awaitingCameraTicket) // New Activity rebinds this exact key; no relaunch.
         shot.file.writeBytes(byteArrayOf(0, 0, 0, 16) + "ftypiso6".toByteArray() + ByteArray(4))
-        model.cameraResult(shot.ticket, true); assertNull(model.awaitingCameraTicket); runCurrent()
+        model.cameraResult(shot.ticket, true); assertNull(model.awaitingCameraTicket)
+        assertEquals(PendingCamera(shot.ticket, preparing = true), model.state.value.pendingCamera)
+        runCurrent()
         model.setActive(true); model.unlock("wrong"); runCurrent()
         assertTrue(model.state.value.locked); assertEquals("prior", model.state.value.files.single().file.uri)
         model.unlock("local"); runCurrent(); model.cameraResult(shot.ticket, true)
         assertEquals(listOf("application/octet-stream", "video/mp4"), model.state.value.files.map { it.file.mediaType })
         assertTrue(model.state.value.files.last().file.name.endsWith(".mp4")); assertTrue(peer.fileWrites.isEmpty())
+        assertNull(model.state.value.pendingCamera)
         assertEquals("private", model.state.value.draft); model.disconnect()
     }
 
@@ -2359,10 +2383,15 @@ class FerryViewModelTest {
         val old = take(); model.openSearch(); model.closeSearch(); assertTrue(!old.file.exists())
         assertEquals("before", model.state.value.files.single().file.uri); assertEquals("keep", model.state.value.draft)
         val copying = take(); copying.file.writeBytes(byteArrayOf(-1, -40, -1, 0)); model.cameraResult(copying.ticket, true)
-        model.disconnect(); model.connect(); runCurrent() // IO dispatched for the old session cannot append.
+        assertEquals(PendingCamera(copying.ticket, preparing = true), model.state.value.pendingCamera)
+        model.disconnect()
+        assertNull(model.state.value.pendingCamera)
+        model.connect(); runCurrent() // IO dispatched for the old session cannot append.
         model.updateDraft("new"); val live = take()
         for (stale in listOf(canceled, old, copying)) model.cameraResult(stale.ticket, true)
-        assertEquals(live.ticket, model.awaitingCameraTicket); assertTrue(live.file.exists()); assertTrue(model.state.value.files.isEmpty())
+        assertEquals(live.ticket, model.awaitingCameraTicket)
+        assertEquals(PendingCamera(live.ticket), model.state.value.pendingCamera)
+        assertTrue(live.file.exists()); assertTrue(model.state.value.files.isEmpty())
         assertEquals("new", model.state.value.draft); model.disconnect()
         assertEquals(listOf(canceled.file, old.file, copying.file, live.file), revoked)
         assertTrue(temp.root.walk().none { it.isFile })

@@ -6,10 +6,13 @@
   const editor = document.querySelector('#text');
   const leading = row.querySelector('.composer-tools-start');
   const trailing = row.querySelector('.composer-tools-end');
+  const send = row.querySelector('.send');
   const px = value => parseFloat(value) || 0;
   let pending = 0, lastEditorWidth = 0, lastFont = '';
 
   function toolsWidth(group) {
+    // The folded Send stays measurable while out of flow. Counting its full
+    // width keeps the extra preview space from changing the layout boundary.
     const widths = Array.from(group.children, element => element.getBoundingClientRect().width).filter(width => width > 0);
     return widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * px(getComputedStyle(group).columnGap);
   }
@@ -30,10 +33,14 @@
     // Keep a usable activation target; very narrow/large-text layouts retain
     // their existing stacked fallback instead of squeezing out the editor.
     const wasCollapsed = composer.classList.contains('is-collapsed');
-    const collapsed = available < minimum && available >= 44 && document.activeElement !== editor;
+    // Keep the keyboard path through Voice to Send open, and never hide a
+    // pressed Send before its click reaches the form.
+    const engaged = document.activeElement === editor || trailing.contains(document.activeElement) || send.matches(':active');
+    const collapsed = available < minimum && available >= 44 && !engaged;
     composer.classList.toggle('is-collapsed', collapsed);
     composer.classList.toggle('is-stacked', available < minimum && !collapsed);
     composer.classList.toggle('is-tools-wrapped', controlsWidth + gap > contentWidth);
+    if (collapsed !== wasCollapsed) interactions.syncHint();
 
     const width = editor.clientWidth;
     const font = [editorStyle.fontSize, editorStyle.lineHeight, editorStyle.fontFamily].join('/');
@@ -58,8 +65,12 @@
   for (const element of [document.documentElement, document.body]) {
     attributes.observe(element, {attributes: true, attributeFilter: ['class', 'style']});
   }
-  editor.addEventListener('focus', schedule);
-  editor.addEventListener('blur', schedule);
+  row.addEventListener('focusin', schedule);
+  row.addEventListener('focusout', schedule);
+  // Some browsers activate a button without moving keyboard focus to it.
+  send.addEventListener('pointerdown', schedule);
+  window.addEventListener('pointerup', schedule);
+  window.addEventListener('pointercancel', schedule);
   // A font transition may finish after the attribute observer measures its
   // starting size, without changing this fixed-height editor's observed box.
   editor.addEventListener('transitionend', schedule);
