@@ -117,11 +117,8 @@ struct AdaptiveComposer<Leading: View, Editor: View, Microphone: View, Send: Vie
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.microphone = $0 }
             send()
                 .focused(trailingFocus, equals: .send)
-                .opacity(hidesSend ? 0 : 1)
-                .allowsHitTesting(!hidesSend)
-                .accessibilityHidden(hidesSend)
-                .disabled(hidesSend)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.send = $0 }
+                .modifier(HiddenKeepingSize(isHidden: hidesSend))
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured.width = $0 }
     }
@@ -190,5 +187,14 @@ struct ComposerLayout: Layout {
             subviews[index].place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
                                   anchor: .topLeading, proposal: .init(width: rect.width, height: rect.height))
         }
+    }
+}
+
+/// `.hidden()` keeps the measured size while removing drawing, hit testing and the accessibility
+/// element. A transparent Send with `.accessibilityHidden` stayed in the iOS 27.0 accessibility tree.
+private struct HiddenKeepingSize: ViewModifier {
+    let isHidden: Bool
+    func body(content: Content) -> some View {
+        if isHidden { content.hidden() } else { content }
     }
 }
