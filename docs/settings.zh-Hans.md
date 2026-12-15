@@ -39,9 +39,9 @@ Web 姓名框在输入时自动保存到本机，无需单独的 Save name 按�
 
 ## 时间显示
 
-**Requested（Xalalau，2026-12-12；Max 于 2026-12-13 明确范围）**：在 **Profile & appearance** 的 Appearance 后增加 **Time display**。**Use a custom time zone on this device** 开启本机 **Device time zone** 选择器；否则界面跟随当前系统时区，升级后保留既有默认行为。显示简短提示：“Times are saved in UTC. These options only change how times are shown.”
+**Decided（Max，2026-12-13；Xalalau 于 2026-12-12 提出）**：在 **Profile & appearance** 的 Appearance 后增加 **Time display**。**Use a custom time zone on this device** 开启本机 **Device time zone** 选择器；否则界面跟随当前系统时区，升级后保留既有默认行为。显示简短提示：“Times are saved in UTC. These options only change how times are shown.”
 
-在现有分组内标明本机范围。复用原生选择器及当前主题/组件；UTC 时间点、过期、导出、草稿与选择保持不变。[时间显示约定](time-display.zh-Hans.md)定义本机持久化、系统时区变化、不支持时区的回退及验收要求。此偏好不新增服务器设置或网络请求，合并后才标为 Decided。
+在现有分组内标明本机范围。复用原生选择器及当前主题/组件；UTC 时间点、过期、导出、草稿与选择保持不变。[时间显示约定](time-display.zh-Hans.md)定义本机持久化、系统时区变化、不支持时区的回退及验收要求。此偏好不新增服务器设置或网络请求。
 
 ## 图片大小与任务分组
 

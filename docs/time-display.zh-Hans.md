@@ -2,7 +2,7 @@
 
 > [English](time-display.md) | 简体中文
 
-**Requested（Xalalau，2026-12-12；Max 于 2026-12-13 明确范围）**：Ferry 以 UTC 保存并传输时间戳。每个客户端自行决定如何显示，默认跟随操作系统时区，只有此浏览器或原生应用安装明确开启本机覆盖后才使用自选时区。未开启覆盖的用户升级后，显示时间保持原有行为。合并后才将此行为标为 Decided；范围遵循 [Max 的评审](https://github.com/max1874/ferry/pull/111#issuecomment-7665543650)。
+**Decided（Max，2026-12-13；Xalalau 于 2026-12-12 提出）**：Ferry 以 UTC 保存并传输时间戳。每个客户端自行决定如何显示，默认跟随操作系统时区，只有此浏览器或原生应用安装明确开启本机覆盖后才使用自选时区。未开启覆盖的用户升级后，显示时间保持原有行为。范围遵循 [Max 的评审](https://github.com/max1874/ferry/pull/111#issuecomment-7665543650)。
 
 ## Settings 与作用范围
 

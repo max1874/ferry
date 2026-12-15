@@ -3,10 +3,15 @@
 const FerryTimeDisplay = (() => {
   const identifier = value => typeof value === 'string' && value.length <= 255 &&
     /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(value);
+  // Formatting runs per timestamp; probe each identifier once instead of building a formatter every call.
+  const known = new Map();
   function supported(value) {
     if (!identifier(value)) return false;
-    try { new Intl.DateTimeFormat([], {timeZone:value}).format(0); return true; }
-    catch { return false; }
+    if (!known.has(value)) {
+      try { new Intl.DateTimeFormat([], {timeZone:value}).format(0); known.set(value, true); }
+      catch { known.set(value, false); }
+    }
+    return known.get(value);
   }
   const device = () => {
     const value = new Intl.DateTimeFormat().resolvedOptions().timeZone;
