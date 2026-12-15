@@ -31,7 +31,7 @@ nonisolated struct ComposerLayoutMetrics {
     /// above before choosing this presentation, so the recovered space cannot flip it back to wide.
     var collapsed: Bool {
         let controls = hasAttachments ? trailing : compactTrailing ?? trailing
-        return permitsCollapse && !isFocused && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return permitsCollapse && !isFocused && draft.allSatisfy(\.isWhitespace)
             && needsWritingRow && availableEditorWidth(trailing: controls) >= 44
     }
 
@@ -117,6 +117,7 @@ struct AdaptiveComposer<Leading: View, Editor: View, Microphone: View, Send: Vie
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.microphone = $0 }
             send()
                 .focused(trailingFocus, equals: .send)
+                .disabled(hidesSend)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.send = $0 }
                 .modifier(HiddenKeepingSize(isHidden: hidesSend))
         }
