@@ -23,15 +23,15 @@ import XCTest
         XCTAssertEqual(editor.placeholder.text, "Message")
 
         state.text = "First line\nSecond line\nThird line"
-        await settle(controller) { editor.text == state.text }
+        await settle(controller) { editor.text == state.text && !editor.isCollapsed && state.sendEnabled }
         editor.selectedRange = NSRange(location: 6, length: 4)
         let selection = editor.selectedRange
         state.width = 400
-        await settle(controller) { editor.bounds.width > 220 && editor.isCollapsed }
+        await settle(controller) { editor.bounds.width == 400 && !editor.isCollapsed }
         XCTAssertTrue(input(in: controller.view) === editor)
         XCTAssertEqual(editor.text, state.text)
         XCTAssertEqual(editor.selectedRange, selection)
-        XCTAssertNotNil(editor.layer.mask, "Recovered width may exceed the writing budget; compact ink still stays on one line")
+        XCTAssertNil(editor.layer.mask, "An unfocused nonblank draft keeps its full writing row")
 
         state.focused = true
         await settle(controller) { editor.isFirstResponder && !editor.isCollapsed && state.sendEnabled }
@@ -54,6 +54,51 @@ import XCTest
         XCTAssertEqual(editor.selectedRange, composingSelection)
         XCTAssertEqual(editor.text(in: try XCTUnwrap(editor.markedTextRange)), markedText)
         editor.unmarkText()
+    }
+
+    func testNativeFocusDismissalCollapsesOnlyWhitespaceAndPreservesTheDraft() async throws {
+        let state = ComposerFixtureState()
+        let controller = UIHostingController(rootView: ComposerFixture(state: state))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.endEditing(true); window.isHidden = true; previous?.makeKeyAndVisible() }
+
+        await settle(controller) { self.input(in: controller.view)?.isCollapsed == true }
+        let editor = try XCTUnwrap(input(in: controller.view))
+        state.text = " \t\n\u{00A0} "
+        state.focused = true
+        await settle(controller) { editor.isFirstResponder && !editor.isCollapsed && state.sendEnabled }
+        editor.selectedRange = NSRange(location: 1, length: 2)
+        let selection = editor.selectedRange
+        XCTAssertTrue(editor.resignFirstResponder())
+        await settle(controller) { !state.focused && editor.isCollapsed && !state.sendEnabled }
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertTrue(input(in: controller.view) === editor)
+        XCTAssertEqual(editor.text, " \t\n\u{00A0} ")
+        XCTAssertEqual(editor.selectedRange, selection)
+
+        state.focused = true
+        state.text = " first line\nsecond line "
+        await settle(controller) { editor.isFirstResponder && editor.text == state.text && !editor.isCollapsed }
+        XCTAssertTrue(editor.resignFirstResponder())
+        state.hint = "Write your reply"
+        await settle(controller) {
+            !state.focused && !editor.isFirstResponder && editor.placeholder.text == state.hint
+        }
+        XCTAssertFalse(editor.isCollapsed)
+        XCTAssertTrue(state.sendEnabled)
+        XCTAssertEqual(editor.bounds.width, 320, accuracy: 0.5)
+        XCTAssertEqual(editor.text, " first line\nsecond line ")
+
+        // Clearing a draft while already unfocused re-evaluates the same predicate.
+        state.text = " \n "
+        await settle(controller) { editor.isCollapsed && !state.sendEnabled }
+        XCTAssertTrue(input(in: controller.view) === editor)
+        XCTAssertEqual(editor.text, state.text)
+        XCTAssertEqual(state.sends, 0)
     }
 
     func testRealContainerRestoresSendForAttachmentsAndContextualHintOnlyOutsideCollapse() async throws {
@@ -118,10 +163,12 @@ import XCTest
 
 private struct ComposerFixture: View {
     @Bindable var state: ComposerFixtureState
+    @FocusState private var trailingFocus: ComposerTrailingFocus?
 
     var body: some View {
         AdaptiveComposer(minimumEditorWidth: 204 + 2 * MessageInput.horizontalInset,
-                         isFocused: state.focused, hasAttachments: state.hasAttachments) {
+                         isFocused: state.focused, draft: state.text, hasAttachments: state.hasAttachments,
+                         trailingFocus: $trailingFocus) {
             Button("Attach") { }.frame(width: 106, height: 50)
         } editor: { collapsed in
             MessageInput(hint: state.hint, text: $state.text, isFocused: $state.focused,

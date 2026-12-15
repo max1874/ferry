@@ -5,6 +5,12 @@ import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -12,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
@@ -26,12 +33,16 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertFalse
@@ -42,6 +53,7 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -67,6 +79,8 @@ class ComposerLayoutTest {
     private val state = mutableStateOf(FerryUiState(deviceName = "Pixel", timelinePage = PagePosition(before = 0)))
     private lateinit var host: View
     private lateinit var inputMode: InputModeManager
+    private lateinit var back: OnBackPressedDispatcher
+    private var appHost: ComposerAppHost? = null
     private val scope = TestScope()
     private val service = FerryViewModelTest.FakeService()
     private val model = FerryViewModel(
@@ -80,17 +94,23 @@ class ComposerLayoutTest {
     @After fun close() {
         model.disconnect()
         scope.cancel()
+        appHost?.close()
     }
 
-    private fun show(fontScale: Float = 1f, focused: Boolean = true, liveState: Boolean = false) {
+    private fun show(fontScale: Float = 1f, focused: Boolean = true, liveState: Boolean = false, timeline: Boolean = false) {
         RuntimeEnvironment.setFontScale(fontScale)
+        if (timeline) appHost = ComposerAppHost(model)
         compose.setContent {
             host = LocalView.current
             inputMode = LocalInputModeManager.current
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
             val modelState = model.state.collectAsState().value
             FerryTheme(darkTheme = dark.value) {
                 Box(Modifier.width(width.value).background(MaterialTheme.colorScheme.background).testTag("composer-review")) {
-                    Composer(if (liveState) modelState else state.value.copy(draft = modelState.draft), model,
+                    if (timeline) FerryApp(model, false, checkNotNull(appHost).pickers,
+                        modelState.copy(display = modelState.display.copy(theme = if (dark.value) ThemeChoice.Dark else ThemeChoice.Light)),
+                        onCamera = {})
+                    else Composer(if (liveState) modelState else state.value.copy(draft = modelState.draft), model,
                         onPickPhoto = {}, onPickFile = {}, onCamera = {})
                 }
             }
@@ -120,7 +140,7 @@ class ComposerLayoutTest {
         assertInline()
         compose.runOnIdle { assertEquals("Wide editors keep their existing line limit", 5, editor().maxLines) }
         compose.runOnIdle { width.value = 360.dp }
-        assertCollapsed()
+        assertStacked()
         focusEditor(true)
         assertStacked()
         compose.runOnIdle {
@@ -378,7 +398,8 @@ class ComposerLayoutTest {
         connect()
         model.updateDraft("A deliberate message")
         show(focused = false, liveState = true)
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+        assertStacked()
+        compose.onNodeWithContentDescription("Send").assertIsDisplayed()
         focusEditor(true)
         val send = compose.onNodeWithContentDescription("Send").assertIsEnabled()
         val position = action("Send")
@@ -388,7 +409,7 @@ class ComposerLayoutTest {
         assertEquals(position, action("Send"))
         send.performTouchInput { cancel() }
         compose.runOnIdle { scope.runCurrent() }
-        assertCollapsed()
+        assertStacked()
         compose.runOnIdle {
             assertTrue(service.sentTexts.isEmpty())
             assertEquals("A deliberate message", model.state.value.draft)
@@ -406,6 +427,190 @@ class ComposerLayoutTest {
             assertFalse(model.state.value.isSending)
         }
         assertCollapsed()
+    }
+
+    @Test fun blankDraftsFoldOnlyWithoutFocusAndNonblankDraftsStayExpanded() {
+        show(focused = false)
+        val original = compose.runOnIdle { editor() }
+        val drafts = listOf("", " ", " \t\n\r\u00a0\u2003", "A draft", " \nA draft\nwith another line \t")
+        for (isDark in listOf(false, true)) {
+            compose.runOnIdle { dark.value = isDark }
+            for (draft in drafts) {
+                focusEditor(true)
+                compose.runOnIdle { editor().setText(draft); editor().setSelection(0, draft.length) }
+                assertStacked()
+                focusEditor(false)
+                if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
+                compose.runOnIdle {
+                    assertSame(original, editor())
+                    assertFalse(editor().hasFocus())
+                    assertEquals(draft, editor().text.toString())
+                    assertEquals(draft, model.state.value.draft)
+                    assertEquals(0, editor().selectionStart)
+                    assertEquals(draft.length, editor().selectionEnd)
+                }
+            }
+        }
+        compose.runOnIdle { model.updateDraft(" \n\t") }
+        assertCollapsed()
+        compose.runOnIdle { assertSame(original, editor()); assertEquals(" \n\t", editor().text.toString()) }
+    }
+
+    @Test fun backDismissesActualFocusAndOnlyBlankDraftsFold() {
+        show()
+        val original = compose.runOnIdle { editor() }
+        for (draft in listOf("", " \n\t", "A preserved draft\nwith another line")) {
+            focusEditor(true)
+            compose.runOnIdle { editor().setText(draft); editor().setSelection(0, draft.length) }
+            assertStacked()
+            compose.runOnIdle { back.onBackPressed() }
+            compose.waitForIdle()
+            compose.runOnIdle {
+                assertSame(original, editor())
+                assertFalse("Back must leave the native editor unfocused", editor().hasFocus())
+                assertEquals(draft, editor().text.toString())
+                assertEquals(draft, model.state.value.draft)
+                assertEquals(0, editor().selectionStart)
+                assertEquals(draft.length, editor().selectionEnd)
+            }
+            if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
+        }
+    }
+
+    @Test fun hidingTheImeReleasesFocusButAnInitiallyHiddenKeyboardDoesNot() {
+        show()
+        assertStacked()
+        compose.runOnIdle { assertTrue("Hardware keyboard focus must survive a hidden IME", editor().hasFocus()) }
+        for (draft in listOf(" \t\n", "A preserved draft")) {
+            focusEditor(true)
+            compose.runOnIdle { editor().setText(draft) }
+            dispatchIme(visible = true)
+            compose.runOnIdle { assertTrue(editor().hasFocus()) }
+            dispatchIme(visible = false)
+            compose.runOnIdle {
+                assertFalse("IME dismissal must clear native focus, not just hide the keyboard", editor().hasFocus())
+                assertEquals(draft, model.state.value.draft)
+            }
+            if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
+        }
+        focusEditor(true)
+        dispatchIme(visible = false)
+        compose.runOnIdle { assertTrue("No visible-to-hidden transition means no dismissal", editor().hasFocus()) }
+    }
+
+    @Test fun emptyTimelineBackgroundTapDismissesFocusWithoutChangingTheDraft() {
+        connect()
+        show(timeline = true)
+        assertBackgroundDismissal()
+    }
+
+    @Test fun populatedTimelineBackgroundTapDismissesFocusAndKeepsMessageActions() {
+        val message = FerryMessage.Text("background", 1, "Browser", DeviceKind.BROWSER,
+            "2026-12-15T12:00:00Z", "A timeline message")
+        service.historyResult = { _, _ -> HistoryPage(SearchPage(listOf(message), 0), 1, 0, 0, 0) }
+        connect()
+        show(timeline = true)
+        compose.onNodeWithText(message.text).assertIsDisplayed()
+        assertBackgroundDismissal()
+        focusEditor(true)
+        compose.onNodeWithText(message.text).performTouchInput { longClick() }
+        compose.onNodeWithText("Copy").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Open menu").performTouchInput { click() }
+        compose.onNodeWithText("Devices").assertIsDisplayed()
+        compose.runOnIdle {
+            assertFalse("Opening navigation must retire the composer's focus even without an IME", editor().hasFocus())
+            back.onBackPressed()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Devices").assertIsNotDisplayed()
+        compose.runOnIdle {
+            assertFalse("Returning from navigation must not restore the dismissed editor focus", editor().hasFocus())
+            assertEquals("A preserved draft\nwith another line", model.state.value.draft)
+        }
+    }
+
+    private fun assertBackgroundDismissal() {
+        val original = compose.runOnIdle { editor() }
+        for (draft in listOf("", " \t\n", "A preserved draft\nwith another line")) {
+            focusEditor(true)
+            compose.runOnIdle { editor().setText(draft); editor().setSelection(0, draft.length) }
+            assertStacked()
+            // The real empty/populated timeline's gutter, outside message controls and the composer.
+            compose.onNodeWithTag("composer-review").performTouchInput { click(Offset(2f, 140f)) }
+            compose.waitForIdle()
+            compose.runOnIdle {
+                assertSame(original, editor())
+                assertFalse("A background tap must clear the native editor's actual focus", editor().hasFocus())
+                assertEquals(draft, editor().text.toString())
+                assertEquals(draft, model.state.value.draft)
+                assertEquals(0, editor().selectionStart)
+                assertEquals(draft.length, editor().selectionEnd)
+            }
+            if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
+        }
+    }
+
+    private fun dispatchIme(visible: Boolean) {
+        compose.runOnIdle {
+            ViewCompat.dispatchApplyWindowInsets(host, WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, if (visible) 300 else 0))
+                .setVisible(WindowInsetsCompat.Type.ime(), visible)
+                .build())
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun emptyComposerKeepsControlsDuringKeyboardTraversalUntilBackLeavesThem() {
+        connect()
+        show(liveState = true)
+        compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
+        focusEditor(true)
+        val visited = mutableListOf<String>()
+        val trace = JSONArray()
+        for (step in 1..6) {
+            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            assertStacked()
+            val next = listOf("Camera", "Record voice message").firstOrNull { label ->
+                compose.onNodeWithContentDescription(label).fetchSemanticsNode().config
+                    .getOrElse(SemanticsProperties.Focused) { false }
+            }
+            compose.runOnIdle {
+                trace.put(JSONObject().put("step", step).put("action", next ?: "leading")
+                    .put("editor_focused", editor().hasFocus()).put("draft", editor().text.toString()))
+                assertFalse("Tab must release the native editor: $trace", editor().hasFocus())
+                assertEquals("Tab navigates without adding text: $trace", "", model.state.value.draft)
+            }
+            if (next != null) visited += next
+            if (next == "Record voice message") break
+        }
+        assertEquals("Both trailing actions remain reachable with an empty draft: $trace",
+            listOf("Camera", "Record voice message"), visited)
+        fun recordFocus(stage: String): JSONObject {
+            val controls = JSONObject()
+            for (label in listOf("Add attachments", "Camera", "Record voice message", "Send")) {
+                controls.put(label, compose.onNodeWithContentDescription(label).fetchSemanticsNode().config
+                    .getOrElse(SemanticsProperties.Focused) { false })
+            }
+            return compose.runOnIdle {
+                JSONObject().put("stage", stage).put("controls", controls)
+                    .put("editor_focused", editor().hasFocus()).put("host_focused", host.isFocused)
+                    .put("native_focus", host.rootView.findFocus()?.javaClass?.name)
+                    .put("root_focus_order", (host.rootView as? ViewGroup)?.descendantFocusability)
+                    .put("root_accessibility", host.rootView.importantForAccessibility)
+                    .put("editor_bounds", editorBounds().toString()).put("max_lines", editor().maxLines)
+            }
+        }
+        trace.put(recordFocus("before_back"))
+        compose.runOnIdle { back.onBackPressed() }
+        compose.waitForIdle()
+        trace.put(recordFocus("after_back"))
+        compose.runOnIdle { assertFalse("Back must leave the native editor unfocused: $trace", editor().hasFocus()) }
+        assertCollapsed()
+        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+        uiScreenshotDirectory()?.let {
+            File(it, "android-composer-empty-keyboard.json").writeText(JSONObject().put("steps", trace)
+                .put("editor_focused_after_back", false).put("collapsed_after_back", true).toString(2))
+        }
     }
 
     @Test fun keyboardFocusCanMoveFromTheEditorToSendAndActivateIt() {
@@ -484,8 +689,8 @@ class ComposerLayoutTest {
             }
             compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-compact-$mode.png")
             compose.runOnIdle { model.updateDraft("A preserved draft\nwith another line") }
-            assertCollapsed()
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-compact-draft-$mode.png")
+            assertStacked()
+            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-unfocused-draft-$mode.png")
             focusEditor(true)
             assertStacked()
             compose.onNodeWithContentDescription("Send").assertIsDisplayed().assertIsEnabled()
@@ -603,4 +808,11 @@ class ComposerLayoutTest {
         val top = (location[1] - origin[1]).toFloat()
         return Rect(left, top, left + field.width, top + field.height)
     }
+}
+
+/** Registers production pickers before STARTED; the scene never opens a system picker. */
+private class ComposerAppHost(model: FerryViewModel) : AutoCloseable {
+    private val activity = Robolectric.buildActivity(ComponentActivity::class.java).create()
+    val pickers = FerryPickers(activity.get(), model)
+    override fun close() { activity.destroy() }
 }

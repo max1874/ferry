@@ -8,10 +8,10 @@ import XCTest
     private let microphone = CGSize(width: 50, height: 50)
     private var editorInsets: CGFloat { 2 * MessageInput.horizontalInset }
 
-    private func metrics(width: CGFloat, bodySize: CGFloat = 17, focused: Bool = true, attachments: Bool = false) -> ComposerLayoutMetrics {
+    private func metrics(width: CGFloat, bodySize: CGFloat = 17, focused: Bool = true, draft: String = "", attachments: Bool = false) -> ComposerLayoutMetrics {
         ComposerLayoutMetrics(width: width, leading: leading, trailing: trailing,
                               minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: bodySize) + editorInsets,
-                              isFocused: focused, hasAttachments: attachments, compactTrailing: microphone)
+                              isFocused: focused, draft: draft, hasAttachments: attachments, compactTrailing: microphone)
     }
 
     func testNarrowComposerGivesTypingTheWholeRowAboveEveryControl() {
@@ -77,6 +77,27 @@ import XCTest
         XCTAssertFalse(editing.collapsed)
         XCTAssertFalse(editing.inline)
         XCTAssertEqual(editing.editorWidth, 320)
+    }
+
+    func testCollapseRequiresBothLostFocusAndATrimmedEmptyDraft() {
+        for draft in ["", " \t\r\n", "\u{00A0}\u{2003}\u{2028}"] {
+            let idle = metrics(width: 320, focused: false, draft: draft)
+            XCTAssertTrue(idle.collapsed, "Whitespace alone must not keep the writing row open")
+            XCTAssertTrue(idle.hidesSend)
+            XCTAssertFalse(metrics(width: 320, focused: true, draft: draft).collapsed,
+                           "Editor or trailing-control focus keeps the writing row available")
+            XCTAssertFalse(metrics(width: 760, focused: false, draft: draft).collapsed)
+        }
+        for draft in ["text", " \n draft \t", "\u{200B}"] {
+            let idle = metrics(width: 320, focused: false, draft: draft)
+            XCTAssertFalse(idle.collapsed, "Losing focus must not hide a nonblank draft")
+            XCTAssertFalse(idle.hidesSend)
+            XCTAssertEqual(idle.editorWidth, 320)
+            XCTAssertTrue(metrics(width: 760, focused: false, draft: draft).inline)
+        }
+        let attachment = metrics(width: 320, focused: false, draft: " \n ", attachments: true)
+        XCTAssertTrue(attachment.collapsed)
+        XCTAssertFalse(attachment.hidesSend, "A blank draft never hides Send for a pending attachment")
     }
 
     func testIdleCollapseKeepsATapTargetAndLeavesWideLayoutUnchanged() {

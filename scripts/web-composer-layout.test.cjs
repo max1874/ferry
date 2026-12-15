@@ -205,7 +205,7 @@ test('available writing space reacts to the sidebar, visible controls and editor
   assert.deepEqual(errors, []);
 });
 
-test('only a narrow writing row folds at rest and reveals the unchanged editor on activation', async t => {
+test('only an empty narrow writing row folds at rest and nonblank drafts keep the unchanged editor open', async t => {
   const {page, errors} = await startFixture(t, null, null, {
     contextOptions: {viewport: {width: 390, height: 840}, reducedMotion: 'reduce', locale: 'en-US', hasTouch: true},
     launchArgs: ['--no-sandbox'],
@@ -231,8 +231,11 @@ test('only a narrow writing row folds at rest and reveals the unchanged editor o
   const expanded = await geometry(page);
   assertStacked(expanded);
   await page.locator('#attach').focus();
-  const foldedDraft = await geometry(page);
-  assert.ok(Math.abs(foldedDraft.text.height - folded.text.height) <= 1, 'An unfocused narrow draft folds to the same single-row height');
+  const restingDraft = await geometry(page);
+  assertStacked(restingDraft);
+  assert.ok(Math.abs(restingDraft.text.height - expanded.text.height) <= 1,
+    'An unfocused nonblank draft retains the complete writing area');
+  assert.equal(restingDraft.send.visible, true);
   assert.equal(await input.inputValue(), draft);
   await input.focus();
   const restored = await geometry(page);
@@ -257,6 +260,79 @@ test('only a narrow writing row folds at rest and reveals the unchanged editor o
   assert.deepEqual(errors, []);
 });
 
+
+test('background taps and Escape dismiss focus, folding only trimmed-empty drafts without modifying them', async t => {
+  const {page, errors} = await startFixture(t, null, null, {
+    contextOptions: {viewport: {width: 390, height: 840}, reducedMotion: 'reduce', locale: 'en-US', hasTouch: true},
+  });
+  const input = page.locator('#text'), background = page.locator('#conversation');
+  await input.evaluate(element => { window.dismissedComposerEditor = element; });
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/(?:messages\/(?:text|file)|interactions)$/.test(new URL(request.url()).pathname)) writes.push(request.url());
+  });
+  const drafts = ['', ' \t\n\u00a0 ', ' \nKeep this draft\n '];
+  for (const draft of drafts) {
+    for (const dismiss of ['tap', 'click', 'Escape']) {
+      await input.fill(draft);
+      await input.evaluate(element => element.setSelectionRange(0, Math.min(3, element.value.length)));
+      assertStacked(await geometry(page));
+      if (dismiss === 'tap') await background.tap({position: {x: 4, y: 100}});
+      else if (dismiss === 'click') await background.click({position: {x: 4, y: 100}});
+      else await input.press('Escape');
+      const box = await geometry(page);
+      const state = await input.evaluate(element => ({
+        same: element === window.dismissedComposerEditor, focused: document.activeElement === element,
+        value: element.value, start: element.selectionStart, end: element.selectionEnd,
+      }));
+      assert.deepEqual(state, {same: true, focused: false, value: draft, start: 0, end: Math.min(3, draft.length)},
+        dismiss + ' must remove real focus without rewriting the draft or selection');
+      if (draft.trim()) {
+        assertStacked(box);
+        assert.equal(box.send.visible, true);
+        assert.equal(box.placeholder, 'Send to other devices');
+      } else {
+        assert.match(box.layout, /\bis-collapsed\b/);
+        assert.equal(box.send.visible, false);
+        assert.equal(box.placeholder, 'Message');
+      }
+    }
+  }
+  await page.reload();
+  await page.locator('#composer-controls:enabled').waitFor({state: 'attached'});
+  assert.equal(await input.inputValue(), drafts.at(-1), 'Restoration keeps the raw nonblank draft');
+  assert.equal(await input.evaluate(element => document.activeElement === element), false);
+  assertStacked(await geometry(page));
+
+  // A cancelled IME composition is not an instruction to close the editor.
+  await input.fill(' ');
+  await input.evaluate(element => element.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Escape', isComposing: true, bubbles: true, cancelable: true,
+  })));
+  assert.equal(await input.evaluate(element => document.activeElement === element), true);
+  assertStacked(await geometry(page));
+  await input.evaluate(element => {
+    element.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+    element.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+  });
+  assert.equal(await input.evaluate(element => document.activeElement === element), true,
+    'An active composition also protects Escape when the key event omits IME metadata');
+  assertStacked(await geometry(page));
+  await input.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true})));
+  await input.press('Escape');
+  assert.match((await geometry(page)).layout, /\bis-collapsed\b/);
+
+  // The same dismissal at a wide width leaves the normal inline layout intact.
+  await page.setViewportSize({width: 1280, height: 840});
+  await input.focus();
+  await input.press('Escape');
+  const wide = await geometry(page);
+  assertInline(wide);
+  assert.equal(wide.placeholder, 'Send to other devices');
+  assert.equal(wide.send.visible, true);
+  assert.deepEqual(writes, [], 'Dismissing the editor never sends');
+  assert.deepEqual(errors, []);
+});
 
 test('the full control budget stays stable when the compact field gains the hidden Send width', async t => {
   const {page, errors} = await startFixture(t, null, null, {
@@ -317,6 +393,10 @@ test('compact text sending survives held pointer activation and the keyboard pat
   await page.locator('#messages .message-text').filter({hasText: 'A deliberate pointer send'}).waitFor();
   await page.waitForFunction(() => document.querySelector('#text').value === '');
 
+  await page.locator('#conversation').click({position: {x: 4, y: 100}});
+  assert.match((await geometry(page)).layout, /\bis-collapsed\b/,
+    'The confirmed send clears the draft, so leaving Send can fold it again');
+
   await input.fill('A deliberate keyboard send');
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'voice-record');
@@ -344,16 +424,21 @@ test('compact text sending survives held pointer activation and the keyboard pat
   assert.equal(await send.isVisible(), true);
   assert.equal(await send.isEnabled(), true);
   await page.locator('#attach').focus();
+  const retained = await geometry(page);
+  assertStacked(retained);
+  assert.equal(retained.send.visible, true, 'A failed nonblank draft stays expanded after focus leaves');
+  await input.fill(' \t\n ');
+  await input.press('Escape');
   const resting = await geometry(page);
   assert.match(resting.layout, /\bis-collapsed\b/);
-  assert.equal(resting.send.visible, false, 'Leaving the editing/Send path restores the compact bar');
+  assert.equal(resting.send.visible, false, 'Leaving a whitespace-only draft restores the compact bar');
   assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).count(), 0,
     'The hidden action must also leave the accessibility tree');
   assert.equal(await input.getAttribute('aria-label'), 'Message');
   assert.deepEqual(errors, []);
 });
 
-test('every attachment entry reveals Send in the compact bar without sending or replacing its draft', async t => {
+test('every attachment entry preserves Send and leaves nonblank drafts expanded without sending', async t => {
   const {page, errors} = await startFixture(t, null, null, {
     contextOptions: {viewport: {width: 390, height: 840}, reducedMotion: 'reduce', locale: 'en-US', hasTouch: true},
     launchArgs: ['--use-fake-device-for-media-stream'],
@@ -371,16 +456,18 @@ test('every attachment entry reveals Send in the compact bar without sending or 
     await queue.waitFor();
     await page.locator('#attach').focus();
     const box = await geometry(page);
-    assert.match(box.layout, /\bis-collapsed\b/, label);
+    if (expectedDraft.trim()) assertStacked(box);
+    else assert.match(box.layout, /\bis-collapsed\b/, label);
     assert.equal(box.send.visible, true, label);
     assert.equal(await send.isEnabled(), true, label);
-    assert.equal(box.placeholder, 'Message', label);
+    assert.equal(box.placeholder, expectedDraft.trim() ? 'Send to other devices' : 'Message', label);
     assert.equal(await input.inputValue(), expectedDraft, label);
     assert.deepEqual(writes, [], label + ' must only queue');
     await queue.locator('.remove-file').click();
     await queue.waitFor({state: 'detached'});
     await page.locator('#attach').focus();
-    assert.equal((await geometry(page)).send.visible, false, label + ' removal hides Send again');
+    assert.equal((await geometry(page)).send.visible, Boolean(expectedDraft.trim()),
+      label + ' removal hides Send only with a blank, unfocused draft');
   }
 
   await page.locator('#file').setInputFiles(textFile('picker.txt'));
@@ -506,9 +593,11 @@ test('Light and Dark show the space reclaimed by compact, expanded, attachment a
   await page.bringToFront();
   const input = page.locator('#text');
   const records = [];
-  const rest = () => page.locator('#composer').evaluate(form => {
-    if (form.contains(document.activeElement)) document.activeElement.blur();
-  });
+  const rest = async () => {
+    await page.locator('#conversation').tap({position: {x: 4, y: 100}});
+    assert.equal(await input.evaluate(element => document.activeElement === element), false,
+      'Tapping the timeline background must remove the editor focus');
+  };
   for (const theme of ['light', 'dark']) {
     await page.setViewportSize({width: 390, height: 840});
     await page.locator('#settings-button').click();
@@ -533,6 +622,22 @@ test('Light and Dark show the space reclaimed by compact, expanded, attachment a
     assert.ok(expanded.composer.height > compact.composer.height + 40, 'The resting bar gives the timeline another row');
     await screenshot(page, 'composer-' + theme + '-expanded.png');
 
+    const draft = 'A preserved draft\nwith another line';
+    await input.fill(draft);
+    await rest();
+    const unfocusedDraft = {
+      ...await geometry(page),
+      focused: await input.evaluate(element => document.activeElement === element),
+      draft: await input.inputValue(),
+    };
+    assertStacked(unfocusedDraft);
+    assert.equal(unfocusedDraft.focused, false);
+    assert.equal(unfocusedDraft.draft, draft);
+    assert.equal(unfocusedDraft.send.visible, true);
+    await screenshot(page, 'composer-' + theme + '-unfocused-draft.png');
+
+    await input.fill('');
+    await rest();
     await page.locator('#file').setInputFiles({name: 'Crossing-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Review before Send.')});
     await rest();
     const attachment = await geometry(page);
@@ -554,7 +659,7 @@ test('Light and Dark show the space reclaimed by compact, expanded, attachment a
     assert.equal(wide.send.disabled, true);
     assert.equal(wide.placeholder, 'Send to other devices');
     await screenshot(page, 'composer-' + theme + '-wide.png');
-    records.push({theme, compact, expanded, attachment, wide,
+    records.push({theme, compact, expanded, unfocusedDraft, attachment, wide,
       reclaimedInlinePixels: reclaimed, reclaimedHeightPixels: expanded.composer.height - compact.composer.height});
   }
   if (process.env.FERRY_SCREENSHOTS) {

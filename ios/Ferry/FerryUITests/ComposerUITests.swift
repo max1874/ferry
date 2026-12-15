@@ -19,14 +19,36 @@ import XCTest
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertFalse(send.exists, "Collapsed Send must be absent from the accessibility hierarchy")
 
+        let timeline = app.scrollViews["chat-timeline"]
+        XCTAssertTrue(timeline.exists)
+        input.tap()
+        input.typeText(" \n ")
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        app.typeKey(.tab, modifierFlags: [])
+        let microphone = app.buttons["voice-message"]
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"),
+                                             object: microphone)], timeout: 3)
+        XCTAssertTrue(send.exists, "A blank draft must not hide Send while trailing controls retain keyboard focus")
+        // The left inset is bare timeline background, including when the history is empty.
+        timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.25)).tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: send)], timeout: 3)
+        XCTAssertEqual(input.value as? String, " \n ", "Dismissal preserves whitespace in the saved draft")
+
         let body = "composer keyboard " + UUID().uuidString
         input.tap()
+        app.typeKey("a", modifierFlags: .command)
         input.typeText(body)
         XCTAssertTrue(send.waitForExistence(timeout: 3))
+        timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.25)).tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == false"),
+                                             object: input)], timeout: 3)
+        XCTAssertTrue(send.exists, "A nonblank draft keeps its writing row after an outside tap")
+        XCTAssertEqual(input.value as? String, body)
+        input.tap()
         XCTAssertTrue(send.isHittable)
 
         app.typeKey(.tab, modifierFlags: [])
-        let microphone = app.buttons["voice-message"]
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"),
                                              object: microphone)], timeout: 3)
         XCTAssertEqual(input.value as? String, body, "Tab must move native focus, not enter a tab character")

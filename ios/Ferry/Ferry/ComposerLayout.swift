@@ -8,6 +8,7 @@ nonisolated struct ComposerLayoutMetrics {
     let trailing: CGSize
     let minimumEditorWidth: CGFloat
     var isFocused = true
+    var draft = ""
     var hasAttachments = false
     /// The microphone alone. The complete trailing group still decides the wide/narrow boundary.
     var compactTrailing: CGSize? = nil
@@ -30,7 +31,8 @@ nonisolated struct ComposerLayoutMetrics {
     /// above before choosing this presentation, so the recovered space cannot flip it back to wide.
     var collapsed: Bool {
         let controls = hasAttachments ? trailing : compactTrailing ?? trailing
-        return permitsCollapse && !isFocused && needsWritingRow && availableEditorWidth(trailing: controls) >= 44
+        return permitsCollapse && !isFocused && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && needsWritingRow && availableEditorWidth(trailing: controls) >= 44
     }
 
     var hidesSend: Bool { collapsed && !hasAttachments && compactTrailing != nil }
@@ -78,40 +80,43 @@ nonisolated struct ComposerLayoutMetrics {
     }
 }
 
+/// The timeline owns control focus too, so an outside tap dismisses the entire composer.
+enum ComposerTrailingFocus: Hashable { case microphone, send }
+
 /// One geometry owner controls the placeholder, Send semantics and placement. Hidden Send keeps its
 /// natural measurement, but the layout gives its occupied width to the compact editor.
 struct AdaptiveComposer<Leading: View, Editor: View, Microphone: View, Send: View>: View {
     let minimumEditorWidth: CGFloat
     let isFocused: Bool
+    let draft: String
     let hasAttachments: Bool
+    let trailingFocus: FocusState<ComposerTrailingFocus?>.Binding
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let editor: (Bool) -> Editor
     @ViewBuilder let microphone: () -> Microphone
     @ViewBuilder let send: () -> Send
     @State private var measured = ComposerControlSizes()
-    private enum TrailingFocus: Hashable { case microphone, send }
-    @FocusState private var trailingFocus: TrailingFocus?
 
     var body: some View {
         // Tab passes through the microphone before Send. Keep both actions available while
         // keyboard focus remains in this group, even after the text view ends editing.
-        let editing = isFocused || trailingFocus != nil
+        let editing = isFocused || trailingFocus.wrappedValue != nil
         let metrics = ComposerLayoutMetrics(width: measured.width, leading: measured.leading,
                                             trailing: measured.trailing, minimumEditorWidth: minimumEditorWidth,
-                                            isFocused: editing, hasAttachments: hasAttachments,
+                                            isFocused: editing, draft: draft, hasAttachments: hasAttachments,
                                             compactTrailing: measured.microphone)
         let collapsed = measured.isComplete && metrics.collapsed
         let hidesSend = collapsed && !hasAttachments
         ComposerLayout(minimumEditorWidth: minimumEditorWidth, isFocused: editing,
-                       hasAttachments: hasAttachments, permitsCollapse: collapsed) {
+                       draft: draft, hasAttachments: hasAttachments, permitsCollapse: collapsed) {
             leading()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.leading = $0 }
             editor(collapsed)
             microphone()
-                .focused($trailingFocus, equals: .microphone)
+                .focused(trailingFocus, equals: .microphone)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.microphone = $0 }
             send()
-                .focused($trailingFocus, equals: .send)
+                .focused(trailingFocus, equals: .send)
                 .opacity(hidesSend ? 0 : 1)
                 .allowsHitTesting(!hidesSend)
                 .accessibilityHidden(hidesSend)
@@ -139,6 +144,7 @@ private struct ComposerControlSizes {
 struct ComposerLayout: Layout {
     let minimumEditorWidth: CGFloat
     let isFocused: Bool
+    var draft = ""
     var hasAttachments = false
     var permitsCollapse = true
     var spacing: CGFloat = 10
@@ -158,7 +164,7 @@ struct ComposerLayout: Layout {
         let trailing = CGSize(width: microphone.width + spacing + send.width, height: max(microphone.height, send.height))
         let metrics = ComposerLayoutMetrics(width: width, leading: leading, trailing: trailing,
                                             minimumEditorWidth: minimumEditorWidth, isFocused: isFocused,
-                                            hasAttachments: hasAttachments, compactTrailing: microphone,
+                                            draft: draft, hasAttachments: hasAttachments, compactTrailing: microphone,
                                             permitsCollapse: permitsCollapse, spacing: spacing)
         // A zero-height proposal asks the same native editor for its one-line minimum.
         let editor = subviews[1].sizeThatFits(.init(width: metrics.editorWidth, height: metrics.collapsed ? 0 : nil))

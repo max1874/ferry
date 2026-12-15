@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
@@ -89,7 +95,9 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -97,6 +105,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -302,6 +312,13 @@ private fun TimelineScreen(
     onDownload: (String, FerryFile) -> Unit,
 ) {
     val notificationPanel by model.notificationPanel.collectAsStateWithLifecycle()
+    val focus = LocalFocusManager.current
+    val view = LocalView.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Only unclaimed conversation taps dismiss editing; child actions and the composer keep their gestures.
+    val backgroundDismissal = Modifier.pointerInput(focus, view, keyboard) {
+        detectTapGestures(onTap = { dismissComposerFocus(focus, view); keyboard?.hide() })
+    }
     val filtered = state.search?.takeIf { it.filter }
     val displayed = filtered?.hits ?: state.messages
     val restored = remember { model.readingPosition }
@@ -415,13 +432,13 @@ private fun TimelineScreen(
             if (filtered.error != null || filtered.changed) TextButton({ model.search() }) { Text("Refresh filter") }
         }
         if (displayed.isEmpty() && working.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(backgroundDismissal), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (filtered == null && !state.legacyFeed && state.timelinePage.before == null) "Loading history…" else if (filtered == null) "Ready to ferry" else "No matching messages", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(if (filtered == null && !state.legacyFeed && state.timelinePage.before == null) state.statusMessage ?: "Reading the newest messages. Send will be ready when the snapshot is confirmed." else if (filtered == null) "Send text or a file to your other devices." else "Choose other types or tags, or reset the filters.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else Box(Modifier.weight(1f).fillMaxWidth()) {
+        } else Box(Modifier.weight(1f).fillMaxWidth().then(backgroundDismissal)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().layoutBounds(LocalPreviewViewport.current!!),
@@ -463,7 +480,10 @@ private fun TimelineScreen(
         if (batch == null && dropTargetVisible) {
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
-        if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile, onCamera) }
+        if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) {
+            Composer(state, model, onPickPhoto, onPickFile, onCamera,
+                active = !drawer.isOpen && state.activePreviewSurface == PreviewSurface.Timeline)
+        }
         else if (batch != null) SelectionFeedback(state, with(LocalDensity.current) { composerHeight.toDp() })
     }
 }
@@ -824,8 +844,26 @@ private fun UploadBar(upload: UploadProgress, stopping: Boolean, cancel: () -> U
 
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
+/** Android's non-touch mode otherwise restores default focus to the EditText after clearFocus. */
+private fun dismissComposerFocus(focus: FocusManager, view: View) {
+    val root = view.rootView
+    val group = root as? ViewGroup
+    val order = group?.descendantFocusability
+    // Park focus on the visible window root for this dismissal, then restore normal traversal.
+    group?.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+    try {
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        focus.clearFocus()
+    } finally {
+        if (group != null && order != null) group.descendantFocusability = order
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
+internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit,
+                      onCamera: (CameraKind) -> Unit, active: Boolean = true) {
     var menuOpen by remember { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
     var editorCollapsed by remember { mutableStateOf(false) }
@@ -834,6 +872,26 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
     var trailingFocused by remember { mutableStateOf(false) }
     var sendFocused by remember { mutableStateOf(false) }
     val sendPressed by sendInteraction.collectIsPressedAsState()
+    val focus = LocalFocusManager.current
+    val view = LocalView.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.isImeVisible
+    var imeWasVisible by remember { mutableStateOf(false) }
+    // IME Back is handled by the keyboard before the Activity. Observe its actual dismissal,
+    // without treating an initially hidden IME (or a hardware keyboard) as editor focus loss.
+    LaunchedEffect(imeVisible) {
+        if (imeWasVisible && !imeVisible && editorFocused) dismissComposerFocus(focus, view)
+        imeWasVisible = imeVisible
+    }
+    // The timeline stays composed under navigation and sheets. Retire its focus when covered,
+    // but never clear a different field that already owns focus in the newly opened surface.
+    LaunchedEffect(active) {
+        if (!active && (editorFocused || leadingFocused || trailingFocused || sendFocused)) dismissComposerFocus(focus, view)
+    }
+    BackHandler(enabled = active && (editorFocused || leadingFocused || trailingFocused || sendFocused)) {
+        dismissComposerFocus(focus, view)
+        keyboard?.hide()
+    }
     val minimumTextWidth = with(LocalDensity.current) { 200.dp.toPx() }
     // Admit the full inline writing area only after the native editor reports its scaled font and insets.
     var minimumEditorWidth by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
@@ -870,6 +928,7 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                 minimumInlineEditorWidth = { minimumEditorWidth },
                 // Keep Send in place while a press or keyboard focus moves away from the editor.
                 editorFocused = { editorFocused || leadingFocused || trailingFocused || sendFocused || sendPressed },
+                draftIsBlank = state.draft.trim().isEmpty(),
                 hasPendingAttachments = state.files.isNotEmpty() || state.preparingFile ||
                     state.pendingCamera?.preparing == true || state.agent.media != null,
                 onCollapsedChange = { editorCollapsed = it },

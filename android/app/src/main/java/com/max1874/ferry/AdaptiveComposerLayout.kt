@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 internal fun AdaptiveComposerLayout(
     minimumInlineEditorWidth: () -> Float,
     editorFocused: () -> Boolean,
+    draftIsBlank: Boolean,
     hasPendingAttachments: Boolean,
     onCollapsedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -40,8 +41,8 @@ internal fun AdaptiveComposerLayout(
         val writingWidth = width - leading.width - trailing.width - send.width - 2 * gap
         val needsStacked = writingWidth < minimumInlineEditorWidth()
         val previewWidth = writingWidth + if (hasPendingAttachments) 0 else send.width
-        // A resting compact editor keeps a native-sized touch target; focusing restores the writing area.
-        val collapsed = needsStacked && !editorFocused() && previewWidth >= 48.dp.toPx()
+        // Only an unfocused, blank draft can fold; whitespace is kept in the native editor.
+        val collapsed = needsStacked && !editorFocused() && draftIsBlank && previewWidth >= 48.dp.toPx()
         onCollapsedChange(collapsed)
         val showSend = !collapsed || hasPendingAttachments
         val trailingWidth = trailing.width + if (showSend) send.width else 0
