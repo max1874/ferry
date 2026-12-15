@@ -441,7 +441,7 @@ test('compact text sending survives held pointer activation and the keyboard pat
 test('every attachment entry preserves Send and leaves nonblank drafts expanded without sending', async t => {
   const {page, errors} = await startFixture(t, null, null, {
     contextOptions: {viewport: {width: 390, height: 840}, reducedMotion: 'reduce', locale: 'en-US', hasTouch: true},
-    launchArgs: ['--use-fake-device-for-media-stream'],
+    launchArgs: ['--use-fake-device-for-media-stream'], channel: 'chromium',
   });
   await page.bringToFront();
   await page.context().grantPermissions(['microphone'], {origin: new URL(page.url()).origin});
