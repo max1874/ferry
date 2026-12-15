@@ -14,6 +14,8 @@
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>FERRY_UI_COMPOSER_KEYBOARD</key>
+	<string>$(FERRY_UI_COMPOSER_KEYBOARD)</string>
 	<key>FERRY_UI_PASSWORD</key>
 	<string>$(FERRY_UI_PASSWORD)</string>
 	<key>FERRY_UI_SERVER</key>

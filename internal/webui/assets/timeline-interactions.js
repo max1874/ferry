@@ -162,13 +162,17 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     }
     menus.set(m.id, entry); updateGroup(row, c);
   }
+  function syncHint(c = context()) {
+    input.placeholder = input.form?.classList.contains('is-collapsed') ? 'Message' :
+      quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : normalHint;
+  }
   function sync() {
     const c = context(), ready = canSend(c), validQuote = quote.sync(c, !!pending);
     const literal = !!quote.state || input.value.startsWith('/') && !isCommandDraft(c, input.value);
     if (!c.active || document.hidden || pending?.busy) ++abandonReview;
     bar.hidden = c.ordinary || !c.active;
     activity.sync(c);
-    input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : normalHint;
+    syncHint(c);
     if (pending?.uploading && !sameSend(pending, c)) pending.uploading.stopped = true;
     const label = !c.ordinary && !c.files && c.cap && literal ? 'Send as text' : 'Send';
     send.setAttribute('aria-label', label); send.title = label;
@@ -321,7 +325,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     if (p.draft !== undefined && input.value === p.draft) prefill('');
     changed(); input.focus({preventScroll:true});
   };
-  return {sync, markup, remove, closeMenu, sendMedia,
+  return {sync, syncHint, markup, remove, closeMenu, sendMedia,
     quoteAvailable:c => !composing && (c.ordinary ? c.active && !c.blocked && !c.files : canSend(c)),
     quoteAction:quote.action, get quoteDraft() { return quote.state; },
     get attachmentsLocked() { return !!pending || !!quote.state; },

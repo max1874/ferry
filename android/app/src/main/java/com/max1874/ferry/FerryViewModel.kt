@@ -117,7 +117,7 @@ data class FerryUiState(
     val legacyFeed: Boolean = false,
     val export: ExportPanel? = null,
     val voice: VoiceTake? = null,
-    val cameraTicket: String? = null,
+    val pendingCamera: PendingCamera? = null,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
     val forward: MessageForward? = null,
@@ -165,6 +165,7 @@ data class FerryUiState(
         bulkRecall?.busy == true || group?.busy == true || recalling.isNotEmpty() || timelineEditor?.busy == true || clearHistory?.busy == true || autoCleanup?.saving == true
     val hasTransientWork: Boolean get() = agent.media != null || agent.pending?.unknown == true || reply != null || files.isNotEmpty() || preparingFile || capturing || edit != null
     val hasUnsentWork: Boolean get() = draft.isNotEmpty() || hasTransientWork
+    val cameraTicket: String? get() = pendingCamera?.ticket
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
     internal val captureEligible: Boolean get() = agentFilesAllowed && activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         (legacyFeed || timelinePage.before != null) && reply == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
@@ -5140,7 +5141,7 @@ class FerryViewModel(
             val shot = open()
             playbackJob?.cancel()
             camera = shot
-            mutableState.update { it.copy(cameraTicket = shot.ticket, sendError = null) }
+            mutableState.update { it.copy(pendingCamera = PendingCamera(shot.ticket), sendError = null) }
             shot
         } catch (_: Exception) {
             rejectDrop("Could not create private camera output. Check available space and try again.")
@@ -5161,6 +5162,7 @@ class FerryViewModel(
             discardCamera("Could not read the private camera output. Nothing was queued."); return
         }
         camera = null
+        mutableState.update { if (it.cameraTicket == ticket) it.copy(pendingCamera = it.pendingCamera?.copy(preparing = true)) else it }
         val limit = state.value.maxFileBytes
         cameraJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var staged: SelectedContent? = null
@@ -5183,7 +5185,7 @@ class FerryViewModel(
         if (!s.captureEligible) { discardCamera("Capture no longer belongs to the composer."); return }
         cameraReady = null; cameraJob = null
         val entry = QueuedFile(++nextFileId, ready)
-        mutableState.update { it.copy(files = it.files + entry, cameraTicket = null) }
+        mutableState.update { it.copy(files = it.files + entry, pendingCamera = null) }
     }
 
     internal fun discardCamera(error: String? = null) {
@@ -5192,7 +5194,7 @@ class FerryViewModel(
         cameraReady?.droppedFile?.close(); cameraReady = null
         val notice = try { camera?.close(); error } catch (_: Exception) { "Could not clean up camera output." }
         camera = null
-        mutableState.update { it.copy(cameraTicket = null, sendError = notice ?: it.sendError) }
+        mutableState.update { it.copy(pendingCamera = null, sendError = notice ?: it.sendError) }
     }
 
     internal fun requestVoice() {

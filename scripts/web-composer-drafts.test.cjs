@@ -122,22 +122,25 @@ test('composer drafts: Agent remains local until explicit Send, lock gates resto
 test('composer drafts: quota failure is visible, blocks switching, and retries without serializing attachments', async t => {
   const {page, errors} = await fixture(t), input = text(page);
   const room = ok(await api(page, '/api/v1/timelines', 'POST', {name:'Another timeline'}), 201);
-  await page.reload(); await ready(page);
-  await page.evaluate(() => {
+  // Install in the application's realm; evaluate may use an isolated world.
+  // Session storage shares the fixture switch across those execution contexts.
+  await page.addInitScript(() => {
     const set = Storage.prototype.setItem;
-    window.__draftQuota = true;
     Storage.prototype.setItem = function(key, value) {
-      if (window.__draftQuota && key.startsWith('ferry_composer_draft_v1:')) throw new DOMException('Fixture quota', 'QuotaExceededError');
+      if (sessionStorage.getItem('__ferryDraftQuotaFixture') === '1' && key.startsWith('ferry_composer_draft_v1:'))
+        throw new DOMException('Fixture quota', 'QuotaExceededError');
       return set.call(this, key, value);
     };
   });
+  await page.evaluate(() => sessionStorage.setItem('__ferryDraftQuotaFixture', '1'));
+  await page.reload(); await ready(page);
   await input.fill('Full draft retained after quota failure');
   await page.locator('#composer-draft-status').filter({hasText:'could not be saved'}).waitFor();
   await page.locator('#timeline-select').selectOption(room.id);
   await page.locator('#timeline-switch-status').filter({hasText:'could not be saved'}).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('timeline'), null);
   assert.equal(await input.inputValue(), 'Full draft retained after quota failure');
-  await page.evaluate(() => { window.__draftQuota = false; });
+  await page.evaluate(() => sessionStorage.removeItem('__ferryDraftQuotaFixture'));
   await switchTo(page, room.id); await switchTo(page, 'default');
   assert.equal(await input.inputValue(), 'Full draft retained after quota failure');
   await page.locator('#file').setInputFiles({name:'private-attachment.txt', mimeType:'text/plain', buffer:Buffer.from('Files are not serialized')});

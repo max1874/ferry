@@ -290,6 +290,12 @@ body.compact-sidebar { --content-left: 56px; }
 .composer-tools-start { grid-column: 1; grid-row: 1; justify-self: start; }
 .composer-tools-end { grid-column: 3; grid-row: 1; justify-self: end; }
 .composer-row textarea { grid-column: 2; grid-row: 1; min-width: 0; padding-inline: 8px; scrollbar-gutter: stable; }
+/* A folded preview keeps the same editor and hit area. Clip its ink to the
+   existing content box so another line cannot peek through its padding. */
+.composer.is-collapsed .composer-row textarea { white-space: pre; mask: linear-gradient(currentColor 0 0) content-box; }
+/* Keep Send measurable for the full inline layout, but give its width and gap
+   to the resting field. It leaves painting, hit testing and the tab order. */
+.composer.is-collapsed:not(.has-attachment) .send { position: absolute; visibility: hidden; }
 .composer.is-stacked { border-radius: 32px; }
 .composer.is-stacked .composer-row { grid-template-columns: minmax(0, 1fr) max-content; }
 .composer.is-stacked .composer-row textarea { grid-column: 1 / -1; grid-row: 1; }
@@ -308,7 +314,9 @@ body.compact-sidebar { --content-left: 56px; }
 .attach:hover { background: var(--hover); }
 .attach[aria-expanded="true"] { transform: rotate(45deg); }
 .attach svg, .send svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.send { color: var(--on-contrast); background: var(--contrast); }
+/* Visibility must settle before a queued attachment hands focus to Send,
+   including the global reduced-motion rule with its short duration. */
+.send { color: var(--on-contrast); background: var(--contrast); transition-property: none; }
 .send:disabled { color: var(--faint); background: var(--soft); cursor: default; }
 textarea { min-height: 40px; max-height: 180px; width: 100%; resize: none; padding: 9px 2px 7px; color: inherit; background: transparent; border: 0; outline: 0; font-size: 15px; line-height: 1.5; }
 textarea:focus-visible { outline: none; }

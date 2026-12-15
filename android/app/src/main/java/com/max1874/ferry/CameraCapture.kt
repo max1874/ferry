@@ -11,6 +11,9 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+/** The same capture ticket stays pending while an accepted original is copied into the queue. */
+data class PendingCamera(val ticket: String, val preparing: Boolean = false)
+
 internal enum class CameraKind(val label: String, val suffix: String) { Photo("Photo", "jpg"), Video("Video", "mp4") }
 
 // The manifest exposes only this directory, never the cache root or queued snapshots.

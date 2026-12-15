@@ -34,6 +34,7 @@ struct TimelineView: View {
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var composerFocused = false
+    @FocusState private var composerTrailingFocus: ComposerTrailingFocus?
     @ScaledMetric(relativeTo: .body) private var composerBodySize: CGFloat = 17
     @State private var awayFromNewest = false
     @State private var readerScrolling = false
@@ -69,6 +70,11 @@ struct TimelineView: View {
     @State private var expirySheet: ExpirySheet?
 
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
+    /// Every intake eventually joins files; asynchronous copies and finalized captures exist first.
+    private var composerHasAttachments: Bool {
+        !model.files.isEmpty || model.preparingFiles || model.agent.media != nil
+            || model.camera.phase == .preparing || model.voice.phase == .finishing
+    }
     private var composerUncovered: Bool {
         path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && !showingMenu && !showingExport
             && galleryID == nil && editingMessage == nil && selectingText == nil && model.recallSelection == nil
@@ -78,6 +84,11 @@ struct TimelineView: View {
         Binding(get: { model.camera.picker }, set: { [request = model.camera.picker] value in
             if value == nil, let request { model.camera.dismiss(request) }
         })
+    }
+
+    private func dismissComposer() {
+        composerFocused = false
+        composerTrailingFocus = nil
     }
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -107,7 +118,7 @@ struct TimelineView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if query.isEmpty {
-                    Button("Search", systemImage: "magnifyingglass") { composerFocused = false; model.groups.leave(.timeline); showingSearch = true }
+                    Button("Search", systemImage: "magnifyingglass") { dismissComposer(); model.groups.leave(.timeline); showingSearch = true }
                         .labelStyle(.iconOnly)
                 } else {
                     Button("Reset filters", systemImage: "xmark") { closeFilter() }.labelStyle(.iconOnly)
@@ -116,7 +127,7 @@ struct TimelineView: View {
         }
         if query.isEmpty && prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Favorites", systemImage: "star") { composerFocused = false; model.groups.leave(.timeline); showingFavorites = true }
+                Button("Favorites", systemImage: "star") { dismissComposer(); model.groups.leave(.timeline); showingFavorites = true }
                     .labelStyle(.iconOnly)
             }
         }
@@ -134,7 +145,7 @@ struct TimelineView: View {
                 .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
         } else {
             Button("Open menu", systemImage: "line.3.horizontal") {
-                composerFocused = false; clearPendingPaste(); showingMenu = true
+                dismissComposer(); clearPendingPaste(); showingMenu = true
             }.labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
         }
     }
@@ -157,7 +168,7 @@ struct TimelineView: View {
     private var timelineMoreMenu: some View {
         Menu {
             Button("Select messages", systemImage: "checklist") {
-                composerFocused = false
+                dismissComposer()
                 model.startRecallSelection()
             }
             .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
@@ -173,7 +184,7 @@ struct TimelineView: View {
                     .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
             }
             if !model.plainFeed {
-                Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
+                Button("Clear history", systemImage: "trash", role: .destructive) { dismissComposer(); model.openClearHistory() }
                     .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
             }
         } label: { Label("More options", systemImage: "ellipsis") }
@@ -249,7 +260,7 @@ struct TimelineView: View {
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).filter { !collapsedGroups.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID).playbackBar(model.playback)
             }
-            .environment(\.selectText, SelectTextAction { composerFocused = false; selectingText = $0 })
+            .environment(\.selectText, SelectTextAction { dismissComposer(); selectingText = $0 })
             .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
                 if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text).playbackBar(model.playback) }
             }
@@ -273,12 +284,13 @@ struct TimelineView: View {
             .onChange(of: prefs.offerTextFile) { clearPendingPaste() }
             .onChange(of: prefs.askBeforeQueue) { clearPendingPaste() }
             .onChange(of: scenePhase) { _, phase in
+                if phase != .active { dismissComposer() }
                 if phase == .background { clearPendingPaste(); menuChoice = nil; showingMenu = false }
             }
             .onChange(of: composerUncovered) { _, visible in
-                if !visible { if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }; model.camera.cancel() }
+                if !visible { dismissComposer(); if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }; model.camera.cancel() }
             }
-            .onDisappear { earlierJob?.cancel(); clearPendingPaste(); model.groups.leave(.timeline)
+            .onDisappear { dismissComposer(); earlierJob?.cancel(); clearPendingPaste(); model.groups.leave(.timeline)
                 if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }
                 model.camera.composerDisappeared()
             }
@@ -319,7 +331,7 @@ struct TimelineView: View {
     /// Realize the containing lazy block first, then the row's onChange centers the exact member.
     private func reveal(_ message: MessagePayload, proxy: ScrollViewProxy, group: Bool = false) {
         readingGroup = group
-        earlierJob?.cancel(); composerFocused = false; followingNewest = false
+        earlierJob?.cancel(); dismissComposer(); followingNewest = false
         if let batch = message.batchID { collapsedGroups.remove("batch:" + batch) }
         readingID = message.id
         if let block = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).first(where: { $0.members.contains { $0.id == message.id } }) {
@@ -424,7 +436,7 @@ struct TimelineView: View {
         let next = TimelineFilterQuery(kinds: kinds, tags: tags)
         guard next != query else { return }
         if next.isEmpty { closeFilter(); return }
-        composerFocused = false
+        dismissComposer()
         model.groups.leave(.timeline)
         query = next
     }
@@ -509,7 +521,9 @@ struct TimelineView: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .prefetchHistory(toward: .earlier, available: (model.timelineBefore ?? 0) > 0 && earlierJob == nil && path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && model.isActive, identity: model.sessionID) { loadEarlier() }
         .scrollDismissesKeyboard(.interactively)
-        .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+        .contentShape(Rectangle())
+        .accessibilityIdentifier("chat-timeline")
+        .simultaneousGesture(TapGesture().onEnded { dismissComposer() })
         // Dropped files join the queue; only Send publishes them.
         .onDrop(of: DropIntake.types, isTargeted: $dropTargeted) { providers in composerUncovered && !captureBusy ? model.drop(providers) : false }
         .overlay(alignment: .top) {
@@ -653,24 +667,27 @@ struct TimelineView: View {
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
-                ComposerLayout(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
-                               + 2 * MessageInput.horizontalInset) {
+                AdaptiveComposer(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
+                                 + 2 * MessageInput.horizontalInset, isFocused: composerFocused,
+                                 draft: model.draft, hasAttachments: composerHasAttachments,
+                                 trailingFocus: $composerTrailingFocus) {
                     HStack(alignment: .bottom, spacing: 10) {
                         attachMenu
                         if prefs.expiringMessages && !model.plainFeed {
                             ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
                         }
                     }
+                } editor: { collapsed in
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                                 isCollapsed: collapsed, onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
                                  onPasteImageProvider: { model.pasteImageProvider($0) })
-                    HStack(alignment: .bottom, spacing: 10) {
-                        microphoneButton
-                        Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
-                            .labelStyle(.iconOnly).ferryProminentAction().controlSize(.large)
-                            .disabled(!model.canSend).accessibilityIdentifier("send-message")
-                    }
+                } microphone: {
+                    microphoneButton
+                } send: {
+                    Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
+                        .labelStyle(.iconOnly).ferryProminentAction().controlSize(.large)
+                        .disabled(!model.canSend).accessibilityIdentifier("send-message")
                 }
                 .ferryComposer(focused: composerFocused)
             }
@@ -684,7 +701,7 @@ struct TimelineView: View {
     private var attachMenu: some View {
         Menu {
             Button("Photos", systemImage: "photo.on.rectangle") {
-                composerFocused = false
+                dismissComposer()
                 pickingPhotos = true
             }
             Button("Files", systemImage: "doc") { importingFile = true }
@@ -704,7 +721,7 @@ struct TimelineView: View {
     }
 
     private func openCamera(_ kind: CameraKind) {
-        composerFocused = false
+        dismissComposer()
         model.camera.begin(kind, in: model) { composerUncovered && !model.preparingFiles }
     }
 
@@ -712,7 +729,7 @@ struct TimelineView: View {
         let recording = model.voice.phase == .recording
         return Button(recording ? "Stop and queue voice message" : "Record voice message", systemImage: recording ? "stop.fill" : "mic") {
             if recording { model.voice.stop() }
-            else { composerFocused = false; model.voice.begin(in: model) { composerUncovered } }
+            else { dismissComposer(); model.voice.begin(in: model) { composerUncovered } }
         }
         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
         .tint(recording ? .red : FerryTheme.accent)
