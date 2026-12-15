@@ -157,9 +157,11 @@ struct ExpiryBadge: View {
     let expiresAt: Date
     var ticker = ExpiryTicker.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        let detail = "Expires at " + expiresAt.formatted(date: .abbreviated, time: .shortened)
+        let detail = "Expires at " + TimeDisplay.text(expiresAt, in: timeZone, locale: locale)
         HStack(spacing: 2) {
             Image(systemName: "timer")
             Text(verbatim: MessageExpiry.remaining(until: expiresAt, now: ticker.now)).monospacedDigit()

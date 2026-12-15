@@ -263,6 +263,8 @@ struct IntegrationsSettings: View {
 /// The token manager. Inputs live only while it shows; leaving the app closes it and drops any secret.
 struct TokenManagerSheet: View {
     let model: AppModel
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
     @State private var name = ""
     @State private var scope = TokenScope.read
     @State private var password = ""
@@ -360,7 +362,7 @@ struct TokenManagerSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: row.name).font(.headline)
                         Text(verbatim: [row.scope.label, "Ending in \(row.last4)", own(row) ? "This device" : "Issued by \(row.deviceName ?? "")",
-                                        row.lastUsed.map { "Last used \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Never used"]
+                                        row.lastUsed.map { "Last used \(TimeDisplay.text($0, in: timeZone, locale: locale))" } ?? "Never used"]
                             .joined(separator: " · ")).font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                         HStack {
                             if own(row) && (manager.aiTimeline == nil || panel.ai?.enabled == true && panel.ai?.canOperate == true) {

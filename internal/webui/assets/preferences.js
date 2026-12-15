@@ -2,17 +2,22 @@
 // profile controls separately; none of these preferences are sent to the Server.
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
-  const defaults = {'show-tags':true, 'show-expiry':true, 'show-auto-cleanup':true, 'play-bar':true, 'show-media-players':true, 'auto-youtube-thumbnails':false, 'group-files': true, 'show-favorites': true, theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask', 'storage-enabled': true, 'storage-style': 'ring'};
+  const defaults = {'custom-time-zone':false, 'device-time-zone':FerryTimeDisplay.device(), 'show-tags':true, 'show-expiry':true, 'show-auto-cleanup':true, 'play-bar':true, 'show-media-players':true, 'auto-youtube-thumbnails':false, 'group-files': true, 'show-favorites': true, theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask', 'storage-enabled': true, 'storage-style': 'ring'};
   const values = {...defaults};
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let changed = () => {};
   const control = id => document.getElementById(id);
   const notice = text => { document.getElementById('preferences-status').textContent = text; };
-  const valid = (id, value) => typeof defaults[id] === 'boolean' ? typeof value === 'boolean' : typeof value === 'string' && Array.from(control(id).options).some(option => option.value === value);
+  const valid = (id, value) => id === 'device-time-zone' ? FerryTimeDisplay.identifier(value) : typeof defaults[id] === 'boolean' ? typeof value === 'boolean' : typeof value === 'string' && Array.from(control(id).options).some(option => option.value === value);
 
   function apply(id, value) {
     const previous = values[id];
     values[id] = value;
+    if (id === 'device-time-zone' && !Array.from(control(id).options).some(option => option.value === value)) {
+      const option = new Option(value, value);
+      option.disabled = !FerryTimeDisplay.supported(value);
+      control(id).add(option);
+    }
     if (typeof value === 'boolean') control(id).checked = value;
     else control(id).value = value;
     if (id === 'offer-long-paste') control('long-paste').disabled = !value;
@@ -24,7 +29,7 @@ const browserSettings = (() => {
     if (previous !== value) changed(id, value);
   }
   function load(id) {
-    let value = defaults[id];
+    let value = id === 'device-time-zone' ? FerryTimeDisplay.device() : defaults[id];
     try {
       const raw = localStorage.getItem(prefix + id);
       if (raw !== null) {
@@ -38,8 +43,16 @@ const browserSettings = (() => {
   function save(id, value) {
     try {
       if (!valid(id, value)) throw new Error();
-      if (value === defaults[id]) localStorage.removeItem(prefix + id);
+      // A custom choice is a fixed IANA ID, not a moving alias for the OS zone.
+      // Persist it even when it happens to match this launch's device default.
+      let chosen;
+      if (id === 'custom-time-zone' && value) {
+        chosen = localStorage.getItem(prefix + 'device-time-zone') === null ? FerryTimeDisplay.device() : values['device-time-zone'];
+        localStorage.setItem(prefix + 'device-time-zone', JSON.stringify(chosen));
+      }
+      if (value === defaults[id] && id !== 'device-time-zone') localStorage.removeItem(prefix + id);
       else localStorage.setItem(prefix + id, JSON.stringify(value));
+      if (chosen !== undefined) apply('device-time-zone', chosen);
       apply(id, value);
       notice('Saved in this browser.');
     } catch { apply(id, values[id]); notice('This preference could not be saved in this browser.'); }

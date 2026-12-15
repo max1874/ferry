@@ -42,8 +42,10 @@ function createMessageEditHistory({host, message, request, current, restore, los
         const item = document.createElement('li'), label = document.createElement('strong'), text = document.createElement('pre');
         const when = revision.edited_at && new Date(revision.edited_at);
         const author = revision.edited_by_display_name || revision.edited_by;
-        label.textContent = (revision.edit_sequence === data.current_edit_sequence ? 'Current version' : revision.edit_sequence === 0 ? 'Original version' : 'Previous version') +
-          (when && Number.isFinite(when.valueOf()) ? ' · ' + when.toLocaleString() : '') + (typeof author === 'string' && author ? ' · ' + author : '');
+        const version = revision.edit_sequence === data.current_edit_sequence ? 'Current version' : revision.edit_sequence === 0 ? 'Original version' : 'Previous version';
+        const suffix = typeof author === 'string' && author ? ' · ' + author : '';
+        if (when && Number.isFinite(when.valueOf())) FerryTimeDisplay.stamp(label, revision.edited_at, 'full', {prefix:version + ' · ', suffix});
+        else label.textContent = version + suffix;
         text.textContent = revision.text;
         const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = 'Restore to editor';
         button.addEventListener('click', () => {

@@ -178,6 +178,12 @@ App-owned typography distinguishes body content, headings and metadata through t
 
 Use the existing [adaptive composer contract](composer-layout.md): changes to width or text size preserve the same editor, draft, focus and selection. Theme changes recompose or repaint the existing view; they do not recreate an input, reset an IME composition or replace navigation state. Menus and dialogs preserve their existing action order, cancel/default focus, keyboard behavior and screen-reader names.
 
+### Time display controls
+
+Place **Time display** after Appearance inside Profile & appearance, retaining the existing grouped surface. The local checkbox/switch reveals **Device time zone** only when enabled; otherwise display follows the current OS time zone. Identify the browser or installation scope beside the control. Web uses the existing Settings selects and checkbox row, Android uses its shared checkbox and native dialog/list, and iOS uses native Form rows, Toggle and a searchable selection view. Preserve the standard focus, selected, disabled, error, text-wrapping and touch-target behavior in both themes.
+
+Do not introduce timezone-specific palette values, borders or typography. Existing timestamp metadata keeps its role; changing the display zone updates its text and accessible description without replacing editors or rows. The short UTC helper and local scope/fallback rules are defined in [Time display](time-display.md).
+
 ### Result actions and selection
 
 Favorites, Search and tag/type results reuse existing message menus and selection controls, including their semantic colors, dimensions, context gestures and accessibility labels. Preserve Reply/Copy/Forward/Favorite/Tags/Edit order, put Select messages before Delete, and keep destructive actions last. The result view owns its row identities and selection; sharing a component does not share action scope with hidden chat rows.

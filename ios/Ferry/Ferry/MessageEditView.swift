@@ -6,6 +6,8 @@ struct MessageEditView: View {
     let isSourceCurrent: @MainActor () -> Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
     var prefs = LocalPreferences()
     @State private var original: MessagePayload
     @State private var text: String
@@ -147,7 +149,7 @@ struct MessageEditView: View {
                                 .font(.headline)
                             Spacer()
                             if let date = revision.editedAt.flatMap({ try? Date($0.replacing(/\.\d+/, with: ""), strategy: .iso8601) }) {
-                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(FerryTheme.secondaryText)
+                                Text(verbatim: TimeDisplay.text(date, in: timeZone, locale: locale)).font(.caption).foregroundStyle(FerryTheme.secondaryText)
                             }
                         }
                         Text(verbatim: revision.editedByDisplayName ?? revision.editedBy).font(.caption).foregroundStyle(FerryTheme.secondaryText)

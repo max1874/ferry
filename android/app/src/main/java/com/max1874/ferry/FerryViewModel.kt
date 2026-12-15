@@ -1787,10 +1787,16 @@ class FerryViewModel(
     }
 
     fun updateDisplay(requested: DisplayOptions) {
-        val value = requested.copy(linkCards = mutableState.value.display.linkCards) // The server owns this one.
+        val value = requested.copy(linkCards = mutableState.value.display.linkCards, // The server owns this one.
+            deviceTimeZone = if (requested.customTimeZone && requested.deviceTimeZone.isEmpty())
+                FerryTimeZones.deviceDefault() else requested.deviceTimeZone)
         if (!active || mutableState.value.locked || mutableState.value.access == null) return
         try {
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
+            require(value.deviceTimeZone.isEmpty() && !value.customTimeZone || FerryTimeZones.supported(value.deviceTimeZone) ||
+                value.deviceTimeZone == state.value.display.deviceTimeZone && FerryTimeZones.validId(value.deviceTimeZone)) {
+                "Choose a time zone available on this device."
+            }
             val old = mutableState.value.display
             settings.display = value
             if (!value.inlineMedia || !value.playBar) { playbackJob?.cancel(); playbackJob = null }

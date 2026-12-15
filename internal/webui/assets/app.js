@@ -992,6 +992,7 @@ function selectView(view) {
     void accessSettings.open();
     void fileLimitSettings.load();
     void imageLimitSettings.load();
+    renderTimeDisplay();
     void linkPreviewSettings.load();
     void profiles.open();
     void localAI.refresh();
@@ -1329,8 +1330,7 @@ function messageFrame(message) {
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;
-  time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  time.title = new Date(message.created_at).toLocaleString();
+  FerryTimeDisplay.stamp(time, message.created_at, "time", {title:true});
   if (message.agent === true) {
     const label = document.createElement('span'); label.textContent = 'Agent'; head.append(label);
   }
@@ -2844,7 +2844,7 @@ function renderDeviceTimes() {
   for (const {device, meta, age} of deviceListing.rows) {
     const presence = FerryPresence.presenceText(age, elapsed);
     meta.textContent = device.id === currentDevice?.id ? "This device" :
-      `Connected ${new Date(device.created_at).toLocaleDateString()}${presence ? ` · ${presence}` : ''}`;
+      `Connected ${FerryTimeDisplay.format(device.created_at, 'date')}${presence ? ` · ${presence}` : ''}`;
   }
 }
 
@@ -2960,6 +2960,30 @@ function renderDevices(devices, serverTime) {
   renderDeviceTimes();
 }
 
+// Updating a display zone repaints only timestamp text/metadata. Editors,
+// selections, media, row identity and the virtualized backlog stay in place.
+let renderedTimeZone = null;
+function renderTimeDisplay() {
+  FerryTimeDisplay.setZone(preferences['custom-time-zone'] ? preferences['device-time-zone'] : null);
+  if (renderedTimeZone !== FerryTimeDisplay.zone) {
+    renderedTimeZone = FerryTimeDisplay.zone;
+    FerryTimeDisplay.refresh();
+    for (const {article} of rendered.values()) if (!article.isConnected) { FerryTimeDisplay.refresh(article); expiryBadges.refresh(article); }
+    expiryBadges.refresh();
+    renderDeviceTimes();
+  }
+  timeZoneSettings.sync();
+}
+const timeZoneSettings = createTimeZoneSettings({
+  root:document.querySelector('#time-display-settings'), preferences,
+});
+// The browser has no time-zone-change event. Refresh local labels when returning
+// to the page or opening Settings, without polling the server.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) renderTimeDisplay();
+});
+window.addEventListener('focus', renderTimeDisplay);
+
 const accessSettings = createAccessSettings({
   writeSignal: () => authController.signal,
   form: document.querySelector("#shared-access-settings"), request: authenticatedFetch,
@@ -3016,6 +3040,7 @@ function renderSettingsExample() {
     imageLimit:imageLimitSettings.draftBytes ?? (supportsImageLimit ? serverImageLimit : FerryImageLimit.legacyPreviewBytes)});
 }
 browserSettings.bind(id => {
+  if (id === 'custom-time-zone' || id === 'device-time-zone') { renderTimeDisplay(); return; }
   renderSettingsExample();
   if (id === 'show-tags') { messageTags.preferenceChanged(); if (activeView === 'tags' && !preferences['show-tags']) selectView('timeline'); return; }
   if (id === 'show-expiry') { expiryComposer.reset(); updateComposer(); return; }
@@ -3041,6 +3066,7 @@ browserSettings.bind(id => {
   resizeComposer();
 });
 renderSettingsExample();
+renderTimeDisplay();
 function openTagsPage() {
   selectView("tags");
   if (!tagsPage.hidden) document.querySelector("#tags-title").focus({preventScroll: true});

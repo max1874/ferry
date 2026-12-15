@@ -41,6 +41,8 @@ This file is Ferry's repository-level collaboration contract and the single auth
 - When a palette or shared primitive changes, update the reference and its Simplified Chinese sibling in the same commit. Refresh generated color tables with `node scripts/check-theme-palette.cjs --write`, review them, and run `node scripts/check-theme-palette.cjs` plus the relevant theme/component gates. Keep token-definition comments and contribution links pointing to that reference.
 - Review the affected states in both Light and Dark, including focus, selection, disabled/error and responsive layouts. Measure actual composites; source-level contrast or simulator screenshots do not establish full accessibility or physical-device acceptance.
 
+- Store and transport timestamps in UTC. Display follows the device OS time zone unless a local override is enabled; preserve instants, expiry arithmetic, exports and drafts. Follow the [time display contract](docs/time-display.md) for scope, IANA identifiers, local updates and fallback behavior.
+
 ## iOS engineering principles
 
 - Prefer Apple native frameworks and SwiftUI by default; the minimum version is decided as iOS 26, and any change to the dependency policy must be recorded explicitly.
