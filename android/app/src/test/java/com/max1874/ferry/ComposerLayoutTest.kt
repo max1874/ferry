@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -63,6 +66,7 @@ class ComposerLayoutTest {
     private val dark = mutableStateOf(false)
     private val state = mutableStateOf(FerryUiState(deviceName = "Pixel", timelinePage = PagePosition(before = 0)))
     private lateinit var host: View
+    private lateinit var inputMode: InputModeManager
     private val scope = TestScope()
     private val service = FerryViewModelTest.FakeService()
     private val model = FerryViewModel(
@@ -82,6 +86,7 @@ class ComposerLayoutTest {
         RuntimeEnvironment.setFontScale(fontScale)
         compose.setContent {
             host = LocalView.current
+            inputMode = LocalInputModeManager.current
             val modelState = model.state.collectAsState().value
             FerryTheme(darkTheme = dark.value) {
                 Box(Modifier.width(width.value).background(MaterialTheme.colorScheme.background).testTag("composer-review")) {
@@ -405,30 +410,51 @@ class ComposerLayoutTest {
 
     @Test fun keyboardFocusCanMoveFromTheEditorToSendAndActivateIt() {
         connect()
-        model.updateDraft("Send using the keyboard")
+        val draft = "Send using the keyboard"
+        model.updateDraft(draft)
         show(liveState = true)
+        // Compose key injection bypasses Android's hardware-key Touch -> Keyboard transition.
+        compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
+        focusEditor(true)
+        compose.runOnIdle {
+            assertEquals(InputMode.Keyboard, inputMode.inputMode)
+            assertTrue(editor().hasFocus())
+        }
         val visited = mutableListOf<String>()
+        val nativeFocus = mutableListOf<Boolean>()
+        val trace = JSONArray()
         for (step in 1..6) {
             compose.onRoot().performKeyInput { pressKey(Key.Tab) }
             assertStacked()
-            compose.runOnIdle { assertFalse(editor().hasFocus()) }
             val next = listOf("Camera", "Record voice message", "Send").firstOrNull { label ->
                 compose.onNodeWithContentDescription(label).fetchSemanticsNode().config
                     .getOrElse(SemanticsProperties.Focused) { false }
             }
+            compose.runOnIdle {
+                nativeFocus += editor().hasFocus()
+                trace.put(JSONObject().put("step", step).put("action", next ?: "leading")
+                    .put("editor_focused", editor().hasFocus()).put("draft", editor().text.toString()))
+                assertEquals("Tab must navigate without adding a tab to the native editor", draft, editor().text.toString())
+                assertEquals(draft, model.state.value.draft)
+            }
             if (next != null) visited += next
             if (next == "Send") break
         }
-        assertEquals("Tab must reach each trailing action without folding away Send",
+        assertEquals("Tab must reach each trailing action without folding away Send: $trace",
             listOf("Camera", "Record voice message", "Send"), visited)
+        assertTrue("The native editor releases focus during traversal: $trace", nativeFocus.none { it })
         compose.onNodeWithContentDescription("Send").assertIsFocused().assertIsDisplayed()
         compose.onRoot().performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { scope.runCurrent() }
         compose.waitForIdle()
         compose.runOnIdle {
-            assertEquals(listOf("default" to "Send using the keyboard"), service.sentTexts)
+            assertEquals(listOf("default" to draft), service.sentTexts)
             assertEquals("", model.state.value.draft)
             assertFalse(model.state.value.isSending)
+        }
+        uiScreenshotDirectory()?.let {
+            File(it, "android-composer-keyboard.json").writeText(JSONObject().put("steps", trace)
+                .put("confirmed_sends", service.sentTexts.size).put("final_draft", model.state.value.draft).toString(2))
         }
     }
 
