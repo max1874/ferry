@@ -72,6 +72,10 @@ const imageObserver = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: `${IMAGE_NEAR_VIEWPORT_PX}px` });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
+// Image clipboard writes exist only in secure contexts (HTTPS or localhost),
+// and PNG is the one image type every browser accepts.
+const imageClipboard = window.isSecureContext && typeof window.ClipboardItem === "function" &&
+  typeof navigator.clipboard?.write === "function" && ClipboardItem.supports?.("image/png") !== false;
 
 let cursor = 0;
 let retractionCursor = 0;
@@ -1386,6 +1390,7 @@ function decorateMessageActions(row) {
   // Reply is prepended when opened; keep the remaining actions in reading order.
   if (message.kind === 'text') actions.append(copyControl(row));
   else if (message.kind === 'file') {
+    if (imageClipboard && canPreviewImage(message.file.media_type, message.file.size, message.file.presentation)) actions.append(copyImageControl(row));
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => { if (actionRowIsCurrent(row)) void downloadMessageFile(row.message, article); }); actions.append(save);
   }
@@ -2415,9 +2420,8 @@ function setActionLabel(button, label) {
   button.setAttribute("aria-label", label);
 }
 
-function copyControl(row) {
-  const button = actionButton("Copy", ACTION_ICON_PATHS.copy);
-  // The menu closes before this runs, so the result also goes to the status line.
+// The menu closes before a copy finishes, so its result also goes to the status line.
+function copyFeedback(button, idleLabel) {
   const show = (label, paths, report = "") => {
     button.replaceChildren(createIcon(paths, "action-icon"));
     setActionLabel(button, label);
@@ -2426,6 +2430,15 @@ function copyControl(row) {
       renderStatus();
     }
   };
+  return (label, paths, report) => {
+    show(label, paths, report);
+    clearTimeout(button.dataset.timer);
+    button.dataset.timer = setTimeout(() => show(idleLabel, ACTION_ICON_PATHS.copy), 1600);
+  };
+}
+
+function copyControl(row) {
+  const button = actionButton("Copy", ACTION_ICON_PATHS.copy), feedback = copyFeedback(button, "Copy");
   button.addEventListener("click", () => {
     if (!actionRowIsCurrent(row) || selectingMessages) return;
     const textElement = row.body.querySelector('.message-text');
@@ -2433,17 +2446,43 @@ function copyControl(row) {
     // Clipboard fallback uses a temporary textarea. Return focus before selecting raw source.
     row.article.focus({preventScroll:true});
     if (copied) {
-      show("Copied", ACTION_ICON_PATHS.copied, "Copied.");
+      feedback("Copied", ACTION_ICON_PATHS.copied, "Copied.");
     } else {
       // Leave the original text selected so the platform's copy shortcut still works.
       textElement.showSourceForSelection?.(row.message.text);
       getSelection().selectAllChildren(textElement);
-      show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy, "Text selected; press your copy shortcut.");
+      feedback("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy, "Text selected; press your copy shortcut.");
     }
-    clearTimeout(button.dataset.timer);
-    button.dataset.timer = setTimeout(() => show("Copy", ACTION_ICON_PATHS.copy), 1600);
   });
   return button;
+}
+
+function copyImageControl(row) {
+  const button = actionButton("Copy image", ACTION_ICON_PATHS.copy), feedback = copyFeedback(button, "Copy image");
+  button.addEventListener("click", () => {
+    if (!actionRowIsCurrent(row) || selectingMessages) return;
+    // Safari accepts only a write begun inside the click, so it gets the PNG as a promise.
+    navigator.clipboard.write([new ClipboardItem({"image/png": messageImagePNG(row.message)})]).then(
+      () => feedback("Copied", ACTION_ICON_PATHS.copied, "Image copied."),
+      () => feedback("Copy image", ACTION_ICON_PATHS.copy, "Couldn't copy the image. Save it instead."));
+  });
+  return button;
+}
+
+async function messageImagePNG(message) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('Image request timed out.', 'TimeoutError')), IMAGE_LOAD_TIMEOUT_MS);
+  try {
+    const blob = await queueImagePreview(controller.signal, () => readImagePreview(message, controller.signal));
+    if (blob.type === "image/png") return blob;
+    const bitmap = await createImageBitmap(blob, {imageOrientation: "from-image"});
+    try {
+      imagePreviewPixels(bitmap);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      return await canvas.convertToBlob({type: "image/png"});
+    } finally { bitmap.close(); }
+  } finally { clearTimeout(timer); }
 }
 
 // Ferry serves plain HTTP, where navigator.clipboard does not exist at all:
