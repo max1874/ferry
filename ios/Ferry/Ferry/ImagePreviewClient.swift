@@ -64,6 +64,7 @@ extension FerryClient {
               let age = TimeInterval(rawAge), age > 0, age <= ImagePreviewDisk.maximumAge else {
             throw ClientError.invalidResponse
         }
+        let canPersist = http.value(forHTTPHeaderField: "X-Ferry-Thumbnail-Format") == "2"
         let expires = Date().addingTimeInterval(age)
         var data = Data()
         for try await byte in bytes {
@@ -72,7 +73,7 @@ extension FerryClient {
         }
         try Task.checkCancellation()
         guard !data.isEmpty, expires > Date() else { throw ClientError.invalidResponse }
-        return ImagePreviewDownload(data: data, expires: expires)
+        return ImagePreviewDownload(data: data, expires: expires, canPersist: canPersist)
     }
 }
 

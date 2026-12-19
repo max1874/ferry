@@ -118,7 +118,7 @@ internal class ImagePreviewDisk(
     fun clear(scope: String) { scopedIds(scope).forEach { remove(scope, it) } }
 }
 
-internal data class ImagePreviewBytes(val bytes: ByteArray, val maxAgeSeconds: Long)
+internal data class ImagePreviewBytes(val bytes: ByteArray, val maxAgeSeconds: Long, val canPersist: Boolean)
 
 /** Reads and validation share admission state, but validation never holds a thumbnail's network slot. */
 internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher: CoroutineDispatcher = Dispatchers.IO) {
@@ -262,7 +262,7 @@ internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher:
                 check(ticket, scope, id)
                 try {
                     val expires = disk.nowMillis() + preview.maxAgeSeconds * 1000
-                    disk.write(scope, id, preview.bytes, preview.maxAgeSeconds)
+                    if (preview.canPersist) disk.write(scope, id, preview.bytes, preview.maxAgeSeconds)
                     currentCoroutineContext().ensureActive()
                     synchronized(this) {
                         check(ticket, scope, id)

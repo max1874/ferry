@@ -55,9 +55,15 @@ Web decode waits also have a 60-second limit and listen to their owning request�
 
 Persistent data is not encrypted by Ferry's local app lock. The lock gates UI and requests; platform application storage protections remain unchanged. User-requested downloads, copies and exports remain outside recall.
 
-On the first startup after upgrading from Ferry 1.0.8 or earlier, the server drops old thumbnails and HEIC renderings once and regenerates them on demand. Originals stay intact. Web, iOS and Android use persistent cache format 2 and fetch thumbnails again as needed. Native apps prune format 1 files. Web opens a separate database and requests deletion of the old one without waiting for older tabs to close.
+On the first startup after upgrading from Ferry 1.0.8 or earlier, the server drops old thumbnails and HEIC renderings once and regenerates them on demand. Originals stay intact. Web, iOS and Android use persistent cache format 2 and fetch thumbnails again as needed. Native apps prune format 1 files. Updated iOS and Android apps persist only responses marked `X-Ferry-Thumbnail-Format: 2`, so the smaller, unprofiled thumbnails from Ferry 1.0.8 remain available for the current session without surviving on disk. Web opens a separate database and requests deletion of the old one without waiting for older tabs to close.
 
-The server still advertises `X-Ferry-Image-Previews: 1`. Current clients accept the smaller, unprofiled thumbnails from Ferry 1.0.8. Servers without thumbnail support still allow explicit opening and downloading. Released FerryDrop 1.0.4 apps honour the embedded colour profile on newly fetched thumbnails but retain their 512 px decode limit. The existing HEIC full-view rendering also shares the derivative expiry and disk budget.
+The server still advertises `X-Ferry-Image-Previews: 1`. Servers without thumbnail support still allow explicit opening and downloading. The existing HEIC full-view rendering also shares the derivative expiry and disk budget.
+
+| Client at server upgrade | What happens when it fetches a new thumbnail |
+| --- | --- |
+| FerryDrop for iOS 1.0.4 | Scales the long edge down to at most 512 px. Sharpness stays the same and the embedded profile restores the correct colours. |
+| FerryDrop for Android 1.0.4 | Reads the colour profile but samples by powers of two to keep the long edge within 512 px. A 601 × 1307 thumbnail decodes to about 150 × 326 instead of the previous 235 × 512. Thumbnails look blurrier until the app is updated, so the Android update ships with this server. |
+| Web tab opened before the upgrade | Rejects thumbnails wider or taller than 512 px and shows the file card until the tab is reloaded. |
 
 ## Finite acceptance checklist
 

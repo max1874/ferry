@@ -43,13 +43,14 @@ class FerryClientTest {
         val root = Files.createTempDirectory("ferry-client-preview").toFile()
         val paths = mutableListOf<String>()
         val jpeg = byteArrayOf(1, 2, 3)
-        fun client() = FerryClient(MemoryContentStore(), imagePreviewDirectory = root, openConnection = { url ->
+        fun client(format: String?) = FerryClient(MemoryContentStore(), imagePreviewDirectory = root, openConnection = { url ->
             paths += url.path
             when (url.path) {
                 "/api/v1/files/$id/thumbnail" -> object : FakeConnection(200, jpeg, "image/jpeg") {
                     override fun getHeaderField(name: String): String? = when (name) {
                         "X-Ferry-Preview-Expires-At" -> "2027-01-01T00:00:00Z"
                         "X-Ferry-Preview-Max-Age" -> "120"
+                        "X-Ferry-Thumbnail-Format" -> format
                         else -> null
                     }
                 }
@@ -62,9 +63,10 @@ class FerryClientTest {
         val message = FerryMessage.File(id, 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
             FerryFile("original.jpg", "image/jpeg", 100, "/api/v1/files/$id", FilePresentation.Image))
         try {
-            assertTrue(client().thumbnail(endpoint, "token", message).contentEquals(jpeg))
-            assertTrue(client().thumbnail(endpoint, "token", message).contentEquals(jpeg))
-            assertEquals(listOf("/api/v1/files/$id/thumbnail", "/api/v1/image-previews/validate"), paths)
+            for (format in listOf(null, "1", "2", "2")) {
+                assertTrue(client(format).thumbnail(endpoint, "token", message).contentEquals(jpeg))
+            }
+            assertEquals(List(3) { "/api/v1/files/$id/thumbnail" } + "/api/v1/image-previews/validate", paths)
         } finally { root.deleteRecursively() }
     }
 

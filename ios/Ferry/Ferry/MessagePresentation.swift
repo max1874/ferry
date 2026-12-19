@@ -21,7 +21,7 @@ struct MessageBubble: ViewModifier {
 
     static func imageSize(pixelWidth: CGFloat, pixelHeight: CGFloat) -> CGSize {
         guard pixelWidth > 0, pixelHeight > 0 else { return .zero }
-        let width = min(260, pixelWidth)
+        let width = min(260, max(120, pixelWidth))
         let aspect = min(2, max(0.75, pixelWidth / pixelHeight))
         return CGSize(width: width, height: width / aspect)
     }

@@ -136,6 +136,7 @@ actor ImagePreviewDisk {
 nonisolated struct ImagePreviewDownload: Sendable {
     let data: Data
     let expires: Date
+    let canPersist: Bool
 }
 
 /// This main-actor coordinator owns cancellation/generation state; filesystem work runs on its disk actor.
@@ -256,12 +257,14 @@ nonisolated struct ImagePreviewDownload: Sendable {
             if let cached { return cached }
             let preview = try await fetch()
             try check(ticket, scope: scope, id: id)
-            do {
-                try await disk.write(scope, id, data: preview.data, expires: preview.expires)
-                try check(ticket, scope: scope, id: id)
-            } catch {
-                if (try? check(ticket, scope: scope, id: id)) == nil { forget(scope: scope, id: id) }
-                throw error
+            if preview.canPersist {
+                do {
+                    try await disk.write(scope, id, data: preview.data, expires: preview.expires)
+                    try check(ticket, scope: scope, id: id)
+                } catch {
+                    if (try? check(ticket, scope: scope, id: id)) == nil { forget(scope: scope, id: id) }
+                    throw error
+                }
             }
             expirations[scope, default: [:]][id] = preview.expires
             return preview.data
