@@ -235,7 +235,7 @@ Web 在展开的侧栏中保留现有 **Ferry** 名称。紧凑图标栏隐藏�
 
 这些按场景区分的 iOS 尺寸属于[消息呈现](../ios/Ferry/Ferry/MessagePresentation.swift)、[输入区布局](../ios/Ferry/Ferry/ComposerLayout.swift)和上方链接的组件源码。保留 Dynamic Type 与原生最小值，不要从此表抽取通用圆角或按钮高度。
 
-输入区的 modifier 顺序保持为内边距、焦点叠层，最后应用 `glassEffect`。[Apple 的 Liquid Glass 指南](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views)要求外观 modifier 放在玻璃效果之前，因为玻璃效果会捕获这些内容并交给容器渲染。切换主题后应检查整个输入区子树：玻璃表面、透明编辑器的文字、Send 的 tint，以及获得焦点时的键盘，并覆盖有待发文件／编辑器禁用的状态。除画布与 token 对比度外，也要验证这些后代的实际外观。由共享组合统一管理外观，使编辑器、操作按钮和键盘一起适应主题。
+输入区的 modifier 顺序保持为内边距、焦点叠层，最后应用 `glassEffect`。输入区的玻璃使用 `.regular`，不用 `.interactive()`：它是表面而不是控件，附件菜单会在它上方展开。使用可交互玻璃时，启动后压在输入区上方的菜单项常常收不到第一次点击，`+` → Photos 要点好几下（Observed 2026-12-19，iOS 26 模拟器：10 次首次点击丢失 5 次，改用 `.regular` 后 0 次）。[Apple 的 Liquid Glass 指南](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views)要求外观 modifier 放在玻璃效果之前，因为玻璃效果会捕获这些内容并交给容器渲染。切换主题后应检查整个输入区子树：玻璃表面、透明编辑器的文字、Send 的 tint，以及获得焦点时的键盘，并覆盖有待发文件／编辑器禁用的状态。除画布与 token 对比度外，也要验证这些后代的实际外观。由共享组合统一管理外观，使编辑器、操作按钮和键盘一起适应主题。
 
 ### 构建示例
 
