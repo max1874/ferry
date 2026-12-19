@@ -626,13 +626,14 @@ test('a missing or empty shared loader reports unavailable without reading an or
 
 test('oversized, non-JPEG, excessive-dimension, corrupt and redirected thumbnails preserve their named downloads', async t => {
   const {page, state, requests} = await fixture(t);
-  const jpeg = await thumbnailJPEG(page), wide = await thumbnailJPEG(page, 513, 1);
+  const jpeg = await thumbnailJPEG(page), wide = await thumbnailJPEG(page, 2049, 1);
   const png = await readFile(path.join(__dirname, 'assets/ferry-icon-64.png'));
   const corrupt = jpeg.subarray(0, jpeg.indexOf(Buffer.from([0xff, 0xda]))); // Valid dimensions, no JPEG scan.
   const replies = [
     {body: Buffer.alloc(384 * 1024 + 1), contentType: 'image/jpeg'},
     {body: png, contentType: 'image/png'},
     {body: wide, contentType: 'image/jpeg'},
+    {body: await thumbnailJPEG(page, 1024, 769), contentType: 'image/jpeg'},
     {body: corrupt, contentType: 'image/jpeg'},
     {status: 302, headers: {location: 'https://elsewhere.invalid/image'}},
   ];
@@ -648,7 +649,7 @@ test('oversized, non-JPEG, excessive-dimension, corrupt and redirected thumbnail
     };
     URL.revokeObjectURL = url => { document.body.dataset.released = url; revoke(url); };
   });
-  await prepare(page); await wait(page, '5 attachments');
+  await prepare(page); await wait(page, `${replies.length} attachments`);
   for (const item of state.items) {
     const button = page.getByRole('button', {name: 'Download ' + item.file.name, exact: true});
     await button.locator('small').filter({hasText: 'Preview unavailable'}).waitFor();

@@ -38,7 +38,7 @@ async function loadFigure(page,id) {
 }
 async function stored(page) {
   return page.evaluate(()=>new Promise((resolve,reject)=>{
-    const open=indexedDB.open('ferry-image-previews-v1',1);
+    const open=indexedDB.open('ferry-image-previews-v2',1);
     open.onsuccess=()=>{const db=open.result,tx=db.transaction('previews','readonly'),get=tx.objectStore('previews').getAll();
       get.onsuccess=()=>{resolve(get.result.map(e=>({id:e.id,bytes:e.blob.size,expires:e.expires,saved:e.saved})));db.close();};get.onerror=()=>reject(get.error);};
     open.onerror=()=>reject(open.error);
@@ -53,6 +53,7 @@ test('rendered thumbnails survive image-count pressure, persist across reload, a
   await page.evaluate(()=>pager.refresh());
   for(const m of messages)await loadFigure(page,m.id);
   assert.equal(await page.locator('#messages .message-image img[src]').count(),15,'off-screen but mounted rows retain their image');
+  assert.deepEqual(await figure(page,messages[0].id).locator('img').evaluate(img=>[img.naturalWidth,img.naturalHeight]),[900,600]);
   assert.equal(requests.filter(p=>p.endsWith('/thumbnail')).length,15);
   assert.equal(requests.filter(p=>!p.endsWith('/thumbnail')).length,0,'timeline never transfers originals');
   const before=await stored(page);
@@ -63,8 +64,16 @@ test('rendered thumbnails survive image-count pressure, persist across reload, a
   await page.waitForFunction(()=>document.querySelectorAll('#messages [data-timeline-spacer]').length>0);
   assert.ok(await page.locator('#messages .message-image img[src]').count()<15,'actual row virtualization releases offscreen decoded resources');
   assert.equal((await stored(page)).length,15,'virtualizing a row keeps its persistent entry');
+  // An older tab may have left its own database alongside the current cache.
+  await page.evaluate(()=>new Promise((resolve,reject)=>{
+    const open=indexedDB.open('ferry-image-previews-v1',1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('previews',{keyPath:'key'});
+    open.onsuccess=()=>{open.result.close();resolve();};
+    open.onerror=()=>reject(open.error);
+  }));
   await page.reload();await page.locator('#composer').waitFor();
   for(const m of messages)await loadFigure(page,m.id);
+  await page.waitForFunction(async()=>!(await indexedDB.databases()).some(db=>db.name==='ferry-image-previews-v1'));
   assert.equal(requests.length,thumbCount,'reload uses reconciled persistent bytes');
   assert.deepEqual((await stored(page)).map(e=>e.expires),before.map(e=>e.expires),'reading does not extend TTL');
   const selected=messages[7];await loadFigure(page,selected.id);await figure(page,selected.id).locator('img').click();
@@ -96,7 +105,7 @@ test('reconnecting removes persisted previews of an off-timeline original delete
   await context.setOffline(false);
   const returning=await context.newPage();await returning.goto(url);await returning.locator('#composer').waitFor();
   await returning.waitForFunction(async()=>new Promise(resolve=>{
-    const open=indexedDB.open('ferry-image-previews-v1',1);
+    const open=indexedDB.open('ferry-image-previews-v2',1);
     open.onsuccess=()=>{const db=open.result,get=db.transaction('previews').objectStore('previews').getAll();
       get.onsuccess=()=>{resolve(get.result.length===0);db.close();};};
   }));

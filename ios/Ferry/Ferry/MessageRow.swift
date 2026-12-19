@@ -70,9 +70,9 @@ struct MessageRow: View {
         return [alias == message.senderName ? nil : alias, message.senderName, date.map { TimeDisplay.text($0, in: timeZone, locale: locale, date: .omitted) }, message.kind == .text && message.editSequence > 0 ? (message.editedBy.map { by in "Edited by \(message.editedByDisplayName.map { "\($0) · \(by)" } ?? by)" } ?? "Edited") : nil].compactMap(\.self).joined(separator: " · ")
     }
 
-    // Other devices' text reads as plain full-width text; this device's sends sit
-    // in a bubble on the trailing side, as in a chat. Attachments keep their shape.
     var body: some View {
+        let showPreview = isImage && (prefs.autoImages || previewRequested)
+        let decoded: UIImage? = showPreview ? (image ?? nil) : nil
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
             // The checkbox takes room only while selecting, after the time; the line keeps
             // its height, so bubbles do not move when selection starts.
@@ -96,31 +96,34 @@ struct MessageRow: View {
                 } else if isImage, let file = message.file {
                     // No entry yet means the fetch is still running; an entry
                     // holding nil means it failed, and the file card stays.
-                    if !prefs.autoImages && !previewRequested {
+                    if !showPreview {
                         FileCard(file: file, load: loadFile, preview: { previewRequested = true })
-                    } else {
-                    Group { switch image {
-                    case .some(.some(let decoded)):
+                    } else if let decoded {
                         Group {
                             if inBatch {
                                 Color.clear.aspectRatio(1, contentMode: .fit)
                                     .overlay { Image(uiImage: decoded).resizable().scaledToFill() }.clipped()
-                            } else { Image(uiImage: decoded).resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 320) }
+                                    .clipShape(.rect(cornerRadius: 18))
+                            } else {
+                                let size = MessageBubble.imageSize(pixelWidth: decoded.size.width * decoded.scale,
+                                                                   pixelHeight: decoded.size.height * decoded.scale)
+                                Image(uiImage: decoded).resizable().scaledToFill()
+                                    .frame(width: size.width, height: size.height)
+                                    .contentShape(MessageBubble.shape(mine: mine))
+                            }
                         }
-                            .clipShape(.rect(cornerRadius: 18))
-                            .onTapGesture { gallery?.open(message.id) }
-                            .accessibilityIdentifier("message-image")
-                            .accessibilityLabel(file.name)
-                    case .some(.none):
+                        .onTapGesture { gallery?.open(message.id) }
+                        .accessibilityIdentifier("message-image")
+                        .accessibilityLabel(file.name)
+                    } else if image != nil {
                         FileCard(file: file, load: loadFile, preview: gallery.map { action in { action.open(message.id) } })
-                    case .none:
+                    } else {
                         RoundedRectangle(cornerRadius: 18).fill(.quaternary)
                             .frame(width: 176, height: 118)
                             .overlay { ProgressView() }
                             .task(id: scenePhase == .active && model.phase == .connected) {
                                 if scenePhase == .active && model.phase == .connected { await loadImage() }
                             }
-                    } }
                     }
                 } else if let file = message.file {
                     if let kind = file.playbackKind, prefs.inlineMedia, !model.plainFeed {
@@ -128,7 +131,7 @@ struct MessageRow: View {
                     } else { FileCard(file: file, load: loadFile) }
                 }
             }
-            .modifier(MessageBody(mine: mine, grouped: inBatch))
+            .modifier(MessageBody(mine: mine, grouped: inBatch, padded: decoded == nil))
             if !history, model.timeline.protected, let menu = model.replyMenu(for: message) { ReplyKeyboard(menu: menu) }
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(FerryTheme.errorText)
@@ -146,7 +149,7 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
+        .layoutValue(key: BatchImageTile.self, value: inBatch && showPreview)
         .contentShape(.rect)
         .contextMenu {
             if selection == nil { contextActions.disabled(!canAct) }

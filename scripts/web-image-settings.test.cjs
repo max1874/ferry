@@ -151,7 +151,9 @@ test('new images beyond the legacy limit preview; legacy or file presentation ne
   await row(page, 'wide-photo.png').locator('img').click();
   await page.waitForFunction(() => document.querySelector('.gallery-image')?.naturalWidth === 3);
   await page.waitForFunction(() => document.querySelectorAll('.gallery-strip img:not([hidden])').length === 2);
-  assert.ok(await page.locator('.gallery-strip img').evaluateAll(images => images.every(image => image.naturalWidth <= 512 && image.naturalHeight <= 512)), 'large originals have small server thumbnails');
+  assert.ok(await page.locator('.gallery-strip img').evaluateAll(images => images.every(image =>
+    Math.max(image.naturalWidth, image.naturalHeight) <= 2048 && image.naturalWidth * image.naturalHeight <= 1024 * 768)),
+    'large originals have bounded server thumbnails');
   await page.locator('.gallery-next').click();
   await page.waitForFunction(() => document.querySelector('.gallery-image')?.alt === 'next-photo.png' && document.querySelector('.gallery-image').naturalWidth === 3);
   assert.equal(await page.locator('.gallery-strip img:not([hidden])').count(), 2);

@@ -3,6 +3,8 @@ import CryptoKit
 
 /// Encoded JPEG thumbnails only. Scope filenames contain hashes, never credentials or server URLs.
 actor ImagePreviewDisk {
+    private static let formatVersion: UInt64 = 2
+    nonisolated static let maximumEdge = 2048
     nonisolated static let maximumEntry = 384 << 10
     nonisolated static let maximumAge: TimeInterval = 60 * 24 * 60 * 60
     nonisolated static let maximumBytes = 128 << 20
@@ -40,7 +42,7 @@ actor ImagePreviewDisk {
         }
         let saved = integer(4, 8), expires = integer(12, 8), count = integer(20, 4)
         let current = now().timeIntervalSince1970 * 1000
-        guard integer(0, 4) == 1, count > 0, count <= UInt64(Self.maximumEntry),
+        guard integer(0, 4) == Self.formatVersion, count > 0, count <= UInt64(Self.maximumEntry),
               Double(saved) <= current, Double(expires) > current, expires > saved,
               expires - saved <= UInt64(Self.maximumAge * 1000),
               (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == Int(count) + 24 else { return nil }
@@ -111,7 +113,7 @@ actor ImagePreviewDisk {
                 encoded.append(UInt8(truncatingIfNeeded: value >> shift))
             }
         }
-        append(1, bytes: 4)
+        append(Self.formatVersion, bytes: 4)
         append(UInt64(saved.timeIntervalSince1970 * 1000), bytes: 8)
         append(UInt64(expires.timeIntervalSince1970 * 1000), bytes: 8)
         append(UInt64(data.count), bytes: 4)
@@ -134,6 +136,7 @@ actor ImagePreviewDisk {
 nonisolated struct ImagePreviewDownload: Sendable {
     let data: Data
     let expires: Date
+    let canPersist: Bool
 }
 
 /// This main-actor coordinator owns cancellation/generation state; filesystem work runs on its disk actor.
@@ -254,12 +257,14 @@ nonisolated struct ImagePreviewDownload: Sendable {
             if let cached { return cached }
             let preview = try await fetch()
             try check(ticket, scope: scope, id: id)
-            do {
-                try await disk.write(scope, id, data: preview.data, expires: preview.expires)
-                try check(ticket, scope: scope, id: id)
-            } catch {
-                if (try? check(ticket, scope: scope, id: id)) == nil { forget(scope: scope, id: id) }
-                throw error
+            if preview.canPersist {
+                do {
+                    try await disk.write(scope, id, data: preview.data, expires: preview.expires)
+                    try check(ticket, scope: scope, id: id)
+                } catch {
+                    if (try? check(ticket, scope: scope, id: id)) == nil { forget(scope: scope, id: id) }
+                    throw error
+                }
             }
             expirations[scope, default: [:]][id] = preview.expires
             return preview.data

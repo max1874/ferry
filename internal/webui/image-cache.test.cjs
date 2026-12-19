@@ -54,6 +54,30 @@ function setup({saved = [], validate = ids => ids, validationResponse, fetchPrev
   return {cache,data,calls,invalid,warnings,expired,message,queue:context.createImagePreviewQueue(),signal:()=>owner.signal,advance:ms=>now+=ms,renew:()=>owner=new AbortController()};
 }
 
+test('thumbnail headers allow old and profiled JPEGs within both the area and long-edge limits', async () => {
+  const frame = Buffer.from(await jpeg.arrayBuffer());
+  // A maximum-length APP2 segment before the size marker, as with a large ICC profile.
+  const app2 = Buffer.alloc(65537);
+  app2.writeUInt16BE(0xffe2);
+  app2.writeUInt16BE(65535, 2);
+  app2.write('ICC_PROFILE\0\x01\x01', 4);
+  for (const [width, height, accepted] of [
+    [512, 288, true], [601, 1307, true], [1024, 768, true], [2048, 384, true],
+    [2049, 1, false], [768, 1025, false], [100, 0, false],
+  ]) {
+    frame.writeUInt16BE(height, 7);
+    frame.writeUInt16BE(width, 9);
+    const body = width === 512 ? frame : Buffer.concat([frame.subarray(0, 2), app2, frame.subarray(2)]);
+    const s = setup({previewResponse: () => new Response(body, {headers:{
+      'Content-Type':'image/jpeg', 'X-Ferry-Preview-Max-Age':'600', 'X-Ferry-Preview-Expires-At':'2026-12-20T00:00:00Z',
+    }})});
+    const read = s.cache.read(s.message(one), s.signal());
+    if (accepted) assert.deepEqual(Buffer.from(await (await read).arrayBuffer()), body);
+    else await assert.rejects(read, /Invalid thumbnail dimensions/);
+    assert.equal(s.data.size, accepted ? 1 : 0);
+  }
+});
+
 test('reconnect validates all stored IDs and removes deleted off-timeline entries before read',async()=>{
   const s=setup({saved:[one,two],validate:ids=>ids.filter(id=>id===one)});
   const value=await s.cache.read(s.message(one),s.signal());

@@ -1,3 +1,18 @@
+const imagePreviewCacheName = 'ferry-image-previews-v2';
+
+function checkThumbnailDimensions(width, height) {
+  if (!(width > 0 && height > 0 && Math.max(width, height) <= 2048 && width * height <= 1024 * 768)) {
+    throw new Error('Invalid thumbnail dimensions.');
+  }
+}
+
+async function checkThumbnailHeader(blob) {
+  // An ICC APP2 segment can push the frame header beyond the first 64 KiB.
+  const header = rasterHeader(new Uint8Array(await blob.slice(0, 128 * 1024).arrayBuffer()));
+  if (header?.type !== 'image/jpeg') throw new Error('Invalid thumbnail.');
+  checkThumbnailDimensions(header.width, header.height);
+}
+
 // Persistent, same-origin thumbnails. The authenticated device is a namespace;
 // neither bearer tokens nor originals are stored here. Disk eviction is separate
 // from the object URLs owned by rendered rows.
@@ -83,7 +98,7 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
     })();
     channel?.close(); channel = null;
     if (typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel('ferry-image-previews-v1');
+      channel = new BroadcastChannel(imagePreviewCacheName);
       channel.onmessage = event => {
         const data = event.data;
         if (data?.device === device && Array.isArray(data.ids)) {
@@ -200,9 +215,7 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
         await response.body?.cancel(); throw new Error('Invalid thumbnail expiration.');
       }
       const blob = await boundedPreviewBlob(response, maxBytes);
-      const header = rasterHeader(new Uint8Array(await blob.slice(0,65536).arrayBuffer()));
-      if (!header || header.type !== 'image/jpeg' || header.width < 1 || header.height < 1 ||
-          header.width > 512 || header.height > 512) throw new Error('Invalid thumbnail dimensions.');
+      await checkThumbnailHeader(blob);
       signal.throwIfAborted();
       if (!current()) throw new DOMException('Image changed.', 'AbortError');
       const saved = clock();
@@ -227,10 +240,17 @@ function createImagePreviewStorage() {
     if (opening) return opening;
     opening = new Promise((resolve,reject) => {
       if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable.'));
-      const open = indexedDB.open('ferry-image-previews-v1',1);
+      const open = indexedDB.open(imagePreviewCacheName,1);
       const timeout = setTimeout(() => reject(new Error('Image cache unavailable.')),3000);
       open.onupgradeneeded = () => open.result.createObjectStore('previews',{keyPath:'key'});
-      open.onsuccess = () => { clearTimeout(timeout); open.result.onversionchange = () => open.result.close(); resolve(open.result); };
+      open.onsuccess = () => {
+        clearTimeout(timeout);
+        open.result.onversionchange = () => open.result.close();
+        resolve(open.result);
+        // An old tab may still hold v1 open. Never wait for deletion to use v2.
+        try { indexedDB.deleteDatabase('ferry-image-previews-v1').onerror = event => event.preventDefault(); }
+        catch { /* The old database is never read by this client. */ }
+      };
       open.onerror = () => { clearTimeout(timeout); reject(open.error); };
       open.onblocked = () => { clearTimeout(timeout); reject(new Error('Image cache blocked.')); };
     });

@@ -180,12 +180,13 @@ class FerryClient(
                     val age = connection.getHeaderField("X-Ferry-Preview-Max-Age")?.toLongOrNull()
                         ?.takeIf { it in 1..ImagePreviewDisk.MAX_AGE_SECONDS }
                         ?: throw FerryProtocolException("Invalid image preview lifetime.")
+                    val canPersist = connection.getHeaderField("X-Ferry-Thumbnail-Format") == "2"
                     val started = System.nanoTime()
                     val bytes = readBounded(connection.inputStream, ImagePreviewDisk.MAX_ENTRY_BYTES)
                     if (bytes.isEmpty()) throw FerryProtocolException("Empty image thumbnail.")
                     val remaining = age - (System.nanoTime() - started + 999_999_999) / 1_000_000_000
                     if (remaining < 1) throw FerryProtocolException("Image thumbnail expired during transfer.")
-                    ImagePreviewBytes(bytes, remaining)
+                    ImagePreviewBytes(bytes, remaining, canPersist)
                 } finally { cancellation?.dispose(); connection.disconnect() }
             }
         }

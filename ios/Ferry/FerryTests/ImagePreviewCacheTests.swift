@@ -2,6 +2,21 @@ import XCTest
 @testable import Ferry
 
 @MainActor
+final class MessageImageBubbleTests: XCTestCase {
+    func testSizePreservesOrdinaryPhotosAndBoundsExtremeAspects() {
+        let cases: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (601, 1307, 260, 346.67), (1088, 722, 260, 172.54),
+            (2048, 102, 260, 130), (100, 80, 120, 96), (16, 16, 120, 120), (100, 0, 0, 0),
+        ]
+        for (width, height, expectedWidth, expectedHeight) in cases {
+            let size = MessageBubble.imageSize(pixelWidth: width, pixelHeight: height)
+            XCTAssertEqual(size.width, expectedWidth)
+            XCTAssertEqual(size.height, expectedHeight, accuracy: 0.01)
+        }
+    }
+}
+
+@MainActor
 final class ImagePreviewCacheTests: XCTestCase {
     private func id(_ n: Int) -> String { String(format: "%032x", n) }
     private let scope = ImagePreviewDisk.scope(origin: "http://ferry.local", token: "fixture-one")
@@ -12,6 +27,44 @@ final class ImagePreviewCacheTests: XCTestCase {
         return url
     }
 
+    func testPruneDiscardsVersionOneAndNextReadRefetches() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = ImagePreviewDisk(directory: root)
+        try await disk.write(scope, id(1), data: bytes, expires: Date().addingTimeInterval(120))
+        let file = root.appending(path: scope + "_" + id(1) + ".preview")
+        var entry = try Data(contentsOf: file)
+        XCTAssertEqual(entry.prefix(4), Data([0, 0, 0, 2]))
+        entry[3] = 1
+        try entry.write(to: file)
+        try await disk.prune()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let fresh = try await ImagePreviewCache(disk: disk).load(scope: scope, id: id(1), validate: { Set($0) }) {
+            ImagePreviewDownload(data: Data([4]), expires: Date().addingTimeInterval(120), canPersist: true)
+        }
+        XCTAssertEqual(fresh, Data([4]))
+    }
+
+    func testUnmarkedThumbnailIsReturnedButOnlyItsMarkedReplacementPersists() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = ImagePreviewDisk(directory: root)
+        let cache = ImagePreviewCache(disk: disk)
+        let expires = Date().addingTimeInterval(120)
+        let old = try await cache.load(scope: scope, id: id(1), validate: { Set($0) }) {
+            ImagePreviewDownload(data: self.bytes, expires: expires, canPersist: false)
+        }
+        XCTAssertEqual(old, bytes)
+        let beforeUpgrade = try await disk.read(scope, id(1))
+        XCTAssertNil(beforeUpgrade)
+        let fresh = try await cache.load(scope: scope, id: id(1), validate: { Set($0) }) {
+            ImagePreviewDownload(data: Data([4]), expires: expires, canPersist: true)
+        }
+        XCTAssertEqual(fresh, Data([4]))
+        let afterUpgrade = try await disk.read(scope, id(1))
+        XCTAssertEqual(afterUpgrade, fresh)
+    }
+
     func testRestartRevalidatesBeforeReusingBytesAndOfflineDeletionPurgesThem() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -20,7 +73,7 @@ final class ImagePreviewCacheTests: XCTestCase {
         var fetched = 0
         _ = try await first.load(scope: scope, id: id(1), validate: { Set($0) }) {
             fetched += 1
-            return ImagePreviewDownload(data: self.bytes, expires: Date().addingTimeInterval(120))
+            return ImagePreviewDownload(data: self.bytes, expires: Date().addingTimeInterval(120), canPersist: true)
         }
         let second = ImagePreviewCache(disk: ImagePreviewDisk(directory: root))
         var validated: [String] = []
@@ -79,7 +132,7 @@ final class ImagePreviewCacheTests: XCTestCase {
         while !reconciled, clock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(reconciled, "Reconciliation must run while the thumbnail response is held.")
         cache.forget(scope: scope, id: id(1))
-        waiter?.resume(returning: ImagePreviewDownload(data: bytes, expires: Date().addingTimeInterval(120)))
+        waiter?.resume(returning: ImagePreviewDownload(data: bytes, expires: Date().addingTimeInterval(120), canPersist: true))
         try await reconciliation.value
         do { _ = try await operation.value; XCTFail("A deletion retires an older response.") }
         catch { XCTAssertTrue(error is CancellationError) }
@@ -94,7 +147,7 @@ final class ImagePreviewCacheTests: XCTestCase {
         let disk = ImagePreviewDisk(directory: root, now: { clock.now })
         let cache = ImagePreviewCache(disk: disk)
         _ = try await cache.load(scope: scope, id: id(1), validate: { Set($0) }) {
-            ImagePreviewDownload(data: self.bytes, expires: clock.now.addingTimeInterval(ImagePreviewDisk.maximumAge))
+            ImagePreviewDownload(data: self.bytes, expires: clock.now.addingTimeInterval(ImagePreviewDisk.maximumAge), canPersist: true)
         }
         clock.advance(ImagePreviewDisk.maximumAge / 2)
         let halfway = try await disk.read(scope, id(1))
@@ -113,11 +166,11 @@ final class ImagePreviewCacheTests: XCTestCase {
         let disk = ImagePreviewDisk(directory: root, now: { clock.now }, entryBudget: 1)
         let cache = ImagePreviewCache(disk: disk)
         _ = try await cache.load(scope: scope, id: id(1), validate: { Set($0) }) {
-            ImagePreviewDownload(data: self.bytes, expires: clock.now.addingTimeInterval(120))
+            ImagePreviewDownload(data: self.bytes, expires: clock.now.addingTimeInterval(120), canPersist: true)
         }
         clock.advance(1)
         _ = try await cache.load(scope: scope, id: id(2), validate: { Set($0) }) {
-            ImagePreviewDownload(data: self.bytes, expires: clock.now.addingTimeInterval(120))
+            ImagePreviewDownload(data: self.bytes, expires: clock.now.addingTimeInterval(120), canPersist: true)
         }
         let evicted = try await disk.read(scope, id(1))
         XCTAssertNil(evicted)

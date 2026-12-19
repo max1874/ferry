@@ -2,6 +2,7 @@ package ferry
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -14,6 +15,7 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,7 +32,8 @@ import (
 )
 
 const (
-	thumbnailEdge                 = 512
+	thumbnailPixels               = 1024 * 768
+	thumbnailEdge                 = 2048
 	thumbnailBytes                = 384 << 10
 	previewLifetime               = 60 * 24 * time.Hour
 	previewDiskBytes        int64 = 512 << 20
@@ -134,7 +137,7 @@ func (s *Store) openImagePreview(ctx context.Context, id, variant string, now fu
 }
 
 func makeThumbnail(original io.ReadSeeker, mediaType string) ([]byte, error) {
-	img, format, err := decodeThumbnailSource(original, mediaType)
+	img, format, profile, err := decodeThumbnailSource(original, mediaType)
 	if err != nil {
 		return nil, fmt.Errorf("%w: image thumbnail unavailable", ErrNotFound)
 	}
@@ -142,27 +145,33 @@ func makeThumbnail(original io.ReadSeeker, mediaType string) ([]byte, error) {
 	if !withinRenderLimit(b.Dx(), b.Dy(), renderedPixelLimit(img.ColorModel())) {
 		return nil, ErrNotFound
 	}
-	width, height := b.Dx(), b.Dy()
-	if width > thumbnailEdge || height > thumbnailEdge {
-		if width >= height {
-			height = max(1, height*thumbnailEdge/width)
-			width = thumbnailEdge
-		} else {
-			width = max(1, width*thumbnailEdge/height)
-			height = thumbnailEdge
-		}
-	}
+	width, height := thumbnailSize(b.Dx(), b.Dy())
 	small := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(small, small.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
 	draw.ApproxBiLinear.Scale(small, small.Bounds(), img, b, draw.Over, nil)
 	if format == "jpeg" {
 		small = orientThumbnail(small, jpegOrientation(original))
 	}
-	var encoded thumbnailBuffer
-	if err := jpeg.Encode(&encoded, small, &jpeg.Options{Quality: 72}); err != nil {
-		return nil, err
+	// Released clients refuse a thumbnail above thumbnailBytes, so a busy picture costs quality, not its preview.
+	for _, quality := range []int{72, 60, 45, 30} {
+		var encoded thumbnailBuffer
+		err := jpeg.Encode(&encoded, small, &jpeg.Options{Quality: quality})
+		if err != nil && !errors.Is(err, ErrTooLarge) {
+			return nil, err
+		}
+		if marked := withICC(encoded.data, profile); err == nil && len(marked) <= thumbnailBytes {
+			return marked, nil
+		}
 	}
-	return encoded.data, nil
+	return nil, ErrTooLarge
+}
+
+// thumbnailSize keeps the aspect ratio within thumbnailPixels and thumbnailEdge, so a phone screenshot
+// keeps enough width for a bubble at 3x instead of shrinking to its long edge.
+func thumbnailSize(width, height int) (int, int) {
+	scale := min(1, math.Sqrt(float64(thumbnailPixels)/float64(width)/float64(height)),
+		float64(thumbnailEdge)/float64(max(width, height)))
+	return max(1, int(float64(width)*scale)), max(1, int(float64(height)*scale))
 }
 
 type thumbnailBuffer struct{ data []byte }
@@ -177,7 +186,7 @@ func (b *thumbnailBuffer) Write(p []byte) (int, error) {
 
 // Inspect dimensions before allocating pixels. Decode only the first frame of
 // animated originals; animation and metadata remain in the explicit download.
-func decodeThumbnailSource(r io.ReadSeeker, mediaType string) (image.Image, string, error) {
+func decodeThumbnailSource(r io.ReadSeeker, mediaType string) (image.Image, string, []byte, error) {
 	reader := bufio.NewReader(r)
 	genericAVIF := hasGenericAVIFBrand(reader)
 	config, format, err := image.DecodeConfig(reader)
@@ -189,7 +198,7 @@ func decodeThumbnailSource(r io.ReadSeeker, mediaType string) (image.Image, stri
 	// Preserve direct ISO BMFF decoding for files whose brand is not registered.
 	if errors.Is(err, image.ErrFormat) {
 		if _, err := r.Seek(0, io.SeekStart); err != nil {
-			return nil, "", err
+			return nil, "", nil, err
 		}
 		switch strings.ToLower(mediaType) {
 		case "image/heic", "image/heif":
@@ -201,25 +210,32 @@ func decodeThumbnailSource(r io.ReadSeeker, mediaType string) (image.Image, stri
 		}
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	limit := renderedPixelLimit(config.ColorModel)
 	if !withinRenderLimit(config.Width, config.Height, limit) {
-		return nil, "", ErrTooLarge
+		return nil, "", nil, ErrTooLarge
 	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	var img image.Image
+	var profile []byte
 	switch format {
 	case "heic":
-		img, err = decodeHEIC(r, limit)
+		img, profile, err = decodeHEIC(r, limit)
 	case "avif":
-		img, err = avif.Decode(r, avif.Options{AutoRotate: true, FrameSizeLimit: limit, MaxFrames: 1})
+		var info avif.ColorInfo
+		img, info, err = avif.DecodeColor(r, avif.Options{AutoRotate: true, FrameSizeLimit: limit, MaxFrames: 1})
+		profile = bytes.Clone(info.ICCP)
 	default:
-		img, _, err = image.Decode(r)
+		if img, _, err = image.Decode(r); err == nil {
+			if _, err = r.Seek(0, io.SeekStart); err == nil {
+				profile = sourceICC(r, format)
+			}
+		}
 	}
-	return img, format, err
+	return img, format, profile, err
 }
 
 func hasGenericAVIFBrand(r *bufio.Reader) bool {
@@ -394,11 +410,37 @@ func (s *Store) pruneImagePreviewsToBudget(ctx context.Context, now time.Time, m
 	return tx.Commit()
 }
 
+// Renderings and thumbnails written before profiles were kept (Ferry 1.0.8 and older) show wide-gamut
+// photos washed out, and thumbnails were smaller; they are dropped once and rendered again on demand.
+const profiledPreviewsTask = "image_previews_profiled"
+
 // Recover unindexed renderings and thumbnails using their original timestamps;
 // restarting/upgrading must not grant an old preview another two months.
 func (s *Store) adoptImagePreviews(ctx context.Context, now time.Time) error {
+	var profiled int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM maintenance WHERE task=?", profiledPreviewsTask).Scan(&profiled); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(s.blobsDir)
 	if err != nil {
+		return err
+	}
+	if profiled == 0 {
+		for _, e := range entries {
+			if id, ok := strings.CutSuffix(e.Name(), ".preview.jpg"); ok && validID(id) {
+				err = s.removeImagePreview(ctx, s.db, id, "preview")
+			} else if id, ok := strings.CutSuffix(e.Name(), ".thumbnail.jpg"); ok && validID(id) {
+				err = s.removeImagePreview(ctx, s.db, id, "thumbnail")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM image_preview_cache`); err != nil {
+			return err
+		}
+		_, err = s.db.ExecContext(ctx, `INSERT INTO maintenance (task, ran_at) VALUES (?, ?)`,
+			profiledPreviewsTask, now.UTC().Format(time.RFC3339Nano))
 		return err
 	}
 	for _, e := range entries {
@@ -443,6 +485,8 @@ func (s *server) thumbnailFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-Preview-Expires-At", expires.UTC().Format(time.RFC3339))
 	remaining := min(previewLifetime, max(0, expires.Sub(now)))
 	w.Header().Set("X-Ferry-Preview-Max-Age", strconv.FormatInt(int64(remaining/time.Second), 10))
+	// Clients persist only marked thumbnails, so one saved from an older server is not kept after the upgrade.
+	w.Header().Set("X-Ferry-Thumbnail-Format", "2")
 	http.ServeContent(w, r, "", time.Time{}, file)
 }
 

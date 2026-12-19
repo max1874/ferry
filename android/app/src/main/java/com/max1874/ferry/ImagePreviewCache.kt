@@ -27,10 +27,12 @@ internal class ImagePreviewDisk(
     private val entryBudget: Int = MAX_ENTRIES,
 ) {
     companion object {
+        const val MAX_EDGE = 2048
         const val MAX_ENTRY_BYTES = 384 * 1024
         const val MAX_AGE_SECONDS = 60L * 24 * 60 * 60
         const val MAX_BYTES = 128L * 1024 * 1024
         const val MAX_ENTRIES = 1024
+        private const val FORMAT_VERSION = 2
         private const val HEADER_BYTES = 24L
         private val ID = Regex("[0-9a-f]{32}")
         private val NAME = Regex("[0-9a-f]{64}_[0-9a-f]{32}\\.preview")
@@ -45,7 +47,7 @@ internal class ImagePreviewDisk(
     }
     private fun header(file: File): Header? = try {
         DataInputStream(file.inputStream().buffered()).use { input ->
-            if (input.readInt() != 1) return null
+            if (input.readInt() != FORMAT_VERSION) return null
             val saved = input.readLong(); val expires = input.readLong(); val size = input.readInt()
             val current = now()
             if (size !in 1..MAX_ENTRY_BYTES || file.length() != HEADER_BYTES + size ||
@@ -104,7 +106,7 @@ internal class ImagePreviewDisk(
         try {
             val saved = now()
             DataOutputStream(temporary.outputStream().buffered()).use {
-                it.writeInt(1); it.writeLong(saved); it.writeLong(saved + maxAgeSeconds * 1000)
+                it.writeInt(FORMAT_VERSION); it.writeLong(saved); it.writeLong(saved + maxAgeSeconds * 1000)
                 it.writeInt(bytes.size); it.write(bytes)
             }
             check(temporary.renameTo(target)) { "Could not store image preview." }
@@ -116,7 +118,7 @@ internal class ImagePreviewDisk(
     fun clear(scope: String) { scopedIds(scope).forEach { remove(scope, it) } }
 }
 
-internal data class ImagePreviewBytes(val bytes: ByteArray, val maxAgeSeconds: Long)
+internal data class ImagePreviewBytes(val bytes: ByteArray, val maxAgeSeconds: Long, val canPersist: Boolean)
 
 /** Reads and validation share admission state, but validation never holds a thumbnail's network slot. */
 internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher: CoroutineDispatcher = Dispatchers.IO) {
@@ -260,7 +262,7 @@ internal class ImagePreviewCache(private val disk: ImagePreviewDisk, dispatcher:
                 check(ticket, scope, id)
                 try {
                     val expires = disk.nowMillis() + preview.maxAgeSeconds * 1000
-                    disk.write(scope, id, preview.bytes, preview.maxAgeSeconds)
+                    if (preview.canPersist) disk.write(scope, id, preview.bytes, preview.maxAgeSeconds)
                     currentCoroutineContext().ensureActive()
                     synchronized(this) {
                         check(ticket, scope, id)

@@ -67,7 +67,7 @@ class GalleryImageCacheTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun visibleThumbnailsSurvivePressureAndOnlyTheSelectedOriginalIsRead() = runTest {
-        val source = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val source = Bitmap.createBitmap(2048, 128, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
         val png = ByteArrayOutputStream().also { assertTrue(source.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
         source.recycle()
         val device = FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z")
@@ -86,6 +86,7 @@ class GalleryImageCacheTest {
             for (id in 1..70) { model.loadImage(row(id)); runCurrent() }
             assertEquals(70, service.thumbnailCalls)
             assertEquals(0, service.attachmentCalls)
+            assertEquals(2048, model.state.value.images["m1"]!!.width)
             for (id in 1..70) assertNotNull("Rendered thumbnail $id survives cache pressure", model.state.value.images["m$id"])
             assertTrue(model.state.value.images.values.sumOf { it?.allocationByteCount?.toLong() ?: 0L } > (32L shl 20))
             (1..40).forEach { leases.getValue(it)() }
