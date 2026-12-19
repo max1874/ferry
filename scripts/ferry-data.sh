@@ -128,7 +128,11 @@ validate_archive() {
             if (index(path, "blobs/") == 1) {
                 name = substr(path, 7)
                 hex = substr(name, 1, 32)
-                if (length(name) == 37 && substr(name, 33) == ".blob" && hex !~ /[^0-9a-f]/) next
+                suffix = substr(name, 33)
+                # The names a message owns in blobs/: blobSuffixes in internal/ferry/preview.go.
+                if (length(hex) == 32 && hex !~ /[^0-9a-f]/ &&
+                    (suffix == ".blob" || suffix == ".preview.jpg" || suffix == ".preview.part" ||
+                     suffix == ".thumbnail.jpg" || suffix == ".thumbnail.part")) next
             }
             print "unexpected archive entry: " $0 > "/dev/stderr"
             bad = 1
@@ -203,6 +207,7 @@ self_test() {
         mkdir -p /data/blobs
         printf original-db > /data/ferry.db
         printf original-blob > /data/blobs/0123456789abcdef0123456789abcdef.blob
+        printf original-thumbnail > /data/blobs/0123456789abcdef0123456789abcdef.thumbnail.jpg
         printf reject-me > /data/unexpected
         chown -R 10001:10001 /data
     '
@@ -223,6 +228,7 @@ self_test() {
     compose run --rm --no-deps -T --entrypoint sh ferry -c '
         [ "$(cat /data/ferry.db)" = original-db ]
         [ "$(cat /data/blobs/0123456789abcdef0123456789abcdef.blob)" = original-blob ]
+        [ "$(cat /data/blobs/0123456789abcdef0123456789abcdef.thumbnail.jpg)" = original-thumbnail ]
     '
     mkdir "$test_directory/hostile"
     printf no >"$test_directory/hostile/unexpected"
