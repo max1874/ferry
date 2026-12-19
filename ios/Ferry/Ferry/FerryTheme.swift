@@ -73,8 +73,10 @@ extension View {
                     .strokeBorder(focused ? FerryTheme.accent : Color.clear, lineWidth: 2)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
+            // Not `.interactive()`: the attachment menu opens over this surface, and interactive glass
+            // swallowed the first tap on the menu item above it (+ then Photos needed several taps).
             // Glass captures the styled content for its container; keep appearance modifiers before it.
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+            .glassEffect(.regular, in: .rect(cornerRadius: 28))
     }
 
     /// Standalone editors need their own field surface and essential boundary.
