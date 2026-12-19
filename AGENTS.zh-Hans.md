@@ -29,6 +29,7 @@
 - 仓库可能有并发会话。只改本任务涉及的文件，不覆盖、不提交他人的在途改动。
 - **Decided（Max，2026-12-17）**：Ferry 有不止一位维护者，所有改动都从新 fetch 的 `origin/main` 切分支、通过 pull request 进入 `main`，不直接 push 到 `main`。
 - **Decided（Max，2026-12-19）**，取代“不要自行部署或发布”和逐次发版授权：`main` 每次有合入，就按 `docs/release-process.md` 发布所有平台（Server 镜像和 Compose 部署包、Android APK、iOS App Store 提审），随后把维护者自己的部署升级到这一版。合入本身就是授权，不再另行请求批准。
+- **Recommended（Claude，2026-12-19）**：只记录发版本身的合入（发布记录、README 中的版本号、支持版本说明）不再触发新一次发版，由下一次产品改动一并带上。
 - **Decided（Max，2026-09-13）**：仓库已公开、面向国际，commit message、PR 标题和正文一律用英文。
 - **Decided（Max，2026-09-13）**：所有文档都提供英文和简体中文两份。英文放在原路径，中文放在同名的 `*.zh-Hans.md`，两份在标题下互相链接。改其中一种语言时，另一种在同一个 commit 里同步修改。
 - 复杂功能先冻结有限、可验证的 ship checklist；实现过程中发现新问题，先判断是否属于原目标，不能让调查替换目标。
