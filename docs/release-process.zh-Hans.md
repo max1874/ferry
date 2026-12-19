@@ -19,7 +19,7 @@
 
 1. **CI 构建候选。** 用 `gh workflow run ci.yml --ref main` 在 `main` 上手动启动 CI。它的 `image` job 会一次构建两个架构，检查本地 registry 和 OCI 归档里是同一个索引摘要，通过 `compose.yaml` 分别启动两个架构，让设备、文字、文件和密码挺过一次重启，并把源码构建的部署切换到镜像而不丢数据。它上传 `ferry-candidate`：OCI 归档、部署包、`candidate.json`（提交、ref、run、摘要、平台）和 `SHA256SUMS`。
 2. **版本文件已经写好版本号。** `compose.yaml` 和 `.env.example` 默认使用 `ghcr.io/max1874/ferry:<version>`，`scripts/check-repo.sh` 保证两者一致。选定候选之前，先用一个提交更新两者并加入发布说明。
-3. **在下方清单里记录验收证据**，并取得 Max 的明确发布授权。
+3. **在下方发布记录里记录验收证据**；合入 `main` 本身就是发版授权。
 4. **运行 workflow**，传入版本号和 `main` 上成功的 CI run：
 
    ```bash

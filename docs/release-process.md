@@ -19,7 +19,7 @@ This document owns Ferry's release identity, how a CI candidate becomes a publis
 
 1. **CI builds the candidate.** Start CI on `main` by hand with `gh workflow run ci.yml --ref main`. Its `image` job builds both architectures once, checks that the local registry and the OCI archive hold the same index digest, starts each architecture through `compose.yaml`, keeps a device, text, file and password across a restart, and moves a source-built deployment to the image without losing that data. It uploads `ferry-candidate`: the OCI archive, the bundle, `candidate.json` (commit, ref, run, digest, platforms) and `SHA256SUMS`.
 2. **The version files already name the version.** `compose.yaml` and `.env.example` default to `ghcr.io/max1874/ferry:<version>`, and `scripts/check-repo.sh` keeps the two equal. Bump both, and add the release notes, in a commit before choosing a candidate.
-3. **Acceptance evidence is recorded** in the checklist below, and Max explicitly authorizes the release.
+3. **Acceptance evidence is recorded** in the release record below; the merge to `main` already authorizes the release.
 4. **Run the workflow** with the version and the successful CI run on `main`:
 
    ```bash
