@@ -1817,7 +1817,7 @@ final class AppModel {
                 if full {
                     guard data.count <= file.previewByteLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
                 } else if data.count > ImagePreviewDisk.maximumEntry { throw FerryClient.ClientError.invalidResponse }
-                let decoded = await ImageSample.decodeInBackground(data, maxPixel: full ? 1600 : 512)
+                let decoded = await ImageSample.decodeInBackground(data, maxPixel: full ? 1600 : ImagePreviewDisk.maximumEdge)
                 guard live() else { return }
                 let image = decoded.map { UIImage(cgImage: $0) }
                 if full { fullImages[message.id] = .some(image) }

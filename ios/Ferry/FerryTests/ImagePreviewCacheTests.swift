@@ -2,6 +2,21 @@ import XCTest
 @testable import Ferry
 
 @MainActor
+final class MessageImageBubbleTests: XCTestCase {
+    func testSizePreservesOrdinaryPhotosAndBoundsExtremeAspects() {
+        let cases: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (601, 1307, 260, 346.67), (1088, 722, 260, 172.54),
+            (2048, 102, 260, 130), (100, 80, 100, 80), (100, 0, 0, 0),
+        ]
+        for (width, height, expectedWidth, expectedHeight) in cases {
+            let size = MessageBubble.imageSize(pixelWidth: width, pixelHeight: height)
+            XCTAssertEqual(size.width, expectedWidth)
+            XCTAssertEqual(size.height, expectedHeight, accuracy: 0.01)
+        }
+    }
+}
+
+@MainActor
 final class ImagePreviewCacheTests: XCTestCase {
     private func id(_ n: Int) -> String { String(format: "%032x", n) }
     private let scope = ImagePreviewDisk.scope(origin: "http://ferry.local", token: "fixture-one")
@@ -10,6 +25,24 @@ final class ImagePreviewCacheTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    func testPruneDiscardsVersionOneAndNextReadRefetches() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = ImagePreviewDisk(directory: root)
+        try await disk.write(scope, id(1), data: bytes, expires: Date().addingTimeInterval(120))
+        let file = root.appending(path: scope + "_" + id(1) + ".preview")
+        var entry = try Data(contentsOf: file)
+        XCTAssertEqual(entry.prefix(4), Data([0, 0, 0, 2]))
+        entry[3] = 1
+        try entry.write(to: file)
+        try await disk.prune()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let fresh = try await ImagePreviewCache(disk: disk).load(scope: scope, id: id(1), validate: { Set($0) }) {
+            ImagePreviewDownload(data: Data([4]), expires: Date().addingTimeInterval(120))
+        }
+        XCTAssertEqual(fresh, Data([4]))
     }
 
     func testRestartRevalidatesBeforeReusingBytesAndOfflineDeletionPurgesThem() async throws {

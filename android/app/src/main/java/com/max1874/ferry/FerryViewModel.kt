@@ -1579,7 +1579,7 @@ class FerryViewModel(
                     val decoded = try {
                         val bytes = if (full) service.attachment(parsed, credential, message.file)
                             else service.thumbnail(parsed, credential, message)
-                        withContext(ioDispatcher) { decodeInlinePreview(bytes, maxPixel = if (full) 1600 else 512) }
+                        withContext(ioDispatcher) { decodeInlinePreview(bytes, maxPixel = if (full) 1600 else ImagePreviewDisk.MAX_EDGE) }
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {

@@ -485,6 +485,8 @@ func (s *server) thumbnailFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-Preview-Expires-At", expires.UTC().Format(time.RFC3339))
 	remaining := min(previewLifetime, max(0, expires.Sub(now)))
 	w.Header().Set("X-Ferry-Preview-Max-Age", strconv.FormatInt(int64(remaining/time.Second), 10))
+	// Clients persist only marked thumbnails, so one saved from an older server is not kept after the upgrade.
+	w.Header().Set("X-Ferry-Thumbnail-Format", "2")
 	http.ServeContent(w, r, "", time.Time{}, file)
 }
 

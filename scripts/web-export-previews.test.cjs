@@ -48,7 +48,7 @@ function transfers(page) {
 }
 async function stored(page) {
   return page.evaluate(() => new Promise((resolve,reject) => {
-    const open = indexedDB.open('ferry-image-previews-v1',1);
+    const open = indexedDB.open('ferry-image-previews-v2',1);
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result, tx = db.transaction('previews','readonly'), get = tx.objectStore('previews').getAll();
@@ -70,7 +70,7 @@ test('inline thumbnails fetch only server previews on a cold cache and reuse the
     return {wide, webp:canvas.toDataURL('image/webp').split(',')[1]};
   });
   const inputs = [
-    ['Camera panorama', 'image/png', Buffer.from(raster.wide,'base64'), [512,1]],
+    ['Camera panorama', 'image/png', Buffer.from(raster.wide,'base64'), [2048,1]],
     ['Harbor.data', 'image/webp', Buffer.from(raster.webp,'base64'), [64,32]],
     ['Phone photo', 'image/heic', await readFile(path.join(__dirname,'testdata/export.heic')), [24,16]],
   ];
@@ -250,7 +250,7 @@ test('timeline and Export share persistent thumbnails; deletion after disk evict
     for(const figure of [...messageImages.keys()]) disposeFigure(figure);
   });
   await page.evaluate(()=>new Promise((resolve,reject)=>{
-    const open=indexedDB.open('ferry-image-previews-v1',1);
+    const open=indexedDB.open('ferry-image-previews-v2',1);
     open.onerror=()=>reject(open.error);
     open.onsuccess=()=>{
       const db=open.result,tx=db.transaction('previews','readwrite');

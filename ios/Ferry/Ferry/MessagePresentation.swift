@@ -9,9 +9,8 @@ struct ChatText: View {
     var body: some View { Text(text) }
 }
 
-/// The one message bubble, as on Web: every message body (text, link, file, file group, reply, Agent result)
-/// sits in a rounded bubble with a background, the same padding and a bounded width, leading for other
-/// senders and trailing for this device. Metadata (origin, time, edit mark, expiry, tags) stays outside it.
+/// Message bodies share a bounded bubble, leading for other senders and trailing for this device.
+/// Metadata (origin, time, edit mark, expiry, tags) stays outside it.
 struct MessageBubble: ViewModifier {
     let mine: Bool
     /// Off for a bare image, which fills its bubble edge to edge.
@@ -19,6 +18,13 @@ struct MessageBubble: ViewModifier {
 
     /// Space kept free on the opposite side, so a bubble never spans the whole row.
     static let inset: CGFloat = 44
+
+    static func imageSize(pixelWidth: CGFloat, pixelHeight: CGFloat) -> CGSize {
+        guard pixelWidth > 0, pixelHeight > 0 else { return .zero }
+        let width = min(260, pixelWidth)
+        let aspect = min(2, max(0.75, pixelWidth / pixelHeight))
+        return CGSize(width: width, height: width / aspect)
+    }
 
     static func shape(mine: Bool) -> UnevenRoundedRectangle {
         // The corner toward the sender's side is tighter, as on Web.
@@ -95,8 +101,9 @@ struct MessageTime: View {
 struct MessageBody: ViewModifier {
     let mine: Bool
     let grouped: Bool
+    let padded: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if grouped { content }
-        else { content.messageBubble(mine: mine) }
+        else { content.messageBubble(mine: mine, padded: padded) }
     }
 }

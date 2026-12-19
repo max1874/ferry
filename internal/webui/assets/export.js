@@ -451,10 +451,8 @@ const FerryExport = (() => {
     signal.throwIfAborted();
     if (!(blob instanceof Blob) || !blob.size || blob.size > 384 * 1024 ||
         blob.type !== 'image/jpeg') throw new Error('Invalid thumbnail.');
-    const header = rasterHeader(new Uint8Array(await blob.slice(0, 65536).arrayBuffer()));
+    await checkThumbnailHeader(blob);
     signal.throwIfAborted();
-    if (header?.type !== 'image/jpeg' || !(header.width > 0 && header.height > 0) ||
-        Math.max(header.width, header.height) > 512) throw new Error('Invalid thumbnail dimensions.');
     return blob;
   }
 
@@ -491,7 +489,7 @@ const FerryExport = (() => {
           await decodeImagePreview(image, controller.signal);
           controller.signal.throwIfAborted();
           imagePreviewPixels(image);
-          if (image.naturalWidth > 512 || image.naturalHeight > 512) throw new Error('Invalid thumbnail dimensions.');
+          checkThumbnailDimensions(image.naturalWidth, image.naturalHeight);
           if (previews.get(visit.id) === visit && currentButton(button)) {
             button.append(image);
             visit.state = 'displayed';

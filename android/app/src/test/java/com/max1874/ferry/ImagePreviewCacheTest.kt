@@ -1,5 +1,6 @@
 package com.max1874.ferry
 
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -15,6 +16,24 @@ class ImagePreviewCacheTest {
     private fun id(number: Int) = "%032x".format(number)
     private val scope = ImagePreviewDisk.scope("http://ferry.local", "credential-one")
     private val bytes = byteArrayOf(1, 2, 3)
+
+    @Test fun pruneDiscardsVersionOneAndNextReadRefetches() = runTest {
+        val root = Files.createTempDirectory("preview-upgrade").toFile()
+        try {
+            val disk = ImagePreviewDisk(root)
+            disk.write(scope, id(1), bytes, 120)
+            val file = root.listFiles()!!.single()
+            RandomAccessFile(file, "rw").use {
+                assertEquals(2, it.readInt())
+                it.seek(0)
+                it.writeInt(1)
+            }
+            disk.prune()
+            assertFalse(file.exists())
+            val fresh = ImagePreviewCache(disk).load(scope, id(1), { it.toSet() }) { ImagePreviewBytes(byteArrayOf(4), 120) }
+            assertArrayEquals(byteArrayOf(4), fresh)
+        } finally { root.deleteRecursively() }
+    }
 
     @Test fun persistenceRequiresValidationAndDeletionDuringOfflineTimePurgesBytes() = runTest {
         val root = Files.createTempDirectory("preview-cache").toFile()

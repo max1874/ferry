@@ -731,7 +731,8 @@ paths:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: |
-        First-frame JPEG thumbnail, at most 512 pixels per edge and 384 KiB. Reads only admitted stored
+        First-frame JPEG thumbnail, at most 1024 × 768 pixels in area, 2048 pixels on the long edge and
+        384 KiB, carrying the source's RGB ICC profile when it has one. Reads only admitted stored
         images (presentation=image up to 64 MiB; absent presentation up to 8 MiB; presentation=file never).
         Rejects sources above 64 million pixels. Original bytes, name and media type never change.
         The server serializes generation, caches derivatives for 60 days without sliding expiration,
@@ -749,6 +750,7 @@ paths:
           headers:
             X-Ferry-Preview-Expires-At: { schema: { type: string, format: date-time }, description: Absolute UTC expiration of this generated derivative. }
             X-Ferry-Preview-Max-Age: { schema: { type: integer, minimum: 0, maximum: 5184000 }, description: Seconds remaining at the server; reading never extends the derivative's lifetime. }
+            X-Ferry-Thumbnail-Format: { schema: { type: string, enum: ["2"] }, description: Marks thumbnails that keep the source colour profile and the larger size. Clients persist only thumbnails that carry it. }
           content:
             image/jpeg:
               schema: { type: string, format: binary }

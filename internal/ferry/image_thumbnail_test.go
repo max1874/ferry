@@ -56,7 +56,7 @@ func TestThumbnailSmallPersistentAndOriginalUnchanged(t *testing.T) {
 	if first.Header().Get("Content-Type") != "image/jpeg" || first.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(first.Header())
 	}
-	if first.Header().Get("X-Ferry-Preview-Max-Age") != "5184000" {
+	if first.Header().Get("X-Ferry-Preview-Max-Age") != "5184000" || first.Header().Get("X-Ferry-Thumbnail-Format") != "2" {
 		t.Fatal(first.Header())
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(first.Body.Bytes()))
