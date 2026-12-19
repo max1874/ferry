@@ -39,8 +39,10 @@ func withinRenderLimit(width, height, limit int) bool {
 	return width > 0 && height > 0 && width <= limit/height
 }
 
-func decodeHEIC(original io.Reader, limit int) (image.Image, error) {
-	return heic.Decode(original, heic.Options{AutoRotate: true, FrameSizeLimit: limit, Threads: 1})
+// decodeHEIC returns the picture and its ICC profile, if the file has one.
+func decodeHEIC(original io.Reader, limit int) (image.Image, []byte, error) {
+	img, info, err := heic.DecodeColor(original, heic.Options{AutoRotate: true, FrameSizeLimit: limit, Threads: 1})
+	return img, bytes.Clone(info.ICCP), err
 }
 
 // The files a message owns in the blobs directory, keyed by its id: the
@@ -95,7 +97,7 @@ func render(id string, original io.ReadSeeker) ([]byte, error) {
 	if _, err := original.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	img, err := decodeHEIC(original, limit)
+	img, profile, err := decodeHEIC(original, limit)
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", id, err)
 	}
@@ -107,7 +109,11 @@ func render(id string, original io.ReadSeeker) ([]byte, error) {
 	if err := jpeg.Encode(&encoded, img, &jpeg.Options{Quality: 85}); err != nil {
 		return nil, err
 	}
-	return encoded.Bytes(), nil
+	rendering := withICC(encoded.Bytes(), profile)
+	if int64(len(rendering)) > MaxImageBytes {
+		return nil, ErrTooLarge
+	}
+	return rendering, nil
 }
 
 type boundedRendering struct{ bytes.Buffer }

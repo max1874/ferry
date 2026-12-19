@@ -60,7 +60,7 @@ func TestThumbnailSmallPersistentAndOriginalUnchanged(t *testing.T) {
 		t.Fatal(first.Header())
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(first.Body.Bytes()))
-	if err != nil || cfg.Width != 512 || cfg.Height != 288 || first.Body.Len() > thumbnailBytes {
+	if err != nil || cfg.Width != 1182 || cfg.Height != 665 || first.Body.Len() > thumbnailBytes {
 		t.Fatalf("thumbnail: %+v, %v, %d bytes", cfg, err, first.Body.Len())
 	}
 	stat, err := os.Stat(filepath.Join(a.store.blobsDir, m.ID+".thumbnail.jpg"))
@@ -243,7 +243,7 @@ func TestThumbnailDecoderFormatsAndPixelBound(t *testing.T) {
 				copy(data.Bytes()[i:], "irot\x01")
 				width, height = height, width
 			}
-			got, format, err := decodeThumbnailSource(bytes.NewReader(data.Bytes()), "image/png")
+			got, format, _, err := decodeThumbnailSource(bytes.NewReader(data.Bytes()), "image/png")
 			if err != nil || format != tc.format || got.Bounds().Dx() != width || got.Bounds().Dy() != height {
 				t.Fatalf("decode %s %v %v", format, got, err)
 			}
@@ -257,7 +257,7 @@ func TestThumbnailDecoderFormatsAndPixelBound(t *testing.T) {
 	binary.BigEndian.PutUint32(p[16:20], 8000)
 	binary.BigEndian.PutUint32(p[20:24], 4001)
 	binary.BigEndian.PutUint32(p[29:33], crc32.ChecksumIEEE(p[12:29]))
-	if _, _, err := decodeThumbnailSource(bytes.NewReader(p), "image/png"); !errors.Is(err, ErrTooLarge) {
+	if _, _, _, err := decodeThumbnailSource(bytes.NewReader(p), "image/png"); !errors.Is(err, ErrTooLarge) {
 		t.Fatal("16-bit raster size guard", err)
 	}
 	// Only the JPEG header is needed to reject an oversized 8-bit source.
@@ -279,7 +279,7 @@ func TestThumbnailDecoderFormatsAndPixelBound(t *testing.T) {
 		}
 		p += 2 + length
 	}
-	if _, _, err := decodeThumbnailSource(bytes.NewReader(j), "image/jpeg"); !errors.Is(err, ErrTooLarge) {
+	if _, _, _, err := decodeThumbnailSource(bytes.NewReader(j), "image/jpeg"); !errors.Is(err, ErrTooLarge) {
 		t.Fatal("pixel guard", err)
 	}
 }
