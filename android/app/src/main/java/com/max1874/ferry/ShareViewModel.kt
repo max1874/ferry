@@ -184,9 +184,11 @@ internal class ShareViewModel(
                 val notice = photosAsFilesNotice(downgraded)?.let { "\n$it" }.orEmpty()
                 mutable.value = ShareState.Result("Sent to ${target.name}.$notice", sent = true)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
+            catch (e: Exception) {
                 ensureActive()
-                mutable.value = ShareState.Result(if (attempted) uncertain(target)
+                val refused = e is FerryApiException && e.code != "http_error" && e.status in 400..499 && e.status != 408
+                mutable.value = ShareState.Result(if (attempted && refused) "$confirmed confirmed. The server refused the current item: ${e.message}"
+                    else if (attempted) uncertain(target)
                     else "$confirmed confirmed. Check the connection and timeline in FerryDrop before sharing again.")
             } finally {
                 release()

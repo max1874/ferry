@@ -23,7 +23,9 @@ nonisolated final class DroppedFile: Equatable, Sendable {
         guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else { throw DropIssue("Drop files, not folders.") }
         guard (0...limit).contains(Int64(size)) else { throw TransferIO.overLimit(source.lastPathComponent, limit: limit) }
         var leaf = name.flatMap { $0.isEmpty ? nil : $0 } ?? source.lastPathComponent
-        if (leaf as NSString).pathExtension.isEmpty, !source.pathExtension.isEmpty { leaf += "." + source.pathExtension }
+        // A title may end in something like "2026.12", which only looks like an extension.
+        let ending = (leaf as NSString).pathExtension, actual = source.pathExtension
+        if ending.isEmpty ? !actual.isEmpty : !Self.known(ending) && Self.known(actual) { leaf += "." + actual }
         let copy = try TransferFile(name: leaf), output = try copy.create()
         defer { try? output.close() }
         let input = try TransferIO.regularFile(source); defer { try? input.close() }
@@ -33,6 +35,7 @@ nonisolated final class DroppedFile: Equatable, Sendable {
         owner = copy
     }
 
+    private static func known(_ ending: String) -> Bool { UTType(filenameExtension: ending)?.isDynamic == false }
 }
 
 /// What a dropped item offers that Ferry can queue: a file, never text or a link on its own.
@@ -48,10 +51,12 @@ enum DropIntake {
         }
     }
 
-    /// Copies one dropped item into the queue's private storage.
-    static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil) async throws -> SelectedFile {
-        let imageExtension = preferredType.flatMap { $0.conforms(to: .image) ? $0.preferredFilenameExtension : nil }
-        let name = provider.suggestedName ?? imageExtension.map { "image." + $0 }
+    /// Copies one dropped item into the queue's private storage. A pasted image has no
+    /// meaningful file name; `keepsFileName` is for sources whose files do.
+    static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil,
+                     keepsFileName: Bool = false) async throws -> SelectedFile {
+        let pasted = keepsFileName ? nil : preferredType.flatMap { $0.preferredFilenameExtension }.map { "image." + $0 }
+        let name = provider.suggestedName ?? pasted
         let job = ProviderLoad<SelectedFile>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

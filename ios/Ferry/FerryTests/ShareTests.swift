@@ -145,6 +145,39 @@ import XCTest
         XCTAssertEqual(value, link.absoluteString)
     }
 
+    func testPhotoKeepsItsOriginalFormatAndFileName() async throws {
+        let jpeg = try TransferFile(name: "IMG_0111.jpeg"), heic = try TransferFile(name: "IMG_0111.HEIC")
+        try Data([1]).write(to: jpeg.url); try Data([1, 2]).write(to: heic.url)
+        let photo = NSItemProvider()
+        for (type, source) in [(UTType.jpeg, jpeg), (.heic, heic)] {
+            photo.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { completion in
+                completion(source.url, false, nil)
+                return nil
+            }
+        }
+        guard case .files(let files) = try await ShareRequest.load([photo], limit: 32) else { return XCTFail("A photo is a file") }
+        XCTAssertEqual(files.map(\.name), ["IMG_0111.HEIC"])
+        XCTAssertEqual(files.map(\.size), [2])
+        XCTAssertEqual(files.map(\.mediaType), ["image/heic"])
+    }
+
+    func testCaptionYieldsToFilesAndTextJoinsItsLink() async throws {
+        let link = try XCTUnwrap(URL(string: "https://example.test/receipt"))
+        let caption = NSItemProvider(object: "Paid" as NSString), url = NSItemProvider(object: link as NSURL)
+        guard case .files(let files) = try await ShareRequest.load([caption, provider("receipt.pdf", .pdf, bytes: [1])], limit: 32)
+        else { return XCTFail("Files win over a caption") }
+        XCTAssertEqual(files.map(\.name), ["receipt.pdf"])
+        guard case .text(let joined) = try await ShareRequest.load([caption, url], limit: 32) else { return XCTFail() }
+        XCTAssertEqual(joined, "Paid\nhttps://example.test/receipt")
+    }
+
+    func testATitleEndingInADotNumberStillGetsTheFileExtension() throws {
+        let source = try TransferFile(name: "download.pdf")
+        try Data([1]).write(to: source.url)
+        XCTAssertEqual(try DroppedFile(copying: source.url, name: "Statement 2026.12").url.lastPathComponent, "Statement 2026.12.pdf")
+        XCTAssertEqual(try DroppedFile(copying: source.url, name: "scan.png").url.lastPathComponent, "scan.png")
+    }
+
     func testBatchLimitsAndTextBoundaries() async throws {
         let item = try provider("receipt.pdf", .pdf, bytes: [1, 2])
         for providers in [[], Array(repeating: item, count: 17), [item]] {

@@ -33,6 +33,17 @@ class IncomingShareTest {
         assertNull(incomingShare(intent) { false })
     }
 
+    @Test fun linkWithAPreviewThumbnailSharesTheLinkNotTheThumbnail() {
+        val link = "https://example.org/read"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, link)
+            clipData = ClipData.newRawUri("", picture)
+        }
+        assertEquals(IncomingShare(text = link), incomingShare(intent) { true })
+        assertEquals(IncomingShare(text = link), incomingShare(intent.putExtra(Intent.EXTRA_STREAM, null as Uri?)) { false })
+    }
+
     @Test fun multipleAndClipOnlyPreserveOrder() {
         val uris = listOf(picture, receipt)
         val expected = IncomingShare(uris.map { it.toString() })

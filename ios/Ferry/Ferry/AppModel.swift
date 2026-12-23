@@ -419,6 +419,8 @@ final class AppModel {
             serverAddress = endpoint.origin
             do { try credentials.save(token: claim.token, for: endpoint.origin) }
             catch { credentialWarning = error.localizedDescription }
+            // Sharing must not keep using the previous server while this session is still unconfirmed.
+            publishShareConnection()
             accessPassword = ""
             // The legacy join receipt stays device/token; the session advertises the upload limit.
             await authenticate(generation: current)

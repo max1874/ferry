@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import UniformTypeIdentifiers
 
 /// All-or-nothing intake. A URL supplied as a file is never sent as a text message.
@@ -6,32 +6,58 @@ enum ShareRequest {
     case files([SelectedFile])
     case text(String)
 
+    private enum Item {
+        case file(UTType?), image, link, text
+    }
+
+    /// Files win over a caption or link beside them, as on Android. Text and its link are one message.
     static func load(_ providers: [NSItemProvider], limit: Int64) async throws -> Self {
-        guard (1...TransferIO.queueLimit).contains(providers.count) else {
+        let items = try providers.map { ($0, try item($0)) }
+        var sources: [(NSItemProvider, Item)] = [], links: [NSItemProvider] = [], texts: [NSItemProvider] = []
+        for (provider, item) in items {
+            switch item {
+            case .file, .image: sources.append((provider, item))
+            case .link: links.append(provider)
+            case .text: texts.append(provider)
+            }
+        }
+        guard sources.count <= TransferIO.queueLimit, !sources.isEmpty || (links.count <= 1 && texts.count <= 1 && !items.isEmpty) else {
             throw TransferIssue("Share 1–\(TransferIO.queueLimit) files or a single text or link.")
         }
         var files: [SelectedFile] = []
-        for provider in providers {
+        for (provider, item) in sources {
             try Task.checkCancellation()
-            let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-            let fileURL = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-            if let type = DropIntake.fileType(of: provider) {
-                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
-            } else if fileURL {
-                files.append(try await DropIntake.load(provider, limit: limit))
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                guard providers.count == 1 else { throw TransferIssue("Share one link at a time.") }
-                return try textMessage(try await readLink(provider))
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), provider.suggestedName == nil {
-                guard providers.count == 1 else { throw TransferIssue("Share one text at a time.") }
-                return try textMessage(try await readText(provider))
-            } else if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) {
-                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
+            if case .file(let type) = item {
+                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type, keepsFileName: true))
             } else {
-                throw TransferIssue("This item can’t be shared. Choose a file, photo, text or link.")
+                files.append(try await readImage(provider, limit: limit))
             }
         }
-        return .files(files)
+        if !files.isEmpty { return .files(files) }
+        var message = ""
+        if let text = texts.first { message = try await readText(text) }
+        if let provider = links.first {
+            let link = try await readLink(provider)
+            if !message.contains(link) { message += (message.isEmpty ? "" : "\n") + link }
+        }
+        return try textMessage(message)
+    }
+
+    private static func item(_ provider: NSItemProvider) throws -> Item {
+        let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+        if let type = DropIntake.fileType(of: provider) {
+            guard type.conforms(to: .image) else { return .file(type) }
+            // Photos lists a converted JPEG ahead of the HEIC original.
+            if let original = types.first(where: { $0.conforms(to: .heic) || $0.conforms(to: .heif) }) { return .file(original) }
+            // An image held in memory names no format, and its file representation is an object archive.
+            guard type.preferredMIMEType == nil else { return .file(type) }
+            return types.first { $0.conforms(to: .image) && $0.preferredMIMEType != nil }.map { .file($0) } ?? .image
+        }
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) { return .file(nil) }
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) { return .link }
+        if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), provider.suggestedName == nil { return .text }
+        if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) { return .file(type) }
+        throw TransferIssue("This item can’t be shared. Choose a file, photo, text or link.")
     }
 
     static func textMessage(_ text: String) throws -> Self {
@@ -39,6 +65,21 @@ enum ShareRequest {
             throw TransferIssue("Share nonempty text up to 64 KiB.")
         }
         return .text(text)
+    }
+
+    private static func readImage(_ provider: NSItemProvider, limit: Int64) async throws -> SelectedFile {
+        try await read { job in
+            provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { @Sendable item, error in
+                job.complete(Result {
+                    try job.check()
+                    if let error { throw error }
+                    if let url = item as? URL { return try DropIntake.queued(DroppedFile(copying: url, name: nil, limit: limit, check: job.check)) }
+                    guard let data = (item as? UIImage)?.pngData() else { throw TransferIssue("This image could not be read.") }
+                    guard Int64(data.count) <= limit else { throw TransferIO.overLimit("image.png", limit: limit) }
+                    return SelectedFile(pasted: data, name: "image.png", mediaType: "image/png")
+                })
+            }
+        }
     }
 
     /// A provider may archive its URL, so only NSURL itself can decode every form that apps register.
@@ -72,8 +113,8 @@ enum ShareRequest {
         }
     }
 
-    private static func read(_ start: (ProviderLoad<String>) -> Void) async throws -> String {
-        let job = ProviderLoad<String>()
+    private static func read<Value: Sendable>(_ start: (ProviderLoad<Value>) -> Void) async throws -> Value {
+        let job = ProviderLoad<Value>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }

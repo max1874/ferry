@@ -150,6 +150,15 @@ class ShareViewModelTest {
         assertEquals(2, writes.size)
     }
 
+    @Test fun definiteRefusalShowsTheServerReasonWithoutClaimingTheItemMayHaveArrived() = runTest {
+        val model = model(); runCurrent()
+        action = { throw FerryApiException(413, "file_too_large", "file is too large") }
+        model.choose(work.id); model.send(); runCurrent()
+        val result = model.state.value as ShareState.Result
+        assertTrue(!result.sent && result.message.contains("file is too large"))
+        assertFalse(result.message.contains("may have arrived"))
+    }
+
     @Test fun cancelStopsFollowingUploadsAndReleasesTheSnapshot() = runTest {
         val blocker = CompletableDeferred<Unit>()
         action = { blocker.await() }

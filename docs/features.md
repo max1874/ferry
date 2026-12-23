@@ -30,7 +30,7 @@ The source timeline is excluded. Default and other ordinary timelines accept all
 
 Open FerryDrop and connect to your server first. On iOS, also open it once after updating so the share extension can use the connection. In the source app, open a receipt or select photos, then choose **Share → FerryDrop**. On iOS, look under **More** if needed.
 
-1. Unlock with your local FerryDrop password if prompted. Check the server address and the items shown. You can share up to 16 files, or one text or web link up to 64 KiB. Android uses the files when an app also attaches a caption.
+1. Unlock with your local FerryDrop password if prompted. Check the server address and the items shown. You can share up to 16 files, or one text or web link up to 64 KiB. When an app also attaches a caption, only the files are sent.
 2. Choose **Default** or another ordinary timeline. No destination is preselected. The Agent connector is unavailable here. Check the default message expiry, if enabled.
 3. Tap **Send** and keep the sheet open. The server's file and image limits apply. Each confirmed file keeps the bytes supplied by the source app. Sending does not switch the open conversation or touch its draft.
 

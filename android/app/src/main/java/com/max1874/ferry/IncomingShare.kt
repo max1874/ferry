@@ -13,16 +13,20 @@ internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): IncomingS
         val multiple = intent.action == Intent.ACTION_SEND_MULTIPLE
         if (!multiple && intent.action != Intent.ACTION_SEND) return null
         val clip = intent.clipData
+        // Without a stream, a URI beside the text is only the sender's preview thumbnail.
+        val text = if (multiple) null else intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.ifBlank { null }
+        @Suppress("DEPRECATION")
+        val hasStream = intent.extras?.get(Intent.EXTRA_STREAM) != null
         val streams = when {
-            intent.hasExtra(Intent.EXTRA_STREAM) -> if (multiple) {
+            hasStream -> if (multiple) {
                 IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
             } else listOf(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null)
+            text != null -> return textShare(text)
             clip != null && clip.itemCount in 1..MAX_QUEUED_FILES && clip.getItemAt(0).uri != null ->
                 List(clip.itemCount) { clip.getItemAt(it).uri ?: return null }
             else -> {
                 if (multiple || clip != null && clip.itemCount != 1) return null
-                val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: clip?.getItemAt(0)?.text)?.toString()
-                return if (text.isNullOrBlank() || exceedsMessageLimit(text)) null else IncomingShare(text = text)
+                return textShare(clip?.getItemAt(0)?.text?.toString())
             }
         }
         if (streams.size !in 1..MAX_QUEUED_FILES || !multiple && streams.size != 1) return null
@@ -37,3 +41,6 @@ internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): IncomingS
         return null
     }
 }
+
+private fun textShare(text: String?) =
+    if (text.isNullOrBlank() || exceedsMessageLimit(text)) null else IncomingShare(text = text)
