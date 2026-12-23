@@ -34,6 +34,8 @@ The first version sticks to deliberate sending. Automatically watching the syste
 - **Decided (Max, 2026-09-09)**: Ferry never reads or writes any device's clipboard on its own. Content enters Ferry through the system's own paste and leaves through the copy control on each message. Automatic synchronisation was implemented once and withdrawn in full; the reasons and measured evidence are in `docs/clipboard-sync.md`.
 - **Decided (Max, 2026-12-17)**: where the browser allows it (a Web page over HTTPS or on localhost), an image message's copy control copies the picture itself as PNG. Plain-HTTP pages keep only Save file, because browsers refuse image clipboard writes outside secure contexts.
 
+- **Requested (Xalalau, 2026-12-22)**: Android and iOS accept [shares from other apps](features.md#share-from-another-app). Every invocation requires an explicit choice of an ordinary timeline and **Send**. It leaves the active timeline, drafts, replies and attachment queue untouched.
+
 ## First-run journey
 
 - **Decided (Max, 2026-09-14)**: a first-time visitor to the GitHub repository must be able to use the README alone to deploy Ferry, join from a phone browser, copy a text and download a file. The default install pulls the published image with a small deployment bundle; cloning the repository or installing Go is not required.

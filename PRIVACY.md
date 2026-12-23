@@ -18,6 +18,12 @@ Ferry does not require a cloud account or collect your shared messages and files
 
 Ordinary message and file transfers use the Server address you enter. Ferry does not read your clipboard in the background and does not contain analytics, advertising or crash-reporting SDKs. Optional publisher requests are described separately below.
 
+## Sharing from other apps
+
+When you choose FerryDrop in the system share menu, it uses your saved connection to check the session and list timelines. It prepares the selected content in private temporary storage. Only **Send** uploads the reviewed items to the timeline you choose. The source app cannot choose a server or timeline. No share is submitted to the Agent connector.
+
+On iOS the app and its share extension share a protected cache containing the server address, device ID, default expiry and, if enabled, a salted local password verifier. The extension reads the existing device token from the Keychain. The cache contains neither the password nor the token.
+
 ## Voice and camera capture
 
 Microphone or camera permission is requested only after you start a capture. A completed take stays in the local outgoing queue until you press Send. Discarding it does not upload it. Capture runs in the foreground and pending results are bound to the current capture and session. Ferry does not automatically add captures to the photo library. Camera files may contain metadata.

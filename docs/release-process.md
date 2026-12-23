@@ -15,6 +15,10 @@ This document owns Ferry's release identity, how a CI candidate becomes a publis
 - Workflow authentication: the repository's `GITHUB_TOKEN` only. Every action is pinned to a commit SHA.
 - **Decided (Max, 2026-09-15)**: CI runs only when started by hand (`workflow_dispatch`), never on a push or pull request.
 
+### iOS share extension
+
+Provision `com.max1874.ferrydrop.Share` alongside the app. Enable App Group `group.com.max1874.ferrydrop.share` on both targets and allow the extension to read the existing `$(AppIdentifierPrefix)com.max1874.ferrydrop` Keychain group. Keep the app and embedded extension versions and build numbers identical. Before distribution, verify both signed entitlements, then share a PDF and a photo into different timelines on a provisioned device. Check cancellation, local lock, and the downloaded bytes.
+
 ## From candidate to release
 
 1. **CI builds the candidate.** Start CI on `main` by hand with `gh workflow run ci.yml --ref main`. Its `image` job builds both architectures once, checks that the local registry and the OCI archive hold the same index digest, starts each architecture through `compose.yaml`, keeps a device, text, file and password across a restart, and moves a source-built deployment to the image without losing that data. It uploads `ferry-candidate`: the OCI archive, the bundle, `candidate.json` (commit, ref, run, digest, platforms) and `SHA256SUMS`.
