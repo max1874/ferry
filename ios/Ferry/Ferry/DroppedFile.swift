@@ -50,7 +50,9 @@ enum DropIntake {
 
     /// Copies one dropped item into the queue's private storage.
     static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil) async throws -> SelectedFile {
-        let name = provider.suggestedName ?? preferredType.flatMap { $0.preferredFilenameExtension }.map { "image." + $0 }, job = DropLoad()
+        let imageExtension = preferredType.flatMap { $0.conforms(to: .image) ? $0.preferredFilenameExtension : nil }
+        let name = provider.suggestedName ?? imageExtension.map { "image." + $0 }
+        let job = ProviderLoad<SelectedFile>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
@@ -88,12 +90,12 @@ enum DropIntake {
 }
 
 // The provider callback can outlive the awaiting task; cancellation retires both its continuation and any copy.
-private nonisolated final class DropLoad: @unchecked Sendable {
+nonisolated final class ProviderLoad<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     private var progress: Progress?
-    private var waiter: CheckedContinuation<SelectedFile, Error>?
-    func install(_ c: CheckedContinuation<SelectedFile, Error>) -> Bool {
+    private var waiter: CheckedContinuation<Value, Error>?
+    func install(_ c: CheckedContinuation<Value, Error>) -> Bool {
         lock.lock(); let active = !stopped; if active { waiter = c }; lock.unlock()
         if !active { c.resume(throwing: CancellationError()) }; return active
     }
@@ -102,7 +104,7 @@ private nonisolated final class DropLoad: @unchecked Sendable {
         if cancel { p.cancel() }
     }
     func check() throws { lock.lock(); defer { lock.unlock() }; if stopped { throw CancellationError() } }
-    func complete(_ result: Result<SelectedFile, Error>) {
+    func complete(_ result: Result<Value, Error>) {
         lock.lock(); let c = waiter; waiter = nil; progress = nil; lock.unlock(); c?.resume(with: result)
     }
     func cancel() {

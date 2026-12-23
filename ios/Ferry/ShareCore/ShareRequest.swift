@@ -1,0 +1,184 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// All-or-nothing intake. A URL supplied as a file is never sent as a text message.
+enum ShareRequest {
+    case files([SelectedFile])
+    case text(String)
+
+    static func load(_ providers: [NSItemProvider], limit: Int64) async throws -> Self {
+        guard (1...TransferIO.queueLimit).contains(providers.count) else {
+            throw TransferIssue("Share 1–\(TransferIO.queueLimit) files or a single text or link.")
+        }
+        var files: [SelectedFile] = []
+        for provider in providers {
+            try Task.checkCancellation()
+            let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+            let fileURL = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            if let type = DropIntake.fileType(of: provider) {
+                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
+            } else if fileURL {
+                files.append(try await DropIntake.load(provider, limit: limit))
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                guard providers.count == 1 else { throw TransferIssue("Share one link at a time.") }
+                return try textMessage(try await readText(provider, link: true))
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), provider.suggestedName == nil {
+                guard providers.count == 1 else { throw TransferIssue("Share one text at a time.") }
+                return try textMessage(try await readText(provider, link: false))
+            } else if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) {
+                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
+            } else {
+                throw TransferIssue("This item can’t be shared. Choose a file, photo, text or link.")
+            }
+        }
+        return .files(files)
+    }
+
+    static func textMessage(_ text: String) throws -> Self {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else {
+            throw TransferIssue("Share nonempty text up to 64 KiB.")
+        }
+        return .text(text)
+    }
+
+    private static func readText(_ provider: NSItemProvider, link: Bool) async throws -> String {
+        let type = link ? UTType.url : UTType.plainText
+        let job = ProviderLoad<String>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard job.install(continuation) else { return }
+                provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { @Sendable item, error in
+                    job.complete(Result {
+                        try job.check()
+                        if let error { throw error }
+                        let value = (item as? String) ?? (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
+                        if !link, let value { return value }
+                        if link, let url = (item as? URL) ?? value.flatMap({ URL(string: $0) }),
+                           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil {
+                            return url.absoluteString
+                        }
+                        throw TransferIssue("This text or web link could not be read.")
+                    })
+                }
+            }
+        } onCancel: { job.cancel() }
+    }
+}
+
+/// A file leaves the queue only on its own receipt. A partial retry keeps the
+/// original destination and batch ID and resumes with the unconfirmed suffix.
+struct ShareQueue {
+    private(set) var files: [SelectedFile] = []
+    private(set) var text: String?
+    private var receipts: Set<String> = []
+    var confirmed: Int { receipts.count }
+    private let expiresIn: Int?
+    private(set) var expiryIgnored = false
+    private(set) var downgraded = 0
+    private(set) var bytesSent: Int64 = 0
+    var isEmpty: Bool { files.isEmpty && text == nil }
+    var finished: Bool { isEmpty || expiryIgnored }
+
+    init(_ request: ShareRequest, expiresIn: Int?) {
+        self.expiresIn = expiresIn
+        switch request {
+        case .text(let value): text = value
+        case .files(let selection):
+            let batch = selection.count > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
+            files = selection.map { file in
+                var entry = file
+                entry.batchID = batch
+                entry.expiresIn = expiresIn
+                return entry
+            }
+        }
+    }
+
+    func progress(for file: SelectedFile) -> UploadProgress {
+        UploadProgress(file: file.id, position: confirmed + 1, count: confirmed + files.count, name: file.name,
+                       done: bytesSent, size: file.size, total: bytesSent + files.reduce(0) { $0 + $1.size })
+    }
+
+    mutating func confirm(_ receipt: ShareReceipt) throws {
+        guard TimelineJSON.hex(receipt.id), receipt.sequence > 0, !receipts.contains(receipt.id) else { throw FerryClientError.invalidResponse }
+        if let first = files.first, receipt.kind == "file", let file = receipt.file, file.size == first.size {
+            if first.mediaType.hasPrefix("image/"), file.presentation == "file" { downgraded += 1 }
+            bytesSent += first.size
+            files.removeFirst()
+        } else if let text, receipt.kind == "text", receipt.text == text {
+            self.text = nil
+        } else {
+            throw FerryClientError.invalidResponse
+        }
+        if expiresIn != nil, MessageExpiry.instant(receipt.expires_at) == nil { expiryIgnored = true }
+        receipts.insert(receipt.id)
+    }
+}
+
+nonisolated struct ShareReceipt: Decodable {
+    nonisolated struct File: Decodable { let size: Int64; let presentation: String? }
+    let id: String
+    let sequence: Int64
+    let kind: String
+    let text: String?
+    let file: File?
+    let expires_at: String?
+}
+
+struct ShareClient: FileUploading {
+    let session: URLSession
+    let connection: ShareConnection
+    let store: ShareConnectionStore
+    let token: String
+    let endpoint: ServerEndpoint
+
+    init(connection: ShareConnection, session: URLSession, store: ShareConnectionStore) throws {
+        self.store = store
+        self.connection = connection
+        self.session = session
+        token = try store.token(for: connection)
+        endpoint = try ServerEndpoint(connection.origin)
+    }
+
+    func validate() throws {
+        try Task.checkCancellation()
+        guard try store.token(for: connection) == token else { throw ShareConnection.changed }
+    }
+
+    func fileLimit() async throws -> Int64 {
+        struct Session: Decodable {
+            struct Device: Decodable { let id: String }
+            let device: Device
+            let max_file_bytes: Int64?
+        }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/session"), method: "GET", token: token)
+        let data = try await SmallJSON.exchange(request, session: session, expecting: 200)
+        let info = try JSONDecoder().decode(Session.self, from: data)
+        guard info.device.id == connection.deviceID else { throw ShareConnection.changed }
+        let limit = info.max_file_bytes ?? SelectedFile.maximumBytes
+        guard FileLimitFormat.valid(limit) else { throw FerryClientError.invalidResponse }
+        return limit
+    }
+
+    func catalog() async throws -> [TimelineInfo] {
+        try validate()
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines"), method: "GET", token: token)
+        let data = try await SmallJSON.exchange(request, session: session, expecting: 200)
+        return try TimelineJSON.catalog(data).filter { !$0.protected }
+    }
+
+    func destination(_ selected: TimelineInfo) async throws -> ServerEndpoint {
+        guard !selected.protected, try await catalog().contains(selected) else {
+            throw TransferIssue("The timeline changed. Close this sheet and share again.")
+        }
+        return try endpoint.scoped(selected.id)
+    }
+
+    func send(_ text: String, to target: ServerEndpoint) async throws -> ShareReceipt {
+        try validate()
+        let body = try MessageExpiry.textBody(text, expiresIn: connection.expiresIn)
+        let request = SmallJSON.request(target.content(path: "/api/v1/messages/text"), method: "POST", token: token, body: body)
+        let data = try await SmallJSON.exchange(request, session: session, expecting: 201, limit: 512 << 10)
+        return try JSONDecoder().decode(ShareReceipt.self, from: data)
+    }
+}

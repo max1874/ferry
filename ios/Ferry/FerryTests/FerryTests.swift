@@ -12,6 +12,36 @@ final class FerryTests: XCTestCase {
         XCTAssertThrowsError(try ServerEndpoint("http://example.com/admin"))
     }
 
+    func testShareConnectionTracksAuthenticatedStartupLockAndDisconnect() async throws {
+        let suite = "FerryShareStartup." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = try TransferFile()
+        let credentials = MemoryCredentials()
+        let first = AppModel(client: BaseService(), credentials: credentials, defaults: defaults, shareFile: settings.url)
+        defer { defaults.removePersistentDomain(forName: suite); withExtendedLifetime(settings) {} }
+        XCTAssertThrowsError(try ShareConnection.load(from: settings.url))
+        await first.connect()
+        let unlocked = try ShareConnection.load(from: settings.url)
+        XCTAssertEqual(unlocked.origin, first.serverAddress)
+        XCTAssertEqual(unlocked.deviceID, first.currentDevice?.id)
+        XCTAssertTrue(unlocked.lockRecord.isEmpty)
+        first.setActive(false)
+
+        try ShareConnection.remove(at: settings.url)
+        let next = AppModel(client: BaseService(), credentials: credentials, defaults: defaults, shareFile: settings.url)
+        defer { next.setActive(false) }
+        await next.start()
+        XCTAssertEqual(try ShareConnection.load(from: settings.url), unlocked)
+        try await next.localLock.configure(current: "", replacement: "local")
+        let locked = try ShareConnection.load(from: settings.url)
+        XCTAssertEqual(locked.lockRecord, try next.localLock.shareRecord())
+        XCTAssertFalse(locked.lockRecord.isEmpty)
+        let store = ShareConnectionStore(file: settings.url, credentials: credentials)
+        XCTAssertThrowsError(try store.token(for: unlocked))
+        next.disconnect()
+        XCTAssertThrowsError(try ShareConnection.load(from: settings.url))
+    }
+
     func testChangingServerDoesNotSendPreviousServersPassword() async {
         let service = ScriptedService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
