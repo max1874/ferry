@@ -21,10 +21,10 @@ enum ShareRequest {
                 files.append(try await DropIntake.load(provider, limit: limit))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 guard providers.count == 1 else { throw TransferIssue("Share one link at a time.") }
-                return try textMessage(try await readText(provider, link: true))
+                return try textMessage(try await readLink(provider))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), provider.suggestedName == nil {
                 guard providers.count == 1 else { throw TransferIssue("Share one text at a time.") }
-                return try textMessage(try await readText(provider, link: false))
+                return try textMessage(try await readText(provider))
             } else if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) {
                 files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
             } else {
@@ -41,25 +41,43 @@ enum ShareRequest {
         return .text(text)
     }
 
-    private static func readText(_ provider: NSItemProvider, link: Bool) async throws -> String {
-        let type = link ? UTType.url : UTType.plainText
+    /// A provider may archive its URL, so only NSURL itself can decode every form that apps register.
+    private static func readLink(_ provider: NSItemProvider) async throws -> String {
+        try await read { job in
+            job.watch(provider.loadObject(ofClass: URL.self) { @Sendable url, error in
+                job.complete(Result {
+                    try job.check()
+                    if let error { throw error }
+                    guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
+                        throw TransferIssue("This web link could not be read.")
+                    }
+                    return url.absoluteString
+                })
+            })
+        }
+    }
+
+    private static func readText(_ provider: NSItemProvider) async throws -> String {
+        try await read { job in
+            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { @Sendable item, error in
+                job.complete(Result {
+                    try job.check()
+                    if let error { throw error }
+                    guard let value = (item as? String) ?? (item as? Data).flatMap({ String(data: $0, encoding: .utf8) }) else {
+                        throw TransferIssue("This text could not be read.")
+                    }
+                    return value
+                })
+            }
+        }
+    }
+
+    private static func read(_ start: (ProviderLoad<String>) -> Void) async throws -> String {
         let job = ProviderLoad<String>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
-                provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { @Sendable item, error in
-                    job.complete(Result {
-                        try job.check()
-                        if let error { throw error }
-                        let value = (item as? String) ?? (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
-                        if !link, let value { return value }
-                        if link, let url = (item as? URL) ?? value.flatMap({ URL(string: $0) }),
-                           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil {
-                            return url.absoluteString
-                        }
-                        throw TransferIssue("This text or web link could not be read.")
-                    })
-                }
+                start(job)
             }
         } onCancel: { job.cancel() }
     }
