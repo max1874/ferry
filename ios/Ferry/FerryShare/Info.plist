@@ -31,25 +31,9 @@
 	<dict>
 		<key>NSExtensionAttributes</key>
 		<dict>
+			<!-- The per-kind counts hide FerryDrop for a PDF that Safari shares as data. Text and links are public.data too; folders are not. -->
 			<key>NSExtensionActivationRule</key>
-			<dict>
-				<key>NSExtensionActivationDictionaryVersion</key>
-				<integer>2</integer>
-				<key>NSExtensionActivationSupportsAttachmentsWithMinCount</key>
-				<integer>1</integer>
-				<key>NSExtensionActivationSupportsAttachmentsWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsFileWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsImageWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsText</key>
-				<true/>
-				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
-				<integer>1</integer>
-			</dict>
+			<string>extensionItems.@count &gt;= 1 AND SUBQUERY(extensionItems, $item, $item.attachments.@count &gt;= 1 AND $item.attachments.@count &lt;= 16 AND SUBQUERY($item.attachments, $attachment, ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data").@count == $item.attachments.@count).@count == extensionItems.@count</string>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.share-services</string>
