@@ -131,6 +131,7 @@ struct MessageRow: View {
                     } else { FileCard(file: file, load: loadFile) }
                 }
             }
+            .frame(maxWidth: message.file != nil && !inBatch && !(showPreview && (decoded != nil || image == nil)) ? MessageBubble.cardWidth : nil)
             .modifier(MessageBody(mine: mine, grouped: inBatch, padded: decoded == nil))
             if !history, model.timeline.protected, let menu = model.replyMenu(for: message) { ReplyKeyboard(menu: menu) }
             if let recallFailure {

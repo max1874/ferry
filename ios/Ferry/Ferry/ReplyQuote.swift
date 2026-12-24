@@ -161,6 +161,7 @@ struct ReplyQuoteBlock: View {
         .padding(.vertical, 4).padding(.horizontal, 6)
         .background(FerryTheme.inset, in: .rect(cornerRadius: 10))
         .contentShape(.rect)
+        .frame(maxWidth: MessageBubble.cardWidth)
     }
 }
 

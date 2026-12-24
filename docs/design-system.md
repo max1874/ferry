@@ -198,6 +198,15 @@ Web's [message-results.js](../internal/webui/assets/message-results.js) reuses t
 
 Web keeps its existing **Ferry** identity in the expanded sidebar. The compact rail hides the brand until the navigation drawer is opened; do not add a second brand to the conversation toolbar or rename the Web app to match native store names. Keep the menu toggle's accessible name and expanded state, and preserve drafts, focus, selection and the desktop sidebar preference when opening or closing the mobile drawer.
 
+### iPhone Duo
+
+**Recommended (Claude, 2026-12-24)**: screens resize with the window; nothing is laid out per device. [Fold.swift](../ios/Ferry/Ferry/Fold.swift) owns the two parts the system leaves to the app:
+
+- Where the system stands the bars on a side, chat actions carry a symbol as well as a title, because a title alone stays in a horizontal bar and takes height from the messages. Horizontal bars keep their words.
+- While the device is partly open, received messages stay before an upright fold and outgoing messages, the composer, forms and centered content after it. Scrolling text may cross a level fold.
+
+The iOS 27.1 interfaces are behind a compiler check, so Xcode 26 still builds the app without them.
+
 ### Role-specific component contracts
 
 The definitions below own the current measurements; use their named tokens or primitives for matching components. A change to a contract also updates this section in both languages.

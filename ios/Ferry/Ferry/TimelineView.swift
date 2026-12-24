@@ -43,6 +43,8 @@ struct TimelineView: View {
     @State private var confirmingRecall: MessageRecallReview?
     @State private var dropTargeted = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.barsAtSide) private var barsAtSide
+    @State private var fold = EdgeInsets()
     @State private var editingMessage: MessagePayload?
     @State private var pendingPaste: LongTextPaste?
     @State private var pasteSession: UUID?
@@ -113,51 +115,67 @@ struct TimelineView: View {
     @ToolbarContentBuilder
     private var navigationToolbar: some ToolbarContent {
         if model.recallSelection == nil && !model.plainFeed {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 10) { typeFilterMenu; tagFilterMenu }
+            if !barsAtSide {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 10) { typeFilterMenu; tagFilterMenu }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if query.isEmpty {
                     Button("Search", systemImage: "magnifyingglass") { dismissComposer(); model.groups.leave(.timeline); showingSearch = true }
-                        .labelStyle(.iconOnly)
                 } else {
-                    Button("Reset filters", systemImage: "xmark") { closeFilter() }.labelStyle(.iconOnly)
+                    Button("Reset filters", systemImage: "xmark") { closeFilter() }
                 }
             }
         }
         if query.isEmpty && prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Favorites", systemImage: "star") { dismissComposer(); model.groups.leave(.timeline); showingFavorites = true }
-                    .labelStyle(.iconOnly)
             }
         }
         ToolbarItem(placement: .topBarLeading) { leadingNavigationAction }
+        if barsAtSide && model.recallSelection == nil && !model.plainFeed {
+            ToolbarItem(placement: .topBarLeading) { typeFilterMenu }
+            if prefs.tags && !model.tags.available(in: model.timeline.id).isEmpty {
+                ToolbarItem(placement: .topBarLeading) { tagFilterMenu }
+            }
+        }
         if model.recallSelection?.isBusy == false {
             ToolbarItem(placement: .topBarTrailing) { SelectionActionsMenu(model: model) }
         }
-        ToolbarItem(placement: .topBarTrailing) { trailingNavigationAction }
+        if barsAtSide && model.recallSelection == nil {
+            if query.isEmpty { SystemMoreMenu { timelineMoreActions } }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { trailingNavigationAction }
+        }
     }
 
     @ViewBuilder private var leadingNavigationAction: some View {
         if let selection = model.recallSelection {
             let title: String = selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel"
-            Button(title) { model.cancelRecallSelection() }
+            Button { model.cancelRecallSelection() } label: { barLabel(title, symbol: selection.isBusy ? "stop.fill" : "xmark") }
                 .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
         } else {
             Button("Open menu", systemImage: "line.3.horizontal") {
                 dismissComposer(); clearPendingPaste(); showingMenu = true
-            }.labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
+            }.accessibilityIdentifier("open-menu")
         }
+    }
+
+    /// Words in a horizontal bar; a bar at the side takes only symbols.
+    @ViewBuilder private func barLabel(_ title: String, symbol: String) -> some View {
+        if barsAtSide { Label(title, systemImage: symbol) } else { Text(title) }
     }
 
     @ViewBuilder private var trailingNavigationAction: some View {
         if let selection = model.recallSelection {
             if selection.isBusy {
-                ProgressView()
+                if !barsAtSide { ProgressView() } // The stop symbol already says so.
             } else {
                 let count = selection.ids.count
-                let title: LocalizedStringKey = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
-                Button(title, role: .destructive) { confirmingRecall = model.recallReview() }
+                let title = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
+                Button(role: .destructive) { confirmingRecall = model.recallReview() } label: { barLabel(title, symbol: "trash") }
+                    .badge(barsAtSide ? count : 0)
                     .disabled(count == 0).accessibilityIdentifier("recall-selected")
             }
         } else if query.isEmpty {
@@ -166,29 +184,31 @@ struct TimelineView: View {
     }
 
     private var timelineMoreMenu: some View {
-        Menu {
-            Button("Select messages", systemImage: "checklist") {
-                dismissComposer()
-                model.startRecallSelection()
-            }
-            .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
-            .accessibilityIdentifier("select-messages")
-            if notifyPrefs.newMessages {
-                Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
-                       systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
-                    model.toggleTimelineMute()
-                }.accessibilityIdentifier("mute-timeline")
-            }
-            if prefs.autoCleanup && !model.plainFeed {
-                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
-                    .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
-            }
-            if !model.plainFeed {
-                Button("Clear history", systemImage: "trash", role: .destructive) { dismissComposer(); model.openClearHistory() }
-                    .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
-            }
-        } label: { Label("More options", systemImage: "ellipsis") }
+        Menu { timelineMoreActions } label: { Label("More options", systemImage: "ellipsis") }
         .accessibilityIdentifier("more-options")
+    }
+
+    @ViewBuilder private var timelineMoreActions: some View {
+        Button("Select messages", systemImage: "checklist") {
+            dismissComposer()
+            model.startRecallSelection()
+        }
+        .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
+        .accessibilityIdentifier("select-messages")
+        if notifyPrefs.newMessages {
+            Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
+                   systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
+                model.toggleTimelineMute()
+            }.accessibilityIdentifier("mute-timeline")
+        }
+        if prefs.autoCleanup && !model.plainFeed {
+            Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
+                .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
+        }
+        if !model.plainFeed {
+            Button("Clear history", systemImage: "trash", role: .destructive) { dismissComposer(); model.openClearHistory() }
+                .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
+        }
     }
 
     var body: some View {
@@ -397,7 +417,9 @@ struct TimelineView: View {
                 })) { Text(kind.label) }
             }
         } label: {
-            Text(verbatim: query.typeText).lineLimit(1)
+            if barsAtSide {
+                Label(query.typeName, systemImage: "line.3.horizontal.decrease" + (query.kinds.isEmpty ? "" : ".circle.fill"))
+            } else { Text(verbatim: query.typeText).lineLimit(1) }
         }
         .menuActionDismissBehavior(.disabled)
         .disabled(model.timelineBefore == nil)
@@ -421,7 +443,8 @@ struct TimelineView: View {
                     }
                 }
             } label: {
-                Text(verbatim: TimelineFilterQuery.tagText(names)).lineLimit(1)
+                if barsAtSide { Label(TimelineFilterQuery.tagName(names), systemImage: names.isEmpty ? "tag" : "tag.fill") }
+                else { Text(verbatim: TimelineFilterQuery.tagText(names)).lineLimit(1) }
             }
             .menuActionDismissBehavior(.disabled)
             .disabled(model.timelineBefore == nil)
@@ -474,8 +497,12 @@ struct TimelineView: View {
     private static let progressEnd = "agent-progress-end"
 
     private func chat(_ proxy: ScrollViewProxy) -> some View {
-        ScrollView {
+        // Across a fold, received messages keep to the leading half and everything else to the trailing one.
+        let margin: CGFloat = 18
+        let afterFold = max(0, fold.leading - margin), beforeFold = max(0, fold.trailing - margin)
+        return ScrollView {
             LazyVStack(spacing: prefs.timelineSpacing) {
+                Group {
                 if (model.timelineBefore ?? 0) > 0 {
                     Button("Load earlier messages") { loadEarlier() }.disabled(earlierJob != nil)
                     if let earlierIssue { Text(earlierIssue).foregroundStyle(FerryTheme.errorText) }
@@ -486,6 +513,7 @@ struct TimelineView: View {
                                            description: Text("Send text or a file to your other devices."))
                 }
                 GroupFeedback(model: model, surface: .timeline)
+                }.padding(.leading, afterFold)
                 let blocks = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)
                 let starts = SenderRuns.starts(blocks)
                 ForEach(blocks) { block in
@@ -501,20 +529,22 @@ struct TimelineView: View {
                         AgentActivityDisclosure(summary: summary).padding(.leading, SenderMark.gutter).padding(.trailing, MessageBubble.inset)
                     }
                     }
+                    .padding(first.isCurrentDevice ? .leading : .trailing, first.isCurrentDevice ? afterFold : beforeFold)
 
                 }
                 if model.timeline.protected && !model.agent.progress.isEmpty {
                     ForEach(model.agent.progress, id: \.source) { turn in
-                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter)
+                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter).padding(.trailing, beforeFold)
                     }
                     Color.clear.frame(height: 1).id(Self.progressEnd)
                 }
             }
             .scrollTargetLayout()
-            .frame(maxWidth: 760)
-            .padding(.horizontal, 18).padding(.vertical, 20)
+            .frame(maxWidth: fold.leading > 0 ? .infinity : 760)
+            .padding(.horizontal, margin).padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.foldInsets } action: { fold = $0 }
         // The message field is multi-line, so Return adds a line instead of
         // closing the keyboard; dragging or tapping the timeline closes it.
         .scrollPosition(id: $topBlock)
@@ -529,7 +559,7 @@ struct TimelineView: View {
         .overlay(alignment: .top) {
             if dropTargeted && model.recallSelection == nil && model.canAddFiles {
                 Label("Drop files to queue them", systemImage: "plus.circle")
-                    .padding().background(.regularMaterial, in: .capsule).padding(.top, 12)
+                    .padding().background(.regularMaterial, in: .capsule).padding(.top, 12).padding(.leading, fold.leading)
                     .allowsHitTesting(false)
             }
         }
@@ -542,6 +572,11 @@ struct TimelineView: View {
                 followingNewest = position.atBottom
             }
         }
+        // Opening, closing or folding the device wraps every message again; a reader at the newest one stays there.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { old, _ in
+            if old > 0 { keepNewest(proxy) }
+        }
+        .onChange(of: fold) { keepNewest(proxy) }
         .onScrollPhaseChange { _, phase, context in
             let moving = phase == .tracking || phase == .interacting || phase == .decelerating
             if readerScrolling && !moving {
@@ -583,9 +618,14 @@ struct TimelineView: View {
                 Button("Back to latest", systemImage: "arrow.down") {
                     readingID = nil; followingNewest = true
                     if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
-                }.buttonStyle(.glass)
+                }.buttonStyle(.glass).padding(.leading, fold.leading)
             }
         }
+    }
+
+    private func keepNewest(_ proxy: ScrollViewProxy) {
+        guard followingNewest, !readerScrolling, readingID == nil, model.recallSelection == nil, let last = model.messages.last else { return }
+        proxy.scrollTo(model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom)
     }
 
     private func messageRow(_ message: MessagePayload, grouped: Bool, proxy: ScrollViewProxy) -> some View {
@@ -695,6 +735,7 @@ struct TimelineView: View {
         .frame(maxWidth: 760)
         .padding(.horizontal, 12).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
+        .clearOfFold(.leading)
     }
 
     /// Photos and Files, each into the same queue. Only Send publishes them.

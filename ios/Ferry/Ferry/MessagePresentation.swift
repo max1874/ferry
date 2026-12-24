@@ -18,6 +18,8 @@ struct MessageBubble: ViewModifier {
 
     /// Space kept free on the opposite side, so a bubble never spans the whole row.
     static let inset: CGFloat = 44
+    /// A file or quote inside a bubble fills it up to this width; in a wide window the bubble stays its size.
+    static let cardWidth: CGFloat = 360
 
     static func imageSize(pixelWidth: CGFloat, pixelHeight: CGFloat) -> CGSize {
         guard pixelWidth > 0, pixelHeight > 0 else { return .zero }
