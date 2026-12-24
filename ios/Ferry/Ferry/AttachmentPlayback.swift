@@ -364,7 +364,7 @@ struct PlaybackBar: View {
         .padding(.horizontal, 16).padding(.vertical, 6)
         .frame(maxWidth: 760).frame(maxWidth: .infinity)
         .clearOfFold(.leading)
-        .background(Self.blue, ignoresSafeAreaEdges: [])
+        .background(Self.blue, ignoresSafeAreaEdges: .horizontal)
         .environment(\.colorScheme, .dark) // Light-on-dark system controls on the blue.
         .accessibilityElement(children: .contain).accessibilityLabel("Now playing")
         .accessibilityIdentifier("play-bar")

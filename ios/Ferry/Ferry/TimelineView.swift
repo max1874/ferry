@@ -38,12 +38,21 @@ struct TimelineView: View {
     @ScaledMetric(relativeTo: .body) private var composerBodySize: CGFloat = 17
     @State private var awayFromNewest = false
     @State private var readerScrolling = false
+    @State private var scrollAnimating = false
+    /// From a change of the chat's space until the reader's next touch: a reader at the newest message stays there,
+    /// however late the composer and the rows find their sizes.
+    @State private var holdsNewest = true
+    @State private var heldGeometry: ScrollGeometry?
     @State private var followingNewest = true
     @State private var previousCount = 0
+    @State private var newestShown: String?
     @State private var confirmingRecall: MessageRecallReview?
     @State private var dropTargeted = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.barsAtSide) private var barsAtSide
+    /// Selection keeps symbols once a bar stood at the side: an item that turned from words into a symbol
+    /// during a fold could stay behind in a horizontal bar.
+    @State private var selectsWithSymbols = false
     @State private var fold = EdgeInsets()
     @State private var editingMessage: MessagePayload?
     @State private var pendingPaste: LongTextPaste?
@@ -153,7 +162,7 @@ struct TimelineView: View {
     @ViewBuilder private var leadingNavigationAction: some View {
         if let selection = model.recallSelection {
             let title: String = selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel"
-            Button { model.cancelRecallSelection() } label: { barLabel(title, symbol: selection.isBusy ? "stop.fill" : "xmark") }
+            Button { model.cancelRecallSelection() } label: { selectionLabel(title, symbol: selection.isBusy ? "stop.fill" : "xmark") }
                 .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
         } else {
             Button("Open menu", systemImage: "line.3.horizontal") {
@@ -162,20 +171,19 @@ struct TimelineView: View {
         }
     }
 
-    /// Words in a horizontal bar; a bar at the side takes only symbols.
-    @ViewBuilder private func barLabel(_ title: String, symbol: String) -> some View {
-        if barsAtSide { Label(title, systemImage: symbol) } else { Text(title) }
+    @ViewBuilder private func selectionLabel(_ title: String, symbol: String) -> some View {
+        if selectsWithSymbols { Label(title, systemImage: symbol) } else { Text(title) }
     }
 
     @ViewBuilder private var trailingNavigationAction: some View {
         if let selection = model.recallSelection {
             if selection.isBusy {
-                if !barsAtSide { ProgressView() } // The stop symbol already says so.
+                if !selectsWithSymbols { ProgressView() } // The stop symbol already says so.
             } else {
                 let count = selection.ids.count
                 let title = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
-                Button(role: .destructive) { confirmingRecall = model.recallReview() } label: { barLabel(title, symbol: "trash") }
-                    .badge(barsAtSide ? count : 0)
+                Button(role: .destructive) { confirmingRecall = model.recallReview() } label: { selectionLabel(title, symbol: "trash") }
+                    .badge(selectsWithSymbols ? count : 0)
                     .disabled(count == 0).accessibilityIdentifier("recall-selected")
             }
         } else if query.isEmpty {
@@ -249,6 +257,7 @@ struct TimelineView: View {
             .ferryScreen()
             .navigationTitle("")
             .toolbar { navigationToolbar }
+            .onChange(of: barsAtSide, initial: true) { _, side in if side { selectsWithSymbols = true } }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
                 case .devices: DevicesView(model: model)
@@ -553,7 +562,7 @@ struct TimelineView: View {
         .scrollDismissesKeyboard(.interactively)
         .contentShape(Rectangle())
         .accessibilityIdentifier("chat-timeline")
-        .simultaneousGesture(TapGesture().onEnded { dismissComposer() })
+        .simultaneousGesture(TapGesture().onEnded { holdsNewest = false; dismissComposer() })
         // Dropped files join the queue; only Send publishes them.
         .onDrop(of: DropIntake.types, isTargeted: $dropTargeted) { providers in composerUncovered && !captureBusy ? model.drop(providers) : false }
         .overlay(alignment: .top) {
@@ -563,42 +572,40 @@ struct TimelineView: View {
                     .allowsHitTesting(false)
             }
         }
-        .onScrollGeometryChange(for: JumpToLatest.Position.self) { geometry in
-            JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                  viewportHeight: geometry.visibleRect.height)
-        } action: { _, position in
-            if readerScrolling || model.recallSelection != nil {
-                awayFromNewest = position.away
-                followingNewest = position.atBottom
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+            if !readerScrolling {
+                if old.containerSize != new.containerSize || old.contentInsets != new.contentInsets { holdsNewest = true }
+                if holdsNewest { heldGeometry = new }
             }
+            if readerScrolling || model.recallSelection != nil && !holdsNewest { place(new) }
         }
-        // Opening, closing or folding the device wraps every message again; a reader at the newest one stays there.
-        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { old, _ in
-            if old > 0 { keepNewest(proxy) }
-        }
-        .onChange(of: fold) { keepNewest(proxy) }
+        .onChange(of: fold) { holdsNewest = true; keepNewest(proxy) }
+        // After the update that changed the geometry: a scroll inside it would use sizes that are not final.
+        .task(id: heldGeometry) { keepNewest(proxy) }
         .onScrollPhaseChange { _, phase, context in
             let moving = phase == .tracking || phase == .interacting || phase == .decelerating
+            scrollAnimating = phase == .animating
+            if moving { holdsNewest = false }
             if readerScrolling && !moving {
-                let geometry = context.geometry
-                let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                                     viewportHeight: geometry.visibleRect.height)
-                awayFromNewest = position.away
-                followingNewest = position.atBottom
+                place(context.geometry)
             }
             readerScrolling = moving
+            if phase == .idle { keepNewest(proxy) }
         }
         // Content growth also changes the bottom gap. Only the reader can pause following.
         .task(id: model.recallSelection == nil ? model.messages.last?.sequence : nil) {
             let oldCount = previousCount, newCount = model.messages.count
             previousCount = newCount
+            newestShown = model.messages.last?.id
             guard model.recallSelection == nil,
                   JumpToLatest.follows(previousCount: oldCount, count: newCount,
                                        atBottom: followingNewest && !readerScrolling),
                   let id = model.messages.last?.id else { return }
-            awayFromNewest = false
+            awayFromNewest = false; followingNewest = true
             // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
-            withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+            let single = newCount - oldCount == 1
+            if !single { holdsNewest = true }
+            withAnimation(single ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
         }
         .onChange(of: model.agent.progress) { _, turns in
             guard !turns.isEmpty, followingNewest, !readerScrolling, readingID == nil, query.isEmpty,
@@ -623,8 +630,18 @@ struct TimelineView: View {
         }
     }
 
+    private func place(_ geometry: ScrollGeometry) {
+        let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                             viewportHeight: geometry.visibleRect.height)
+        awayFromNewest = position.away
+        followingNewest = position.atBottom
+    }
+
+    /// Selection holds the place near the newest message too. A message that just arrived scrolls into view by its own rule.
     private func keepNewest(_ proxy: ScrollViewProxy) {
-        guard followingNewest, !readerScrolling, readingID == nil, model.recallSelection == nil, let last = model.messages.last else { return }
+        guard holdsNewest, model.recallSelection == nil ? followingNewest : !awayFromNewest,
+              !readerScrolling, !scrollAnimating, readingID == nil,
+              let last = model.messages.last, last.id == newestShown else { return }
         proxy.scrollTo(model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom)
     }
 
