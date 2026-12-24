@@ -24,6 +24,17 @@ enum JumpToLatest {
     }
 }
 
+/// Centers a row while the row itself spans the scroll view. `scrollPosition(id:)` keeps the top row's place in both
+/// directions: a row that starts further in when the chat widens would leave the list scrolled sideways.
+private struct ChatColumn: ViewModifier {
+    let maxWidth: CGFloat
+    let margin: CGFloat
+
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: maxWidth).padding(.horizontal, margin).frame(maxWidth: .infinity)
+    }
+}
+
 struct TimelineView: View {
     private enum Destination: Hashable { case devices, settings }
     private struct LastRow: Equatable { let id: String; let edit: Int64 }
@@ -509,6 +520,7 @@ struct TimelineView: View {
         // Across a fold, received messages keep to the leading half and everything else to the trailing one.
         let margin: CGFloat = 18
         let afterFold = max(0, fold.leading - margin), beforeFold = max(0, fold.trailing - margin)
+        let column = ChatColumn(maxWidth: fold.leading > 0 ? .infinity : 760, margin: margin)
         return ScrollView {
             LazyVStack(spacing: prefs.timelineSpacing) {
                 Group {
@@ -522,7 +534,7 @@ struct TimelineView: View {
                                            description: Text("Send text or a file to your other devices."))
                 }
                 GroupFeedback(model: model, surface: .timeline)
-                }.padding(.leading, afterFold)
+                }.padding(.leading, afterFold).modifier(column)
                 let blocks = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)
                 let starts = SenderRuns.starts(blocks)
                 ForEach(blocks) { block in
@@ -539,19 +551,17 @@ struct TimelineView: View {
                     }
                     }
                     .padding(first.isCurrentDevice ? .leading : .trailing, first.isCurrentDevice ? afterFold : beforeFold)
-
+                    .modifier(column)
                 }
                 if model.timeline.protected && !model.agent.progress.isEmpty {
                     ForEach(model.agent.progress, id: \.source) { turn in
-                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter).padding(.trailing, beforeFold)
+                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter).padding(.trailing, beforeFold).modifier(column)
                     }
                     Color.clear.frame(height: 1).id(Self.progressEnd)
                 }
             }
             .scrollTargetLayout()
-            .frame(maxWidth: fold.leading > 0 ? .infinity : 760)
-            .padding(.horizontal, margin).padding(.vertical, 20)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.foldInsets } action: { fold = $0 }
         // The message field is multi-line, so Return adds a line instead of
