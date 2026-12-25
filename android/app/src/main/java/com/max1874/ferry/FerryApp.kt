@@ -292,8 +292,8 @@ internal object JumpToLatest {
         itemCount > 0 && lastVisibleIndex != null && (lastVisibleIndex < itemCount - 1 || hiddenBelow > viewport / 2)
 
     /** Sender identity never overrides a reader who has left the bottom. */
-    fun follows(previousCount: Int, count: Int, atBottom: Boolean): Boolean =
-        count > previousCount && (previousCount == 0 || atBottom)
+    fun follows(previousNewest: Long, newest: Long, atBottom: Boolean): Boolean =
+        newest > previousNewest && (previousNewest == 0L || atBottom)
 }
 
 @Composable
@@ -333,7 +333,7 @@ private fun TimelineScreen(
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     LifecycleResumeEffect(drawer) { onPauseOrDispose { scope.launch { drawer.close() } } }
-    var previousCount by remember { mutableStateOf(if (restored == null) 0 else state.messages.size) }
+    var previousNewest by remember { mutableStateOf(if (restored == null) 0L else state.messages.lastOrNull()?.sequence ?: 0L) }
     val awayFromNewest by remember(listState) {
         derivedStateOf { listState.layoutInfo.let {
             val last = it.visibleItemsInfo.lastOrNull()
@@ -381,19 +381,21 @@ private fun TimelineScreen(
     val working = if (filtered == null && state.timelineProtected) state.agent.progress.working else emptyList()
     val count = rows.size + historyHead
     // Only the chat runs oldest first; a filter's newest match is its first row.
-    val follow = batch == null && filtered == null &&
-        JumpToLatest.follows(previousCount, displayed.size, atBottom) // Messages, not rows: a file can join the last group.
+    // By the newest message, not a count: a file can join the last group, and a recall can arrive with a message.
+    val newest = displayed.lastOrNull()?.sequence ?: 0L
+    val follow = batch == null && filtered == null && JumpToLatest.follows(previousNewest, newest, atBottom)
     var firstRow by remember { mutableStateOf<String?>(null) }
     SideEffect {
         if (filtered != null) return@SideEffect
-        previousCount = displayed.size
+        previousNewest = newest
         // The list holds its place by the first row in view, and "Load older messages" stays first while rows
         // arrive under it. Hold the oldest message that was already here instead.
         val older = if (listState.firstVisibleItemIndex == 0) rows.indexOfFirst { it.key == firstRow } else 0
         if (older > 0) listState.layoutInfo.visibleItemsInfo.find { it.key == firstRow }
             ?.let { listState.requestScrollToItem(older + historyHead, -it.offset) }
         firstRow = rows.firstOrNull()?.key
-        if (follow) { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) } // Also a first load.
+        val leaving = listState.isScrollInProgress && listState.canScrollForward // atBottom settles when the scroll ends.
+        if (follow && !leaving) { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) } // Also a first load.
     }
     LaunchedEffect(working) {
         if (working.isNotEmpty() && batch == null && atBottom && !listState.isScrollInProgress && state.reveal == null)

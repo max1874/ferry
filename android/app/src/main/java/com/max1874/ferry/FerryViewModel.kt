@@ -3353,7 +3353,8 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
-                        if (!loaded) { loadTimelines(); shareProfile() }
+                        if (!loaded || state.value.timelines.isEmpty()) loadTimelines()
+                        if (!loaded) shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
                         return@launch
@@ -4102,6 +4103,7 @@ class FerryViewModel(
             suspendForward()
             suspendEdit()
             stopStorageRead(clear = true)
+            sessionInfoJob?.cancel(); sessionInfoJob = null // Returning reads again.
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false, revoking = null, confirm = null)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
