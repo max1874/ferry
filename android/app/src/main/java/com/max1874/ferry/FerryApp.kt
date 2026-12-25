@@ -611,14 +611,14 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
-                if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
-                if (state.search != null) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
                 if (message is FerryMessage.Text) {
                     DropdownMenuItem({ Text("Copy") }, { menu = null; model.messageTextToCopy(message, actionContext)?.let { clipboard.setText(AnnotatedString(it)); confirmCopy(context) } }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id, actionContext) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
+                if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
+                if (state.search != null) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
                 if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message, actionContext) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 if (state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")

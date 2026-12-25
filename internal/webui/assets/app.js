@@ -1,3 +1,5 @@
+// The chat arrives after load and opens at its newest message; a restored offset would be for another height.
+history.scrollRestoration = 'manual';
 const messagesElement = document.querySelector("#messages");
 const chatMenu = createMenuButton(document.querySelector('#chat-more'),document.querySelector('#chat-more-menu'));
 const recallToolbar = document.querySelector("#recall-toolbar");
@@ -185,7 +187,7 @@ const agentProgress = createAgentProgress({
     renderMessageLinks(host, {text}, {cards: false, videos: false});
   },
   atBottom: () => nearChatBottom(), changed: () => updateJumpToBottom(),
-  toBottom: () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'}),
+  toBottom: () => showNewest(),
   replyArrived: () => void loadMessages(),
 });
 
@@ -1387,7 +1389,7 @@ function decorateMessageActions(row) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  // Reply is prepended when opened; keep the remaining actions in reading order.
+  // Reply is placed before Forward when the menu opens.
   if (message.kind === 'text') actions.append(copyControl(row));
   else if (message.kind === 'file') {
     if (imageClipboard && canPreviewImage(message.file.media_type, message.file.size, message.file.presentation)) actions.append(copyImageControl(row));
@@ -1543,7 +1545,7 @@ function editScrollPlace() {
 
 function restoreEditPlace(place, changed) {
   if (!changed || !place || activeView !== 'timeline') return;
-  if (place.follow) window.scrollTo({top: document.body.scrollHeight, behavior: 'auto'});
+  if (place.follow) showNewest();
   else if (place.anchor?.isConnected) window.scrollBy(0, place.anchor.getBoundingClientRect().top - place.top);
 }
 
@@ -2587,10 +2589,26 @@ function updateJumpToBottom() {
 let sendPlace = null, lastScroll = null;
 const scrollPlace = () => ({y: window.scrollY, extent: document.documentElement.scrollHeight, viewport: window.innerHeight});
 
-function followsNewest() {
+function canFollow() {
   return chatVisible() && !imageGallery && !selectingMessages && !editor &&
-    !document.activeElement?.closest("article.message, .file-batch, #history-paging") &&
-    (sendPlace ? sendPlace.atEnd : nearChatBottom());
+    !document.activeElement?.closest("article.message, .file-batch, #history-paging");
+}
+
+function followsNewest() {
+  return canFollow() && (sendPlace ? sendPlace.atEnd : nearChatBottom());
+}
+
+// Images and previews find their height after the chat was scrolled to its end.
+// Hold that end until the reader touches the chat or scrolls up.
+let holdsNewest = false, gliding = false;
+
+function showNewest(behavior = 'instant') {
+  holdsNewest = true; gliding = behavior === 'smooth';
+  window.scrollTo({top: document.documentElement.scrollHeight, behavior});
+}
+
+function keepNewest() {
+  if (holdsNewest && canFollow() && sendPlace?.atEnd !== false && !nearChatBottom(1)) showNewest(gliding ? 'smooth' : 'instant');
 }
 
 function releaseSendPlace() {
@@ -2602,6 +2620,10 @@ function releaseSendPlace() {
 
 function readerTravelled() {
   const old = lastScroll, now = lastScroll = scrollPlace();
+  if (chatVisible()) {
+    if (nearChatBottom(1)) { gliding = false; holdsNewest = sendPlace?.atEnd !== false; }
+    else if (old && now.viewport === old.viewport && now.y < old.y && now.extent >= old.extent) holdsNewest = false;
+  }
   if (!sendPlace || !old || now.viewport !== old.viewport) return;
   // A shorter page clamps upward, and a taller page can anchor downward.
   // Travel in the other direction belongs to the reader, who takes control.
@@ -2641,7 +2663,7 @@ function applyFeed(page, limit, more) {
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
   senderRuns.refresh();
-  if (follow && page.messages.length) window.scrollTo({top:document.body.scrollHeight, behavior:page.messages.length === 1 ? 'smooth':'instant'});
+  if (follow && page.messages.length) showNewest(page.messages.length === 1 ? 'smooth' : 'instant');
   if (!page.messages.length || !follow) restoreEditPlace(place, page.edited_messages?.length > 0);
   return messageTags.readPage(page, limit) || moreStars;
 }
@@ -3580,11 +3602,12 @@ function updateComposerClearance(preserveEndZone = false) {
   const oldHeight = root.scrollHeight;
   const atEnd = preserveEndZone ? followsNewest() : nearChatBottom(1);
   conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
-  if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
+  if (atEnd && root.scrollHeight > oldHeight) showNewest();
 }
 const chatLayout = new ResizeObserver((entries) => {
   // Keep the last message above even a multiline draft or attachment preview.
   for (const entry of entries) if (entry.target === composerShell && !composerShell.hidden) updateComposerClearance();
+  keepNewest();
   lastScroll = scrollPlace(); // Layout changed, not the reader's intent.
   updateJumpToBottom();
 });
@@ -3594,7 +3617,7 @@ jumpToBottom.addEventListener("click", () => {
   if (jumpToBottom.hidden || composerShell.hidden || conversationElement.hidden) return;
   // Move keyboard navigation to the composer without opening a touch keyboard.
   composer.focus({ preventScroll: true });
-  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
+  showNewest();
   updateJumpToBottom();
 });
 
@@ -3748,7 +3771,7 @@ function updateHistoryControls() {
   welcome.hidden = messagesElement.hidden || rendered.size !== 0 || hasPages;
   if (initialNeedsBottom && chatVisible()) {
     initialNeedsBottom = false;
-    window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'});
+    showNewest();
   }
   historyMotion.sync();
   syncFilterDisabled();
@@ -3780,6 +3803,7 @@ conversationElement.addEventListener('wheel', e => {
   const unit = e.deltaMode === 2 ? window.innerHeight : e.deltaMode === 1 ? 16 : 1;
   historyMotion.upward(-e.deltaY * unit);
 }, {passive: true});
+conversationElement.addEventListener('pointerdown', e => { if (scrollsChat(e.target)) holdsNewest = false; });
 conversationElement.addEventListener('touchstart', e => { touchY = e.touches[0]?.clientY; }, {passive: true});
 conversationElement.addEventListener('touchmove', e => {
   const y = e.touches[0]?.clientY;

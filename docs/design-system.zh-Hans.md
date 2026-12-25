@@ -188,7 +188,7 @@ Android 的队列填充和错误容器由调色板派生，不另设独立常量
 
 ### 结果操作与选择
 
-收藏、搜索及标签或类型筛选复用已有的消息菜单与选择控件，包括语义颜色、尺寸、上下文手势及无障碍标签。保留 Reply、Copy、Forward、Favorite、Tags、Edit 的相对顺序，将 Select messages 放在 Delete 之前，破坏性操作放在最后。结果视图拥有自己的行身份和选择；共享组件不等于与隐藏聊天行共享操作范围。
+收藏、搜索及标签或类型筛选复用已有的消息菜单与选择控件，包括语义颜色、尺寸、上下文手势及无障碍标签。保留 Copy、Reply、Forward、Favorite、Tags、Edit 的相对顺序，将 Select messages 放在 Delete 之前，破坏性操作放在最后。结果视图拥有自己的行身份和选择；共享组件不等于与隐藏聊天行共享操作范围。
 
 Web 的 [message-results.js](../internal/webui/assets/message-results.js) 复用聊天操作构建器及 [selection-actions.js](../internal/webui/assets/selection-actions.js)。一个工具栏跟随当前页面标题栏，输入框隐藏时反馈仍然可见。Android 使用 [SelectionActions.kt](../android/app/src/main/java/com/max1874/ferry/SelectionActions.kt) 及已有消息组件；iOS 使用 [MessageSelection.swift](../ios/Ferry/Ferry/MessageSelection.swift) 与 [SelectionActionsMenu.swift](../ios/Ferry/Ferry/SelectionActionsMenu.swift)。所有权及结果变化规则见[已选消息操作](message-selection.zh-Hans.md#结果视图)。在窄屏及两种主题下验证菜单和选择，并保持已批准的表面角色。
 

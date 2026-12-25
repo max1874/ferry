@@ -101,6 +101,33 @@ test('Jump to bottom stays hidden in an empty chat', async t => {
   assert.deepEqual(errors, []);
 });
 
+test('Opening a chat of images stays at the newest message while they load', async t => {
+  const {join, errors} = await startFixture(t);
+  const peer = await join();
+  await peer.evaluate(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 900;
+    canvas.getContext('2d').fillRect(0, 0, 400, 900);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    for (let i = 0; i < 6; i++) {
+      const body = new FormData(); body.append('file', blob, `tall-${i}.png`);
+      const response = await fetch('/api/v1/messages/file', {method: 'POST', body, headers: {Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`}});
+      if (!response.ok) throw new Error(`Seed image ${i}: ${response.status}`);
+    }
+  });
+  const page = await join();
+  const gap = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY);
+  const newestLoaded = () => page.waitForFunction(() => [...document.querySelectorAll('#messages .message-image img')].at(-1)?.naturalWidth > 0);
+  await newestLoaded(); await waitForScrollToSettle(page);
+  assert.ok(await gap() <= 1, 'The newest image must be in view');
+  // The reader's own scroll ends the hold, and reopening starts at the newest message again.
+  await page.mouse.move(640, 300); await page.mouse.wheel(0, -500);
+  await page.locator('#jump-to-bottom').waitFor(); await waitForScrollToSettle(page);
+  assert.ok(await gap() > 48);
+  await page.reload(); await newestLoaded(); await waitForScrollToSettle(page);
+  assert.ok(await gap() <= 1, 'Reload must open at the newest message');
+  assert.deepEqual(errors, []);
+});
+
 for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch' : 'desktop'} reader`, async t => {
   const {join, errors} = await startFixture(t);
   const peer = await join();

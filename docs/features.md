@@ -14,7 +14,7 @@ Removing a star asks for confirmation and keeps the message. **Delete** removes 
 
 ## Message menus and selection
 
-On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Available actions follow **Reply → Copy → Forward → Favorite → Tags → Edit → Delete**, omitting actions that do not apply to the current message or view. File and group saving appears before Favorite; destructive actions stay last. On Android and iOS, **Select text** stays beside Copy and opens the full text so you can select a substring without changing the posted message. When the Web page is served over HTTPS (or opened on the server computer itself), an image message also offers **Copy image**, which puts the picture on the clipboard as PNG; browsers allow image copying only in such secure contexts, so plain-HTTP LAN pages offer Save file alone.
+On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Available actions follow **Copy → Reply → Forward → Favorite → Tags → Edit → Delete**, omitting actions that do not apply to the current message or view. File and group saving appears before Reply; destructive actions stay last. On Android and iOS, **Select text** stays beside Copy and opens the full text so you can select a substring without changing the posted message. When the Web page is served over HTTPS (or opened on the server computer itself), an image message also offers **Copy image**, which puts the picture on the clipboard as PNG; browsers allow image copying only in such secure contexts, so plain-HTTP LAN pages offer Save file alone.
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
 
@@ -66,7 +66,7 @@ Returning to chat preserves the draft and reading position. Search results can c
 
 ## Read older messages on demand
 
-With a current server, chat opens at the latest 50 messages. Scroll upward to load earlier pages while keeping the message you were reading in place. Favorites and Search have their own pages; browsing one does not reset another view's progress.
+With a current server, chat opens at the latest 50 messages, with the newest in view even while images are still loading. Scroll upward to load earlier pages while keeping the message you were reading in place. Favorites and Search have their own pages; browsing one does not reset another view's progress.
 
 New messages, edits, deletions and favorite changes arrive independently of older-page loading. If you are reading above the bottom, incoming content and your own sends do not pull you away. Use the down-arrow above the composer to return to the latest message; it does not send the draft.
 

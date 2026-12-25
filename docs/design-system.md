@@ -188,7 +188,7 @@ Do not introduce timezone-specific palette values, borders or typography. Existi
 
 ### Result actions and selection
 
-Favorites, Search and tag/type results reuse existing message menus and selection controls, including their semantic colors, dimensions, context gestures and accessibility labels. Preserve Reply/Copy/Forward/Favorite/Tags/Edit order, put Select messages before Delete, and keep destructive actions last. The result view owns its row identities and selection; sharing a component does not share action scope with hidden chat rows.
+Favorites, Search and tag/type results reuse existing message menus and selection controls, including their semantic colors, dimensions, context gestures and accessibility labels. Preserve Copy/Reply/Forward/Favorite/Tags/Edit order, put Select messages before Delete, and keep destructive actions last. The result view owns its row identities and selection; sharing a component does not share action scope with hidden chat rows.
 
 Web's [message-results.js](../internal/webui/assets/message-results.js) reuses the chat action builder and [selection-actions.js](../internal/webui/assets/selection-actions.js). One toolbar follows the active page header and feedback remains visible when the composer is hidden. Android uses [SelectionActions.kt](../android/app/src/main/java/com/max1874/ferry/SelectionActions.kt) and its message components; iOS uses [MessageSelection.swift](../ios/Ferry/Ferry/MessageSelection.swift) and [SelectionActionsMenu.swift](../ios/Ferry/Ferry/SelectionActionsMenu.swift). Preserve the ownership and changing-result rules in [Selected message actions](message-selection.md#result-contexts). Validate menus and selection at narrow widths in both themes, retaining the approved surface roles.
 

@@ -142,7 +142,7 @@ class ResultMessageActionsUiTest {
         }
 
         val star = if (context == "favorites") "Remove from favorites" else "Add to favorites"
-        val ordered = listOf("Reply", "Copy", "Forward", star, "Tags", "Edit", "Select messages", "Delete")
+        val ordered = listOf("Copy", "Reply", "Forward", star, "Tags", "Edit", "Select messages", "Delete")
         val bounds = ordered.map { menu(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (a, b) -> a.top < b.top })
         menu("Select messages").performClick()

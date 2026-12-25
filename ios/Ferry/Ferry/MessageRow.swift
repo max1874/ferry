@@ -258,13 +258,6 @@ struct MessageRow: View {
 
     /// Opening a menu changes nothing. Its explicit Select action starts with this original only.
     @ViewBuilder private var contextActions: some View {
-        if model.canReply(to: message, in: context) {
-            Button("Reply", systemImage: "arrowshape.turn.up.left") {
-                guard canAct else { return }
-                if let resultActions { resultActions.reply([message]) }
-                else { model.startReply(to: message) }
-            }
-        }
         if let text = message.text {
             Button("Copy", systemImage: "square.on.square") { if canAct { copy(text) } }.accessibilityIdentifier("copy-message")
             if SelectText.offered(message, selecting: selection != nil) != nil, let selectText {
@@ -281,6 +274,13 @@ struct MessageRow: View {
                 }
             }
                 .accessibilityLabel("Save original file \(file.name)")
+        }
+        if model.canReply(to: message, in: context) {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                guard canAct else { return }
+                if let resultActions { resultActions.reply([message]) }
+                else { model.startReply(to: message) }
+            }
         }
         forwardAction
         if prefs.favorites && model.supportsFavorites {
