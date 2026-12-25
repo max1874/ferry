@@ -156,6 +156,23 @@ import XCTest
         }
     }
 
+    func testUnavailableDocumentStopsTheWholeShareBeforeReview() async throws {
+        let settings = try TransferFile()
+        let first = try provider("photo.png", .png, bytes: [1, 2])
+        let missing = NSItemProvider()
+        missing.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { reply in
+            reply(nil, false, NSError(domain: NSItemProvider.errorDomain, code: NSItemProvider.ErrorCode.itemUnavailableError.rawValue))
+            return nil
+        }
+        let model = try share([first, missing], settings: settings) { _ in XCTFail("No share should complete") }
+        defer { model.stop(); withExtendedLifetime(settings) {} }
+        model.start()
+        await model.work?.value
+        XCTAssertNil(model.queue)
+        XCTAssertTrue(model.error?.contains("Save it to Files") == true)
+        XCTAssertTrue(ShareProtocol.posts.isEmpty)
+    }
+
     func testBatchLimitsAndTextBoundaries() async throws {
         let item = try provider("receipt.pdf", .pdf, bytes: [1, 2])
         for providers in [[], Array(repeating: item, count: 17), [item]] {

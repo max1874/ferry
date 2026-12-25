@@ -16,7 +16,7 @@ enum ShareRequest {
             let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
             let fileURL = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
             if let type = DropIntake.fileType(of: provider) {
-                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
+                files.append(try await document(provider, type: type, limit: limit))
             } else if fileURL {
                 files.append(try await DropIntake.load(provider, limit: limit))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -26,12 +26,26 @@ enum ShareRequest {
                 guard providers.count == 1 else { throw TransferIssue("Share one text at a time.") }
                 return try textMessage(try await readText(provider, link: false))
             } else if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) {
-                files.append(try await DropIntake.load(provider, limit: limit, preferredType: type))
+                files.append(try await document(provider, type: type, limit: limit))
             } else {
                 throw TransferIssue("This item can’t be shared. Choose a file, photo, text or link.")
             }
         }
         return .files(files)
+    }
+
+    private static func document(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile {
+        // The extension may be handling its first file. Foundation needs temporary
+        // storage before it can hand us a file URL, even before our own copy starts.
+        let fm = FileManager.default
+        try fm.createDirectory(at: fm.temporaryDirectory, withIntermediateDirectories: true)
+        do {
+            return try await DropIntake.load(provider, limit: limit, preferredType: type)
+        } catch let error as NSError where error.domain == NSItemProvider.errorDomain &&
+            error.code == NSItemProvider.ErrorCode.itemUnavailableError.rawValue {
+            try Task.checkCancellation()
+            throw TransferIssue("Couldn’t read the file from the source app. Save it to Files and share it from there.")
+        }
     }
 
     static func textMessage(_ text: String) throws -> Self {
