@@ -31,7 +31,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -94,6 +97,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -145,7 +149,10 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         LocalSystemTimeZone provides systemTimeZone, LocalDisplayTimeZone provides FerryTimeZones.effective(state.display, systemTimeZone)) {
     FerryTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = LocalFerryColors.current.navigation, contentColor = MaterialTheme.colorScheme.onBackground) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
+            // The page color runs under the system's bottom bar: the composer has no band of its own.
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                .background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
             NowPlayingBar(model)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.locked) {
@@ -921,7 +928,7 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         confirmButton = { TextButton(onClick = { model.finishPaste(true) }) { Text("Queue .txt") } },
         dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Keep as text") } },
     )
-    Column(Modifier.fillMaxWidth().background(LocalFerryColors.current.navigation).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
         state.draftError?.let { ErrorText(it) }
         state.statusMessage?.let {
@@ -945,22 +952,26 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         // Every intake eventually joins files; copies and captures being prepared come first.
         val offersSend = state.draft.isNotBlank() || state.files.isNotEmpty() || state.preparingFile ||
             state.pendingCamera?.preparing == true || state.agent.media != null
-        val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        Row(Modifier.onFocusChanged { controlsFocused = it.hasFocus },
-            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // No outline: a soft shadow lifts the field in Light; in Dark light catches its top and bottom edges.
+        val edge = Brush.verticalGradient(0f to Color.White.copy(alpha = .26f), .3f to Color.Transparent, .7f to Color.Transparent, 1f to Color.White.copy(alpha = .26f))
+        Surface(Modifier.onFocusChanged { controlsFocused = it.hasFocus }, shape = RoundedCornerShape(24.dp),
+            color = LocalFerryColors.current.elevated, contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp, border = BorderStroke(.67.dp, edge)) { Row(verticalAlignment = Alignment.Bottom) {
             // A reply takes no files, but it can still expire.
             val offersMore = state.canAddFiles || canCapture || state.showsExpiry && !state.isSending
             Box {
-                Surface(onClick = { menuOpen = true }, enabled = offersMore,
-                    modifier = Modifier.size(48.dp).semantics {
+                Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                    .clickable(enabled = offersMore, role = Role.Button) { menuOpen = true }
+                    .semantics {
                         contentDescription = "Add attachments"
                         if (state.expiryChoice > 0) stateDescription = "Message expiry: ${Durations.label(state.expiryChoice)}"
-                    },
-                    shape = CircleShape, color = LocalFerryColors.current.input,
-                    contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (offersMore) 1f else 0.38f), border = border) {
-                    Box(contentAlignment = Alignment.Center) { StrokeIcon(addIconPaths, LocalContentColor.current, size = 24.dp) }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        StrokeIcon(addIconPaths, MaterialTheme.colorScheme.onSurface.copy(alpha = if (offersMore) 1f else 0.38f), size = 26.dp)
+                    }
+                    if (state.expiryChoice > 0) Text(Durations.compact(state.expiryChoice), Modifier.offset((-6).dp).clearAndSetSemantics {},
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                 }
-                if (state.expiryChoice > 0) ExpiryCorner(state.expiryChoice, Modifier.align(Alignment.BottomEnd).offset(5.dp, 3.dp))
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     if (state.showsExpiry) {
                         DropdownMenuItem(text = { Text("Message expiry") }, onClick = { menuOpen = false; expiryOpen = true },
@@ -980,22 +991,10 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                 }
                 ExpiryMenu(state, model, expiryOpen) { expiryOpen = false }
             }
-            Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = LocalFerryColors.current.input,
-                contentColor = MaterialTheme.colorScheme.onSurface, border = border) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    MessageInput(state, model, Modifier.weight(1f).heightIn(min = 48.dp), onFocus = { editorFocused = it })
-                    // Both actions take the same room, so swapping them never rewraps the text.
-                    if (offersSend) SendButton(state, model::send) else VoiceButton(canCapture, model::requestVoice)
-                }
-            }
-        }
-
-        Text(
-            "Your data stays on this Ferry server.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),
-        )
+            MessageInput(state, model, Modifier.weight(1f).heightIn(min = 48.dp), onFocus = { editorFocused = it })
+            // Both actions take the same room, so swapping them never rewraps the text.
+            if (offersSend) SendButton(state, model::send) else VoiceButton(canCapture, model::requestVoice)
+        } }
     }
 }
 
@@ -1006,14 +1005,14 @@ private val cameraIcon = listOf("M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1
 private fun SendButton(state: FerryUiState, send: () -> Unit) {
     val retry = state.files.firstOrNull()?.error != null && !state.isSending
     val colors = MaterialTheme.colorScheme
-    val content = if (state.canSend) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f)
-    Box(Modifier.size(52.dp, 48.dp).clip(RoundedCornerShape(24.dp))
+    val content = if (state.canSend) colors.inverseOnSurface else colors.onSurface.copy(alpha = 0.38f)
+    Box(Modifier.size(48.dp).clip(CircleShape)
         .clickable(enabled = state.canSend, role = Role.Button, onClick = send)
         .semantics {
             contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
         }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(40.dp, 34.dp)
-            .background(if (state.canSend) colors.primary else colors.onSurface.copy(alpha = 0.12f), CircleShape),
+        Box(Modifier.size(36.dp)
+            .background(if (state.canSend) colors.inverseSurface else colors.onSurface.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center) {
             StrokeIcon(if (retry) retryIcon else sendIcon, content, size = if (retry) 16.dp else 20.dp)
         }

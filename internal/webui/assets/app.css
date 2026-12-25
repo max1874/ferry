@@ -290,17 +290,17 @@ body.compact-sidebar { --content-left: 56px; }
 .composer-tools-start { grid-column: 1; grid-row: 1; justify-self: start; }
 .composer-tools-end { grid-column: 3; grid-row: 1; justify-self: end; }
 .composer-row textarea { grid-column: 2; grid-row: 1; min-width: 0; padding-inline: 8px; scrollbar-gutter: stable; }
-/* A narrow row: "+" beside one field, whose trailing slot holds the microphone or
-   Send. The form itself draws nothing; the same textarea becomes the field. */
-.composer.is-compact { min-height: 0; padding: 0 4px; background: none; border: 0; border-radius: 0; outline: 0; box-shadow: none; }
-.is-compact .composer-row { grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
-.is-compact .composer-tools-start { gap: 0; }
-.is-compact .composer-tools-end { grid-column: 2; }
-.is-compact .composer-row textarea { min-height: 44px; max-height: calc(7.5em + 21.5px); padding: 10.75px 52px 10.75px 16px; border-radius: 22px; scrollbar-gutter: auto; scrollbar-width: none; }
-.is-compact .composer-row textarea, .is-compact #attach { background: var(--field); box-shadow: 0 0 0 1px var(--control-border), 0 4px 16px var(--composer-shadow); }
-.is-compact #attach { width: 44px; height: 44px; }
-.is-compact #voice-record, .is-compact .send { width: 52px; height: 44px; color: var(--muted); background: none; border-radius: 22px; }
-.is-compact .send svg { width: 40px; height: 32px; padding: 6px 10px; border-radius: 16px; color: var(--on-contrast); background: var(--contrast); }
+/* A narrow row is one field holding "+", the text and the microphone or Send.
+   It has no outline: a soft shadow lifts it in Light, and in Dark light catches
+   its top and bottom edges. The form itself draws nothing. */
+.composer.is-compact { min-height: 0; padding: 0; background: none; border: 0; border-radius: 0; outline: 0; box-shadow: none; }
+.is-compact .composer-row { grid-template-columns: max-content minmax(0, 1fr) 48px; gap: 0; background: var(--menu); border-radius: 24px; box-shadow: inset 0 .67px 0 rgb(255 255 255 / .26), inset 0 -.67px 0 rgb(255 255 255 / .26), 0 0 0 .5px rgb(20 22 30 / .07), 0 5px 18px var(--composer-shadow); }
+.is-compact .composer-tools-start { flex-wrap: nowrap; }
+.is-compact .composer-row textarea { min-height: 48px; max-height: calc(7.5em + 25.5px); padding: 12.75px 4px; scrollbar-gutter: auto; scrollbar-width: none; }
+.is-compact .composer-row textarea:placeholder-shown:not(:focus) { text-align: center; }
+.is-compact :is(#attach, #voice-record, .send) { width: 48px; height: 48px; color: var(--text); background: none; }
+.is-compact :is(#attach, #voice-record) svg { width: 24px; height: 24px; }
+.is-compact .send svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; stroke-width: 2.6; color: var(--on-contrast); background: var(--contrast); }
 .is-compact .send:disabled svg { color: var(--faint); background: var(--soft); }
 .is-compact:not(.offers-send) .send, .is-compact.offers-send #voice-record { display: none; }
 .is-compact :is(#reply-quote, #attachment-queue, #voice-controls) { margin: 0 0 8px; padding: 6px 10px; background: var(--field); border: 1px solid var(--border); border-radius: 16px; }

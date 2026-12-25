@@ -114,10 +114,12 @@ struct MessageInput: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
+            (textView as? PastingTextView)?.placeHint(atCaret: true)
             if !parent.isFocused { parent.isFocused = true }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            (textView as? PastingTextView)?.placeHint(atCaret: false)
             if parent.isFocused { parent.isFocused = false }
         }
     }
@@ -133,19 +135,23 @@ final class PastingTextView: UITextView {
     var onPasteImage: ((PastedImage) -> Void)?
     var onPasteImageProvider: ((NSItemProvider) -> Void)?
     let placeholder = UILabel()
-    /// One line of body text stands in the middle of the composer's 44 pt field.
-    static let insets = UIEdgeInsets(top: 11.5, left: 16, bottom: 11.5, right: 0)
+    /// One line of body text stands in the middle of the composer's 48 pt field.
+    static let insets = UIEdgeInsets(top: 13.5, left: 4, bottom: 13.5, right: 4)
+    /// The hint rests in the middle of the field and stands beside the caret while editing.
+    private lazy var hintAtRest = placeholder.centerXAnchor.constraint(equalTo: frameLayoutGuide.centerXAnchor)
+    private lazy var hintAtCaret = placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: Self.insets.left)
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
-        placeholder.font = .preferredFont(forTextStyle: .body)
+        placeholder.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: .medium))
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = FerryTheme.secondaryUIColor
         placeholder.isAccessibilityElement = false
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(placeholder)
         NSLayoutConstraint.activate([
-            placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: Self.insets.left),
+            hintAtRest,
+            placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: frameLayoutGuide.leadingAnchor, constant: Self.insets.left),
             placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor, constant: Self.insets.top),
             // Truncates inside the field instead of running under the button beside it.
             placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor),
@@ -158,6 +164,11 @@ final class PastingTextView: UITextView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func placeHint(atCaret: Bool) {
+        hintAtRest.isActive = false; hintAtCaret.isActive = false
+        (atCaret ? hintAtCaret : hintAtRest).isActive = true
+    }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(paste(_:)), isEditable, UIPasteboard.general.hasImages { return true }

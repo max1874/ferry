@@ -17,6 +17,8 @@ function createGroupActions(list, {
     const allStarred = items.every(item => item.before?.favorite);
     const ids = items.map(item => item.id);
     const valid = ids.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) && new Set(ids).size === ids.length;
+    const images = Array.from(rows, ({message}) => message).filter(({file}) => canPreviewImage(file.media_type, file.size, file.presentation));
+    const scopeOfImages = images.length === 1 ? 'image' : `${images.length} images`;
     const popup = document.createElement('div');
     popup.className = 'message-actions'; popup.setAttribute('role', 'group'); popup.setAttribute('aria-label', 'Group actions');
     function button(label, icon, work) {
@@ -54,6 +56,19 @@ function createGroupActions(list, {
       busy = false;
       feedback.nextElementSibling.hidden = false;
       if (document.activeElement === document.body && !document.hidden) feedback.querySelector('a, button')?.focus({preventScroll: true});
+    }
+    // The write starts inside the click, as Safari requires; the images follow as promises.
+    async function copyGroupImages() {
+      const copying = copyImages(images), note = start(`Copying ${scopeOfImages}…`);
+      try {
+        const how = await copying;
+        if (!current()) return;
+        note.textContent = `${scopeOfImages[0].toUpperCase()}${scopeOfImages.slice(1)} copied${how}.`;
+        busy = false;
+        setTimeout(() => { if (note === feedback && !busy) reset(); }, 2500);
+      } catch {
+        if (current()) { note.textContent = `Couldn't copy the ${scopeOfImages}. Save the group instead.`; finish(); }
+      }
     }
     async function save() {
       const note = start('Requesting group ZIP…');
@@ -147,6 +162,9 @@ function createGroupActions(list, {
           note.append(` ${remaining.length} not confirmed.`, errors, retry);
         }
       } finally { if (current()) finish(); }
+    }
+    if (imageClipboard && images.length && images.length <= 20) {
+      button(images.length === 1 ? 'Copy image' : `Copy ${scopeOfImages}`, ACTION_ICON_PATHS.copy, copyGroupImages);
     }
     button('Save group', ACTION_ICON_PATHS.save, save);
     if (favorites.shown) button(allStarred ? 'Unfavorite group' : 'Favorite group', ACTION_ICON_PATHS.favorite,

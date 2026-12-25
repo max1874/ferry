@@ -124,14 +124,6 @@ internal fun ExpiryBadge(expiresAt: String?) {
 
 // ---- Composer --------------------------------------------------------------------------------
 
-/** The next send's expiry, on the corner of "+". */
-@Composable
-internal fun ExpiryCorner(seconds: Long, modifier: Modifier = Modifier) {
-    Text(Durations.compact(seconds), modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
-        .padding(horizontal = 5.dp, vertical = 1.dp).clearAndSetSemantics {},
-        color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
-}
-
 /** The next send's expiry choices, opened from the composer's "+" menu, and the dialogs they lead to. */
 @Composable
 internal fun ExpiryMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, onClose: () -> Unit) {

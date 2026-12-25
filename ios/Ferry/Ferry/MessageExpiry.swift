@@ -212,20 +212,6 @@ struct ComposerExpiryMenu: View {
     }
 }
 
-/// The next send's expiry, on the corner of "+".
-struct ComposerExpiryBadge: View {
-    let seconds: Int
-
-    var body: some View {
-        Text(verbatim: MessageExpiry.compact(seconds))
-            .font(.system(size: 11, weight: .bold)).monospacedDigit()
-            .foregroundStyle(FerryTheme.onAccent)
-            .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 17)
-            .background(FerryTheme.accent, in: .capsule)
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
 /// `Custom…`: a whole number and a unit, 1 minute … 365 days.
 struct CustomDurationSheet: View {
     let title: String

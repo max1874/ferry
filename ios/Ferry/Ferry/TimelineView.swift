@@ -756,20 +756,18 @@ struct TimelineView: View {
             if model.timeline.protected { AgentBar(model: model) }
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
-            HStack(alignment: .bottom, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 0) {
                 attachMenu
-                HStack(alignment: .bottom, spacing: 0) {
-                    MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
-                                 isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
-                                 onPasteImageProvider: { model.pasteImageProvider($0) })
-                    // Both actions take the same room, so swapping them never rewraps the text.
-                    if composerOffersSend { sendButton } else { microphoneButton }
-                }
-                // Not `.interactive()`: the attachment menu opens over this surface, and interactive glass
-                // swallowed the first tap on the menu item above it (+ then Photos needed several taps).
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
+                             isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
+                             onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                             onPasteImageProvider: { model.pasteImageProvider($0) })
+                // Both actions take the same room, so swapping them never rewraps the text.
+                if composerOffersSend { sendButton } else { microphoneButton }
             }
+            // Not `.interactive()`: the attachment menu opens over this surface, and interactive glass
+            // swallowed the first tap on the menu item above it (+ then Photos needed several taps).
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
         }
         .frame(maxWidth: 760)
         .padding(.horizontal, 16).padding(.bottom, 6)
@@ -795,13 +793,16 @@ struct TimelineView: View {
             .disabled(!model.canAddFiles)
             if offersExpiry { Section { ComposerExpiryMenu(model: model, sheet: $expirySheet) } }
         } label: {
-            Image(systemName: "plus").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).contentShape(.circle)
+            HStack(spacing: 0) {
+                Image(systemName: "plus").font(.system(size: 20, weight: .medium)).frame(width: 48, height: 48)
+                if offersExpiry, let seconds = model.expiryChoice {
+                    Text(verbatim: MessageExpiry.compact(seconds)).font(.system(size: 14, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(FerryTheme.secondaryText).padding(.leading, -8).padding(.trailing, 6)
+                }
+            }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .overlay(alignment: .bottomTrailing) {
-            if offersExpiry, let seconds = model.expiryChoice { ComposerExpiryBadge(seconds: seconds).offset(x: 5, y: 3) }
-        }
         // A reply takes no files, but it can still expire.
         .disabled(!model.canAddFiles && (!offersExpiry || model.isSending))
         .accessibilityLabel("Attach file")
@@ -828,7 +829,7 @@ struct TimelineView: View {
             else { dismissComposer(); model.voice.begin(in: model) { composerUncovered } }
         }
         .labelStyle(.iconOnly).buttonStyle(ComposerActionStyle())
-        .foregroundStyle(recording ? .red : FerryTheme.secondaryText)
+        .foregroundStyle(recording ? .red : .primary)
         .disabled(!recording && (!model.canAddFiles || !composerUncovered || !model.isActive || model.timelineBefore == nil))
         .accessibilityHint("Only Send publishes the queued recording.")
         .accessibilityIdentifier("voice-message")

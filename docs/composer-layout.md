@@ -2,16 +2,20 @@
 
 > English | [简体中文](composer-layout.zh-Hans.md)
 
-**Decided (Max, 2026-12-25)**: on iPhone, on Android and wherever the Web composer is narrow, the composer is one row: a round **+** and, beside it, one message field that holds its own action. It replaces the narrow composer that moved its editor above the buttons while typing and folded into a bar at rest (Xalalau, 2026-12-06, 2026-12-12 and 2026-12-15): five controls inside one outlined surface changed places whenever the keyboard opened. Apple's Messages is the reference. The wide Web composer keeps its layout.
+**Decided (Max, 2026-12-25)**: on iPhone, on Android and wherever the Web composer is narrow, the composer is one row. It replaces the narrow composer that moved its editor above the buttons while typing and folded into a bar at rest (Xalalau, 2026-12-06, 2026-12-12 and 2026-12-15): five controls inside one outlined surface changed places whenever the keyboard opened. The wide Web composer keeps its layout.
+
+**Decided (Max, 2026-12-26)**, replacing the round **+** beside an outlined field of the day before: the row is one field that holds everything, in the manner of the ChatGPT iOS app: **+** at its start, the text, and the microphone or Send at its end. It has no outline and no line of small print around it.
 
 ## The row
 
-- **+** opens Photos, Files, the camera choices where the platform has them, and **Message expiry**. It stays at the row's lower left as the field grows.
-- The field shows **Message** while it is empty. Replies, the Agent timeline and captions keep their own hints.
+- **+** opens Photos, Files, the camera choices where the platform has them, and **Message expiry**. It stays at the field's lower left as the field grows.
+- The field shows **Message** while it is empty: in the middle at rest, beside the caret while editing. Replies, the Agent timeline and captions keep their own hints.
 - The field's trailing end holds one action: the microphone, or Send once the draft has something other than whitespace or any attachment is queued or being prepared. Both take the same room, so changing one for the other never rewraps the text.
-- Opening the keyboard moves the row up and changes nothing else. The caret shows the focus; the field has no focus outline.
+- Opening the keyboard moves the row up and the hint to the caret, and changes nothing else. The caret shows the focus; the field has no focus outline.
 - The field grows upward to five lines, then scrolls.
-- A set expiry shows as a short duration, such as **1h**, on the corner of **+**, and is part of that button's accessible description. A reply takes no files, but **+** still opens for its expiry. The Agent timeline has no expiry, so nothing about it shows there.
+- The field is lifted from the page by its own fill: white with a soft shadow in Light; in Dark a step lighter than the page, with light on its top and bottom edges. Android's row stands on the page color, without a band or a caption of its own.
+- Send is a filled circle, black in Light and white in Dark.
+- A set expiry shows as a short duration, such as **1h**, in secondary text right after **+**, and is part of that button's accessible description. A reply takes no files, but **+** still opens for its expiry. The Agent timeline has no expiry, so nothing about it shows there.
 
 Two costs are accepted: choosing an expiry takes one more tap than a separate timer button, and recording starts only from an empty field.
 
@@ -33,7 +37,7 @@ The wide bar keeps **+**, the timer, the editor, the microphone and Send side by
 1. At a phone width, compare the row at rest, with the keyboard open, with one line and with more than five lines of text. Only the field's height and its action change.
 2. Type, delete, and type only spaces and line breaks: Send appears only for a draft with other characters, and the text never rewraps when the action changes.
 3. Queue a file from each entry point, and remove the last one: Send is there while something is queued, being prepared or waiting for a retry; the microphone returns after it.
-4. Choose an expiry from **+**: the duration appears on its corner, the next send carries it, and a confirmed send returns to the default. Repeat while replying. With expiring messages off in Settings, **+** has no expiry entry.
+4. Choose an expiry from **+**: the duration appears beside it, the next send carries it, and a confirmed send returns to the default. Repeat while replying. With expiring messages off in Settings, **+** has no expiry entry.
 5. Resize a focused Web composer across the boundary with a draft, a selection and active composed text: the editor, draft, focus, selection and composition survive.
 6. Reach **+**, the editor and the action by keyboard, and send from there. The action that is not showing is absent from hit testing and accessibility navigation.
 7. Review Light and Dark at rest, with a draft, with a queue and with a set expiry, and at a large text size.

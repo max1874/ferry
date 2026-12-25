@@ -2494,6 +2494,39 @@ async function messageImagePNG(message) {
   } finally { clearTimeout(timer); }
 }
 
+// Safari takes one clipboard item per image. Chromium and Firefox refuse more than
+// one, so there the images are stacked into a single picture: one paste brings them all.
+async function copyImages(messages) {
+  const images = messages.map(messageImagePNG);
+  try {
+    await navigator.clipboard.write(images.map(png => new ClipboardItem({"image/png": png})));
+    return "";
+  } catch {
+    await navigator.clipboard.write([new ClipboardItem({"image/png": stackImages(images)})]);
+    return images.length > 1 ? " as one picture" : "";
+  }
+}
+
+const STACKED_PIXELS = 16_000_000; // Labels in three phone photos stay readable, and apps still accept the paste.
+async function stackImages(images) {
+  const parts = [], gap = 12;
+  try {
+    for (const png of await Promise.all(images)) {
+      const full = await createImageBitmap(png);
+      const scale = Math.min(1, Math.sqrt(STACKED_PIXELS / images.length / (full.width * full.height)));
+      parts.push(scale === 1 ? full : await createImageBitmap(full, {resizeWidth: Math.max(1, Math.round(full.width * scale)),
+        resizeHeight: Math.max(1, Math.round(full.height * scale)), resizeQuality: "high"}).finally(() => full.close()));
+    }
+    const width = Math.max(...parts.map(part => part.width));
+    const canvas = new OffscreenCanvas(width, parts.reduce((height, part) => height + part.height + gap, -gap));
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height);
+    let top = 0;
+    for (const part of parts) { context.drawImage(part, (width - part.width) >> 1, top); top += part.height + gap; }
+    return await canvas.convertToBlob({type: "image/png"});
+  } finally { for (const part of parts) part.close(); }
+}
+
 // Ferry serves plain HTTP, where navigator.clipboard does not exist at all:
 // browsers expose it only to secure contexts. A synchronous execCommand inside
 // the click is the one path that works in both contexts, and unlike the async
