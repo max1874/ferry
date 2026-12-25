@@ -66,7 +66,7 @@ internal fun ServerProfileHeader(state: FerryUiState, model: FerryViewModel, vis
             if (style != StorageStyle.Ring) Spacer(Modifier.height(6.dp))
             // Always two lines, so the menu below does not move under a finger when the reading arrives.
             Text(sample?.let { "${Formatter.formatShortFileSize(context, it.availableBytes)} free of ${Formatter.formatShortFileSize(context, it.totalBytes)}" }
-                ?: "Storage unavailable", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                ?: if (state.storageMissing || state.phase != ConnectionPhase.CONNECTED) "Storage unavailable" else "Checking storage…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             Text("Server storage" + sample?.let { " · ${it.usedPercent.roundToInt()}% used" }.orEmpty(),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

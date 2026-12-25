@@ -317,6 +317,7 @@ private fun TimelineScreen(
     val filtered = state.search?.takeIf { it.filter }
     val displayed = filtered?.hits ?: state.messages
     val restored = remember { model.readingPosition }
+    val openedTimeline = remember { state.timelineId }
     val chatState = rememberLazyListState(restored?.index ?: 0, restored?.offset ?: 0)
     val filterState = rememberLazyListState()
     val listState = if (filtered == null) chatState else filterState
@@ -333,7 +334,7 @@ private fun TimelineScreen(
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     LifecycleResumeEffect(drawer) { onPauseOrDispose { scope.launch { drawer.close() } } }
-    var previousNewest by remember { mutableStateOf(if (restored == null) 0L else state.messages.lastOrNull()?.sequence ?: 0L) }
+    var previousNewest by remember(state.timelineId) { mutableStateOf(if (restored == null || state.timelineId != openedTimeline) 0L else state.messages.lastOrNull()?.sequence ?: 0L) }
     val awayFromNewest by remember(listState) {
         derivedStateOf { listState.layoutInfo.let {
             val last = it.visibleItemsInfo.lastOrNull()

@@ -91,6 +91,8 @@ data class FerryUiState(
     val agent: AgentPanel = AgentPanel(),
     val devices: DevicesPanel? = null,
     val serverStorage: ServerStorage? = null,
+    /** The last read gave nothing; no [serverStorage] alone may only mean not read yet. */
+    val storageMissing: Boolean = false,
     val serverChange: ServerChangePanel? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
     /** The session's file limit and features are read; Send waits for them, as on iOS. */
@@ -3921,7 +3923,7 @@ class FerryViewModel(
         val state = mutableState.value
         if (!active || !state.canChangeServer || state.serverChange != null || pendingPick != null) return
         persistComposerDraft()
-        closeSettings(); closeDevices(); stopStorageRead(clear = true)
+        closeSettings(); closeDevices(); stopStorageRead(clear = false)
         mutableState.update { it.copy(serverChange = ServerChangePanel(it.serverAddress, it.deviceName)) }
     }
 
@@ -4245,7 +4247,7 @@ class FerryViewModel(
         val job = storageJob
         storageJob = null
         job?.cancel()
-        if (clear) mutableState.update { it.copy(serverStorage = null) }
+        if (clear) mutableState.update { it.copy(serverStorage = null, storageMissing = false) }
     }
 
     /** One optional read per minute, including failed/canceled attempts, driven by foreground feed wakeups. */
@@ -4265,7 +4267,7 @@ class FerryViewModel(
                     catch (error: CancellationException) { throw error }
                     catch (_: Exception) { null }
                 // Missing, invalid or failed measurements stay unknown and never change conversation status.
-                if (live()) mutableState.update { it.copy(serverStorage = sample) }
+                if (live()) mutableState.update { it.copy(serverStorage = sample, storageMissing = sample == null) }
             } finally {
                 if (storageJob === owner) storageJob = null
             }
