@@ -982,7 +982,7 @@ function selectView(view) {
   conversationElement.hidden = !timelineActive;
   timelineVirtualizer.refresh();
   composerShell.hidden = !timelineActive || timelineFilter.active;
-  if (composerWasHidden && !composerShell.hidden) resizeComposer();
+  if (composerWasHidden && !composerShell.hidden) showComposer();
   devicesPage.hidden = !devicesActive;
   if (!devicesActive) stopDeviceReads();
   settingsPage.hidden = !settingsActive;
@@ -1211,6 +1211,12 @@ function updateComposer() {
   interactions.sync(); agentProgress.sync();
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
+}
+
+// Arrange it in the same task: a wide bar must not paint once as the narrow row.
+function showComposer() {
+  window.arrangeComposer?.(); // composer-layout.js loads after this file and arranges on its own then.
+  resizeComposer();
 }
 
 function resizeComposer(preserveEndZone = false) {
@@ -3866,7 +3872,7 @@ function syncTimelineSurface() {
   messagesElement.hidden = timelineFilter.active;
   const wasHidden = composerShell.hidden;
   composerShell.hidden = !chatVisible();
-  if (wasHidden && !composerShell.hidden) resizeComposer();
+  if (wasHidden && !composerShell.hidden) showComposer();
   updateHistoryControls(); updateJumpToBottom(); renderRecallToolbar();
   for (const [figure,request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
   syncLinkPreviews();

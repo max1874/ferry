@@ -2,6 +2,8 @@
    composer row like the attachment menu and is themed like More options. */
 .expiry-picker { flex: 0 0 auto; }
 #expiry-button { color: var(--muted); }
+/* Visibility switches between the button and its duration; reduced motion would otherwise hide both for a frame. */
+#expiry-button, #expiry-value { transition-property: none; }
 #expiry-button[aria-expanded="true"] { transform: none; background: var(--selected); }
 #expiry-button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 /* An empty duration badge must not add a grid row above the centered timer. */

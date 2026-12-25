@@ -65,5 +65,6 @@
   window.addEventListener('resize', schedule);
   document.fonts.ready.then(schedule);
   document.fonts.addEventListener('loadingdone', schedule);
+  window.arrangeComposer = update;
   update();
 })();
