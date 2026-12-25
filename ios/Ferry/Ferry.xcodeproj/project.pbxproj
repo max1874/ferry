@@ -61,6 +61,7 @@
 				FerryFileLimit.swift,
 				FerryTheme.swift,
 				FileLimitFormat.swift,
+				Fold.swift,
 				ForegroundTransfer.swift,
 				LocalLock.swift,
 				PrivacyInfo.xcprivacy,

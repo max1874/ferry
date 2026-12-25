@@ -145,6 +145,17 @@ import XCTest
         XCTAssertEqual(value, link.absoluteString)
     }
 
+    func testSharedLinkRejectsNonWebSchemes() async throws {
+        let link = try XCTUnwrap(URL(string: "ftp://example.test/receipt"))
+        let provider = NSItemProvider(object: link as NSURL)
+        do {
+            _ = try await ShareRequest.load([provider], limit: 1)
+            XCTFail("Only HTTP(S) links can become messages")
+        } catch {
+            XCTAssertTrue(error is TransferIssue)
+        }
+    }
+
     func testBatchLimitsAndTextBoundaries() async throws {
         let item = try provider("receipt.pdf", .pdf, bytes: [1, 2])
         for providers in [[], Array(repeating: item, count: 17), [item]] {

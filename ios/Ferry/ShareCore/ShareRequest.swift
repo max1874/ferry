@@ -42,23 +42,35 @@ enum ShareRequest {
     }
 
     private static func readText(_ provider: NSItemProvider, link: Bool) async throws -> String {
-        let type = link ? UTType.url : UTType.plainText
         let job = ProviderLoad<String>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
-                provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { @Sendable item, error in
-                    job.complete(Result {
-                        try job.check()
-                        if let error { throw error }
-                        let value = (item as? String) ?? (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
-                        if !link, let value { return value }
-                        if link, let url = (item as? URL) ?? value.flatMap({ URL(string: $0) }),
-                           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil {
+                if link {
+                    // NSURL providers can serialize public.url as a property list.
+                    // Ask Foundation for a typed URL instead of treating the bytes as UTF-8.
+                    job.watch(provider.loadObject(ofClass: URL.self) { @Sendable url, error in
+                        job.complete(Result {
+                            try job.check()
+                            if let error { throw error }
+                            guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                                  let host = url.host, !host.isEmpty else {
+                                throw TransferIssue("This web link could not be read.")
+                            }
                             return url.absoluteString
-                        }
-                        throw TransferIssue("This text or web link could not be read.")
+                        })
                     })
+                } else {
+                    provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { @Sendable item, error in
+                        job.complete(Result {
+                            try job.check()
+                            if let error { throw error }
+                            guard let text = (item as? String) ?? (item as? Data).flatMap({ String(data: $0, encoding: .utf8) }) else {
+                                throw TransferIssue("This text could not be read.")
+                            }
+                            return text
+                        })
+                    }
                 }
             }
         } onCancel: { job.cancel() }
