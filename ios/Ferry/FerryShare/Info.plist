@@ -32,24 +32,17 @@
 		<key>NSExtensionAttributes</key>
 		<dict>
 			<key>NSExtensionActivationRule</key>
-			<dict>
-				<key>NSExtensionActivationDictionaryVersion</key>
-				<integer>2</integer>
-				<key>NSExtensionActivationSupportsAttachmentsWithMinCount</key>
-				<integer>1</integer>
-				<key>NSExtensionActivationSupportsAttachmentsWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsFileWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsImageWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
-				<integer>16</integer>
-				<key>NSExtensionActivationSupportsText</key>
-				<true/>
-				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
-				<integer>1</integer>
-			</dict>
+			<!-- A sender can offer the document type directly without a file URL.
+			     ShareRequest enforces the total limit across all extension items. -->
+			<string>
+				extensionItems.@count &gt; 0 AND
+				SUBQUERY(extensionItems, $item,
+					$item.attachments.@count &gt; 0 AND $item.attachments.@count &lt;= 16 AND
+					SUBQUERY($item.attachments, $attachment,
+						ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data"
+					).@count == $item.attachments.@count
+				).@count == extensionItems.@count
+			</string>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.share-services</string>
