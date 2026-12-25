@@ -97,20 +97,18 @@ class ActionMenuIconsTest {
                 Composer(composerState, model, onPickPhoto = { photos++ }, onPickFile = { files++ }, onCamera = { captures += it })
             }
         }
-        compose.onNodeWithText("+").performClick()
-        assertActionIcons("Photos", "Files")
-        compose.onNode(isPopup()).saveUiScreenshot("android-attachment-actions.png")
-        compose.onNodeWithText("Photos").performClick()
+        fun choose(label: String) {
+            compose.onNodeWithContentDescription("Add attachments").assertIsEnabled().performClick()
+            assertActionIcons("Message expiry", "Record video", "Take photo", "Files", "Photos")
+            if (label == "Photos") compose.onNode(isPopup()).saveUiScreenshot("android-attachment-actions.png")
+            compose.onNodeWithText(label).performClick()
+        }
+        choose("Photos")
         assertEquals(1, photos)
-        compose.onNodeWithText("+").performClick()
-        compose.onNodeWithText("Files").performClick()
+        choose("Files")
         assertEquals(1, files)
-
-        compose.onNodeWithContentDescription("Camera").assertIsEnabled().performClick()
-        assertActionIcons("Take photo", "Record video")
-        compose.onNodeWithText("Record video").performClick()
-        compose.onNodeWithContentDescription("Camera").assertIsEnabled().performClick()
-        compose.onNodeWithText("Take photo").performClick()
+        choose("Record video")
+        choose("Take photo")
         assertEquals(listOf(CameraKind.Video, CameraKind.Photo), captures)
     }
 

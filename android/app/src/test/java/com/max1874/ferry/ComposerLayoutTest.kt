@@ -67,7 +67,7 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Use the production composer and its real EditText, including the extra native camera button. */
+/** Use the production composer and its real EditText. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w1000dp-h1400dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -119,30 +119,22 @@ class ComposerLayoutTest {
         focusEditor(focused)
     }
 
-    @Test fun narrowPhonesGetAFullWidthLineAndWideWindowsKeepInlineInput() {
-        show(focused = false)
-        assertCollapsed()
+    @Test fun everyWidthAndTextSizeKeepsOneRowAroundTheSameEditor() {
+        show(fontScale = 2f, focused = false)
         val original = compose.runOnIdle { editor() }
-        focusEditor(true)
-        for (dp in listOf(320, 360)) {
+        for (focused in listOf(false, true)) for (dp in listOf(320, 360, 800)) {
             compose.runOnIdle { width.value = dp.dp }
-            assertStacked()
-        }
-        for (dp in listOf(600, 800)) {
-            compose.runOnIdle { width.value = dp.dp }
-            assertInline()
+            focusEditor(focused)
+            assertRow("Record voice message")
         }
         compose.runOnIdle {
+            assertEquals(2f, editor().resources.configuration.fontScale, .01f)
             editor().setText("A preserved draft\nwith another line")
             editor().setSelection(2, 7)
+            width.value = 360.dp
         }
         focusEditor(false)
-        assertInline()
-        compose.runOnIdle { assertEquals("Wide editors keep their existing line limit", 5, editor().maxLines) }
-        compose.runOnIdle { width.value = 360.dp }
-        assertStacked()
-        focusEditor(true)
-        assertStacked()
+        assertRow("Send")
         compose.runOnIdle {
             assertSame(original, editor())
             assertEquals("A preserved draft\nwith another line", editor().text.toString())
@@ -151,44 +143,6 @@ class ComposerLayoutTest {
             assertEquals(7, editor().selectionEnd)
             assertEquals(5, editor().maxLines)
         }
-        if (uiScreenshotDirectory() != null) {
-            compose.runOnIdle {
-                state.value = state.value.copy(
-                    currentDevice = FerryDevice("pixel", "Pixel", DeviceKind.ANDROID, "2026-12-06T13:17:00Z"),
-                    phase = ConnectionPhase.CONNECTED,
-                    sessionInfoLoaded = true,
-                )
-                model.updateDraft("A clear line for your message.\nButtons stay below when space is limited.")
-                width.value = 360.dp
-            }
-            assertStacked()
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-360.png")
-            compose.runOnIdle { width.value = 800.dp }
-            assertInline()
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-800.png")
-        }
-    }
-
-    @Test fun fontScalingUsesNativeEditorMetricsRatherThanScreenWidthAlone() {
-        show(fontScale = 1.5f)
-        compose.runOnIdle {
-            assertEquals(1.5f, editor().resources.configuration.fontScale, .01f)
-            width.value = 360.dp
-        }
-        assertStacked()
-        compose.runOnIdle { width.value = 800.dp }
-        assertInline()
-    }
-
-    @Test fun doubleSizeTextMovesAboveControlsBeforeItGetsSqueezed() {
-        show(fontScale = 2f)
-        compose.runOnIdle {
-            assertEquals(2f, editor().resources.configuration.fontScale, .01f)
-            width.value = 600.dp
-        }
-        assertStacked()
-        compose.runOnIdle { width.value = 800.dp }
-        assertInline()
     }
 
     @Test fun wrappingKeepsTheDraftSelectionFocusAndImeComposition() {
@@ -204,7 +158,7 @@ class ComposerLayoutTest {
         }
         for (dp in listOf(360, 800, 320)) {
             compose.runOnIdle { width.value = dp.dp }
-            if (dp < 600) assertStacked() else assertInline()
+            assertRow("Send")
             compose.runOnIdle {
                 val current = editor()
                 assertSame("Resizing must not replace the native editor", original, current)
@@ -250,78 +204,41 @@ class ComposerLayoutTest {
         }
     }
 
-    @Test fun optionalExpiryUsesItsRealWidthAndControlsCanWrapBelowTheEditor() {
-        width.value = 500.dp
-        state.value = state.value.copy(display = DisplayOptions(expiringMessages = false))
+    @Test fun expiryLivesInTheAddMenuAndIsAnnouncedOnItsButton() {
+        connect()
+        show(focused = false, liveState = true)
+        val add = compose.onNodeWithContentDescription("Add attachments")
+        add.performClick()
+        compose.onNodeWithText("Message expiry").assertIsDisplayed().performClick()
+        compose.onNodeWithText("1 hour").performClick()
+        compose.runOnIdle { assertEquals(3_600L, model.state.value.expiryChoice) }
+        assertEquals("Message expiry: 1 hour", add.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertRow("Record voice message")
+    }
+
+    @Test fun aReplyKeepsExpiryAvailableWithoutFiles() {
+        val message = FerryMessage.Text("original", 1, "Browser", DeviceKind.BROWSER,
+            "2026-12-06T12:00:00Z", "A message to quote")
+        state.value = state.value.copy(reply = PendingReply(message.id, message, false, "default"))
+        show(focused = false)
+        compose.onNodeWithContentDescription("Add attachments").assertIsEnabled().performClick()
+        for (label in listOf("Photos", "Files")) compose.onNodeWithText(label).assertIsNotEnabled()
+        compose.onNodeWithText("Message expiry").assertIsEnabled()
+    }
+
+    @Test fun onlyANonblankDraftReplacesTheMicrophoneWithoutMovingTheEditor() {
         show()
-        assertInline()
         val original = compose.runOnIdle { editor() }
-        compose.runOnIdle {
-            state.value = state.value.copy(display = DisplayOptions(), expiryOverride = 86_400)
+        val bounds = compose.runOnIdle { editorBounds() }
+        for (draft in listOf("", "A draft", "   ", "Another")) {
+            compose.runOnIdle { editor().setText(draft) }
+            assertRow(if (draft.isBlank()) "Record voice message" else "Send")
+            compose.runOnIdle {
+                assertSame(original, editor())
+                assertEquals(bounds, editorBounds())
+                assertEquals(draft, model.state.value.draft)
+            }
         }
-        assertStacked()
-        compose.runOnIdle {
-            assertSame(original, editor())
-            width.value = 240.dp
-        }
-        assertStacked()
-        val add = action("Add attachments")
-        val camera = action("Camera")
-        assertTrue("Button groups must wrap instead of overlapping in a very narrow window", add.bottom <= camera.top)
-        assertEquals(48f, camera.width, 1f)
-        assertEquals(48f, action("Record voice message").width, 1f)
-        assertEquals(48f, action("Send").width, 1f)
-    }
-
-    @Test fun hidingSendReturnsItsWholeWidthToTheCollapsedEditor() {
-        show(focused = false)
-        assertCollapsed()
-        val send = compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
-        assertFalse("An unplaced control is excluded from Android accessibility and focus traversal",
-            send.fetchSemanticsNode().layoutInfo.isPlaced)
-        val original = compose.runOnIdle { editor() }
-        val reclaimed = compose.runOnIdle { editorBounds().width }
-        compose.runOnIdle { state.value = state.value.copy(files = listOf(queued("notes.txt", "text/plain"))) }
-        compose.onNodeWithContentDescription("Send queued files").assertIsDisplayed()
-        assertCollapsed()
-        val occupied = compose.runOnIdle { editorBounds().width }
-        assertEquals("The editor gains the actual Send width, without an empty slot",
-            action("Send queued files").width, reclaimed - occupied, 1f)
-        compose.runOnIdle { state.value = state.value.copy(files = emptyList()) }
-        assertCollapsed()
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
-        compose.runOnIdle {
-            assertSame(original, editor())
-            assertEquals(reclaimed, editorBounds().width, 1f)
-        }
-    }
-
-    @Test fun releasedWidthDoesNotReclassifyTheCompactBarAsWide() {
-        width.value = 800.dp
-        show(focused = false)
-        val boundary = compose.runOnIdle {
-            val field = editor()
-            val density = field.resources.displayMetrics.density
-            val minimum = maxOf(200 * density, 12 * field.textSize) + field.totalPaddingLeft + field.totalPaddingRight
-            (width.value.value * density - field.width + minimum) / density
-        }
-        compose.runOnIdle { width.value = (boundary - 1).dp }
-        assertCollapsed()
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
-        compose.runOnIdle {
-            val field = editor()
-            assertTrue("The reclaimed width would fool a decision based only on visible controls",
-                field.width - field.totalPaddingLeft - field.totalPaddingRight >=
-                    maxOf(200 * field.resources.displayMetrics.density, 12 * field.textSize))
-        }
-        focusEditor(true)
-        assertStacked()
-        focusEditor(false)
-        assertCollapsed()
-        compose.runOnIdle { width.value = (boundary + 1).dp }
-        assertInline()
-        compose.onNodeWithContentDescription("Send").assertIsDisplayed()
-        compose.runOnIdle { assertEquals("Send to other devices", editor().hint.toString()) }
     }
 
     @Test fun pendingAttachmentsAndPreparationKeepSendAvailableWithoutEditing() {
@@ -337,17 +254,16 @@ class ComposerLayoutTest {
         )
         for (attachment in attachments) {
             compose.runOnIdle { state.value = state.value.copy(files = listOf(attachment)) }
-            compose.onNodeWithContentDescription("Send queued files").assertIsDisplayed()
-            assertCollapsed()
+            assertRow("Send queued files")
             compose.runOnIdle { state.value = state.value.copy(files = emptyList()) }
-            compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+            assertRow("Record voice message")
         }
         compose.runOnIdle { state.value = state.value.copy(pendingCamera = PendingCamera("capture")) }
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(pendingCamera = PendingCamera("capture", preparing = true)) }
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(pendingCamera = null) }
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(preparingFile = true) }
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().assertIsNotEnabled()
         compose.runOnIdle {
@@ -360,36 +276,26 @@ class ComposerLayoutTest {
                 files = listOf(queued("notes.txt", "text/plain").copy(error = "Upload interrupted")))
         }
         compose.onNodeWithContentDescription("Retry queued files").assertIsDisplayed()
-        assertEquals(56f, action("Retry queued files").width, 1f)
         val retry = action("Retry queued files")
         val composer = compose.onNodeWithTag("composer-review").fetchSemanticsNode().boundsInRoot
-        assertTrue("The taller retry target stays inside the composer", retry.top >= composer.top && retry.bottom <= composer.bottom)
+        assertTrue("The wider retry target stays inside the composer", retry.right <= composer.right && retry.bottom <= composer.bottom)
         compose.runOnIdle { state.value = state.value.copy(files = emptyList()) }
-        assertCollapsed()
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+        assertRow("Record voice message")
     }
 
-    @Test fun collapsedHintIsShortAndExpandedOrWideHintsKeepTheirContext() {
+    @Test fun theHintNamesOnlyAnUnusualDestination() {
         show(focused = false)
         val message = FerryMessage.Text("original", 1, "Browser", DeviceKind.BROWSER,
             "2026-12-06T12:00:00Z", "A message to quote")
         val contexts = listOf(
-            state.value to "Send to other devices",
+            state.value to "Message",
             state.value.copy(reply = PendingReply(message.id, message, false, "default")) to "Write your reply",
             state.value.copy(timeline = TimelineInfo("agent", "Agent", protected = true)) to "Message the AI connector",
             state.value.copy(timeline = TimelineInfo("agent", "Agent", protected = true),
                 agent = AgentPanel(media = AgentMedia(total = 1, batch = null, revision = "current"))) to "Optional caption",
         )
         for ((context, hint) in contexts) {
-            compose.runOnIdle { state.value = context; width.value = 360.dp }
-            focusEditor(false)
-            assertCollapsed()
-            compose.runOnIdle { assertEquals("Message", editor().hint.toString()) }
-            focusEditor(true)
-            compose.runOnIdle { assertEquals(hint, editor().hint.toString()) }
-            compose.runOnIdle { width.value = 800.dp }
-            focusEditor(false)
-            assertInline()
+            compose.runOnIdle { state.value = context }
             compose.runOnIdle { assertEquals(hint, editor().hint.toString()) }
         }
     }
@@ -398,18 +304,15 @@ class ComposerLayoutTest {
         connect()
         model.updateDraft("A deliberate message")
         show(focused = false, liveState = true)
-        assertStacked()
         compose.onNodeWithContentDescription("Send").assertIsDisplayed()
         focusEditor(true)
         val send = compose.onNodeWithContentDescription("Send").assertIsEnabled()
         val position = action("Send")
         send.performTouchInput { down(center) }
         focusEditor(false)
-        assertStacked()
         assertEquals(position, action("Send"))
         send.performTouchInput { cancel() }
         compose.runOnIdle { scope.runCurrent() }
-        assertStacked()
         compose.runOnIdle {
             assertTrue(service.sentTexts.isEmpty())
             assertEquals("A deliberate message", model.state.value.draft)
@@ -417,7 +320,6 @@ class ComposerLayoutTest {
         focusEditor(true)
         send.performTouchInput { down(center) }
         focusEditor(false)
-        assertStacked()
         send.performTouchInput { up() }
         compose.runOnIdle { scope.runCurrent() }
         compose.waitForIdle()
@@ -426,43 +328,14 @@ class ComposerLayoutTest {
             assertEquals("", model.state.value.draft)
             assertFalse(model.state.value.isSending)
         }
-        assertCollapsed()
     }
 
-    @Test fun blankDraftsFoldOnlyWithoutFocusAndNonblankDraftsStayExpanded() {
-        show(focused = false)
-        val original = compose.runOnIdle { editor() }
-        val drafts = listOf("", " ", " \t\n\r\u00a0\u2003", "A draft", " \nA draft\nwith another line \t")
-        for (isDark in listOf(false, true)) {
-            compose.runOnIdle { dark.value = isDark }
-            for (draft in drafts) {
-                focusEditor(true)
-                compose.runOnIdle { editor().setText(draft); editor().setSelection(0, draft.length) }
-                assertStacked()
-                focusEditor(false)
-                if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
-                compose.runOnIdle {
-                    assertSame(original, editor())
-                    assertFalse(editor().hasFocus())
-                    assertEquals(draft, editor().text.toString())
-                    assertEquals(draft, model.state.value.draft)
-                    assertEquals(0, editor().selectionStart)
-                    assertEquals(draft.length, editor().selectionEnd)
-                }
-            }
-        }
-        compose.runOnIdle { model.updateDraft(" \n\t") }
-        assertCollapsed()
-        compose.runOnIdle { assertSame(original, editor()); assertEquals(" \n\t", editor().text.toString()) }
-    }
-
-    @Test fun backDismissesActualFocusAndOnlyBlankDraftsFold() {
+    @Test fun backDismissesActualFocusAndKeepsTheDraft() {
         show()
         val original = compose.runOnIdle { editor() }
         for (draft in listOf("", " \n\t", "A preserved draft\nwith another line")) {
             focusEditor(true)
             compose.runOnIdle { editor().setText(draft); editor().setSelection(0, draft.length) }
-            assertStacked()
             compose.runOnIdle { back.onBackPressed() }
             compose.waitForIdle()
             compose.runOnIdle {
@@ -473,13 +346,11 @@ class ComposerLayoutTest {
                 assertEquals(0, editor().selectionStart)
                 assertEquals(draft.length, editor().selectionEnd)
             }
-            if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
         }
     }
 
     @Test fun hidingTheImeReleasesFocusButAnInitiallyHiddenKeyboardDoesNot() {
         show()
-        assertStacked()
         compose.runOnIdle { assertTrue("Hardware keyboard focus must survive a hidden IME", editor().hasFocus()) }
         for (draft in listOf(" \t\n", "A preserved draft")) {
             focusEditor(true)
@@ -491,7 +362,6 @@ class ComposerLayoutTest {
                 assertFalse("IME dismissal must clear native focus, not just hide the keyboard", editor().hasFocus())
                 assertEquals(draft, model.state.value.draft)
             }
-            if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
         }
         focusEditor(true)
         dispatchIme(visible = false)
@@ -534,7 +404,6 @@ class ComposerLayoutTest {
         for (draft in listOf("", " \t\n", "A preserved draft\nwith another line")) {
             focusEditor(true)
             compose.runOnIdle { editor().setText(draft); editor().setSelection(0, draft.length) }
-            assertStacked()
             // The real empty/populated timeline's gutter, outside message controls and the composer.
             compose.onNodeWithTag("composer-review").performTouchInput { click(Offset(2f, 140f)) }
             compose.waitForIdle()
@@ -546,7 +415,6 @@ class ComposerLayoutTest {
                 assertEquals(0, editor().selectionStart)
                 assertEquals(draft.length, editor().selectionEnd)
             }
-            if (draft.trim().isEmpty()) assertCollapsed() else assertStacked()
         }
     }
 
@@ -560,7 +428,7 @@ class ComposerLayoutTest {
         compose.waitForIdle()
     }
 
-    @Test fun emptyComposerKeepsControlsDuringKeyboardTraversalUntilBackLeavesThem() {
+    @Test fun keyboardTraversalReachesTheMicrophoneAndBackLeavesTheControls() {
         connect()
         show(liveState = true)
         compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
@@ -569,8 +437,7 @@ class ComposerLayoutTest {
         val trace = JSONArray()
         for (step in 1..6) {
             compose.onRoot().performKeyInput { pressKey(Key.Tab) }
-            assertStacked()
-            val next = listOf("Camera", "Record voice message").firstOrNull { label ->
+            val next = listOf("Record voice message").firstOrNull { label ->
                 compose.onNodeWithContentDescription(label).fetchSemanticsNode().config
                     .getOrElse(SemanticsProperties.Focused) { false }
             }
@@ -583,11 +450,10 @@ class ComposerLayoutTest {
             if (next != null) visited += next
             if (next == "Record voice message") break
         }
-        assertEquals("Both trailing actions remain reachable with an empty draft: $trace",
-            listOf("Camera", "Record voice message"), visited)
+        assertEquals("The microphone remains reachable with an empty draft: $trace", listOf("Record voice message"), visited)
         fun recordFocus(stage: String): JSONObject {
             val controls = JSONObject()
-            for (label in listOf("Add attachments", "Camera", "Record voice message", "Send")) {
+            for (label in listOf("Add attachments", "Record voice message")) {
                 controls.put(label, compose.onNodeWithContentDescription(label).fetchSemanticsNode().config
                     .getOrElse(SemanticsProperties.Focused) { false })
             }
@@ -605,11 +471,10 @@ class ComposerLayoutTest {
         compose.waitForIdle()
         trace.put(recordFocus("after_back"))
         compose.runOnIdle { assertFalse("Back must leave the native editor unfocused: $trace", editor().hasFocus()) }
-        assertCollapsed()
-        compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
         uiScreenshotDirectory()?.let {
             File(it, "android-composer-empty-keyboard.json").writeText(JSONObject().put("steps", trace)
-                .put("editor_focused_after_back", false).put("collapsed_after_back", true).toString(2))
+                .put("editor_focused_after_back", false).toString(2))
         }
     }
 
@@ -630,8 +495,7 @@ class ComposerLayoutTest {
         val trace = JSONArray()
         for (step in 1..6) {
             compose.onRoot().performKeyInput { pressKey(Key.Tab) }
-            assertStacked()
-            val next = listOf("Camera", "Record voice message", "Send").firstOrNull { label ->
+            val next = listOf("Send").firstOrNull { label ->
                 compose.onNodeWithContentDescription(label).fetchSemanticsNode().config
                     .getOrElse(SemanticsProperties.Focused) { false }
             }
@@ -645,8 +509,7 @@ class ComposerLayoutTest {
             if (next != null) visited += next
             if (next == "Send") break
         }
-        assertEquals("Tab must reach each trailing action without folding away Send: $trace",
-            listOf("Camera", "Record voice message", "Send"), visited)
+        assertEquals("Tab must reach Send: $trace", listOf("Send"), visited)
         assertTrue("The native editor releases focus during traversal: $trace", nativeFocus.none { it })
         compose.onNodeWithContentDescription("Send").assertIsFocused().assertIsDisplayed()
         compose.onRoot().performKeyInput { pressKey(Key.Enter) }
@@ -663,61 +526,24 @@ class ComposerLayoutTest {
         }
     }
 
-    @Test fun compactExpandedQueuedAndWideStatesUseBothProductionThemes() {
+    @Test fun restingDraftQueuedAndExpiringStatesUseBothProductionThemes() {
         state.value = state.value.copy(
             currentDevice = FerryDevice("pixel", "Pixel", DeviceKind.ANDROID, "2026-12-12T12:00:00Z"),
             phase = ConnectionPhase.CONNECTED, sessionInfoLoaded = true,
         )
         show(focused = false)
-        val measurements = JSONArray()
+        val resting = state.value
         for (isDark in listOf(false, true)) {
             val mode = if (isDark) "dark" else "light"
-            compose.runOnIdle {
-                dark.value = isDark
-                width.value = 360.dp
-                state.value = state.value.copy(files = emptyList())
-                model.updateDraft("")
+            fun capture(name: String, action: String, draft: String = "", shown: FerryUiState = resting) {
+                compose.runOnIdle { dark.value = isDark; state.value = shown; model.updateDraft(draft) }
+                assertRow(action)
+                compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-$name-$mode.png")
             }
-            focusEditor(false)
-            assertCollapsed()
-            compose.onNodeWithContentDescription("Send").assertIsNotDisplayed()
-            val compactWidth = compose.runOnIdle { editorBounds().width }
-            val compactMetrics = compose.runOnIdle {
-                JSONObject().put("font_size_px", editor().textSize).put("font_scale", editor().resources.configuration.fontScale)
-                    .put("min_lines", editor().minLines).put("max_lines", editor().maxLines)
-                    .put("text", editor().text.toString()).put("focused", editor().hasFocus())
-            }
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-compact-$mode.png")
-            compose.runOnIdle { model.updateDraft("A preserved draft\nwith another line") }
-            assertStacked()
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-unfocused-draft-$mode.png")
-            focusEditor(true)
-            assertStacked()
-            compose.onNodeWithContentDescription("Send").assertIsDisplayed().assertIsEnabled()
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-expanded-$mode.png")
-            compose.runOnIdle {
-                model.updateDraft("")
-                state.value = state.value.copy(files = listOf(queued("Harbour notes.txt", "text/plain")))
-            }
-            focusEditor(false)
-            assertCollapsed()
-            compose.onNodeWithContentDescription("Send queued files").assertIsDisplayed().assertIsEnabled()
-            val queuedWidth = compose.runOnIdle { editorBounds().width }
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-attachment-$mode.png")
-            assertEquals(48f, compactWidth - queuedWidth, 1f)
-            measurements.put(JSONObject().put("theme", mode).put("viewport_dp", 360)
-                .put("compact_editor_px", compactWidth).put("attachment_editor_px", queuedWidth)
-                .put("reclaimed_px", compactWidth - queuedWidth).put("compact", compactMetrics))
-            compose.runOnIdle {
-                width.value = 800.dp
-                state.value = state.value.copy(files = emptyList())
-                model.updateDraft("A wider window keeps Send available.")
-            }
-            assertInline()
-            compose.onNodeWithContentDescription("Send").assertIsDisplayed().assertIsEnabled()
-            compose.onNodeWithTag("composer-review").saveUiScreenshot("android-composer-wide-$mode.png")
+            capture("resting", "Record voice message")
+            capture("draft", "Send", draft = "A preserved draft\nwith another line", shown = resting.copy(expiryOverride = 3_600))
+            capture("attachment", "Send queued files", shown = resting.copy(files = listOf(queued("Harbour notes.txt", "text/plain"))))
         }
-        uiScreenshotDirectory()?.let { File(it, "android-composer-measurements.json").writeText(measurements.toString(2)) }
     }
 
     private fun queued(name: String, type: String, bytes: ByteArray? = null) =
@@ -737,30 +563,18 @@ class ComposerLayoutTest {
         assertTrue(model.state.value.sessionInfoLoaded)
     }
 
-    private fun assertStacked() {
+    /** "+" · the editor · its one action, all standing on the same line. */
+    private fun assertRow(action: String) {
         compose.waitForIdle()
         val input = compose.runOnIdle { editorBounds() }
-        val actions = listOf("Add attachments", "Camera", "Record voice message", "Send").map(::action)
-        assertTrue("The text line must be above every button: $input / $actions",
-            actions.all { input.bottom <= it.top })
-        assertEquals("The text line must use the full inside width", width.value.value - 36f, input.width, 1f)
-    }
-
-    private fun assertInline(enforceWritingWidth: Boolean = true) {
-        compose.waitForIdle()
-        val input = compose.runOnIdle { editorBounds() }
-        val camera = action("Camera")
         val add = action("Add attachments")
-        assertTrue("Wide layouts may put text between the button groups", input.left >= add.right && input.right <= camera.left)
-        assertTrue("Inline text must share the buttons' vertical band", input.bottom > camera.top && input.top < camera.bottom)
-        compose.runOnIdle {
-            val field = editor()
-            val usable = field.width - field.totalPaddingLeft - field.totalPaddingRight
-            val minimum = maxOf(200 * field.resources.displayMetrics.density, 12 * field.textSize)
-            if (enforceWritingWidth) assertTrue("Inline typing must retain at least 200dp or 12em of usable space ($usable < $minimum)",
-                usable >= minimum)
-            else assertTrue("The collapsed editor must keep a 48dp touch target",
-                field.width >= 48 * field.resources.displayMetrics.density)
+        val trailing = action(action)
+        val order = "$add / $input / $trailing"
+        assertTrue("Nothing may cover the editor: $order", add.right <= input.left && input.right <= trailing.left + 1)
+        assertTrue("The controls stay at the last line: $order", add.bottom >= input.bottom - 1 && trailing.bottom >= input.bottom - 1)
+        assertTrue("Every target is at least 48dp: $order", listOf(add, trailing).all { it.width >= 47 && it.height >= 47 } && input.height >= 47)
+        for (other in listOf("Record voice message", "Send", "Send queued files") - action) {
+            compose.onNodeWithContentDescription(other).assertDoesNotExist()
         }
     }
 
@@ -774,20 +588,6 @@ class ComposerLayoutTest {
             }
         }
         compose.waitForIdle()
-    }
-
-    private fun assertCollapsed() {
-        assertInline(enforceWritingWidth = false)
-        compose.runOnIdle {
-            val field = editor()
-            assertFalse(field.hasFocus())
-            assertEquals(1, field.maxLines)
-            assertEquals("Message", field.hint.toString())
-            val font = field.paint.fontMetricsInt
-            val textHeight = field.height - field.compoundPaddingTop - field.compoundPaddingBottom
-            assertTrue("The rendered hint and draft must fit within one native text row",
-                textHeight <= font.bottom - font.top)
-        }
     }
 
     private fun action(label: String) = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot

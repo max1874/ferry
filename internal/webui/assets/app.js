@@ -22,6 +22,7 @@ const attachmentPicker = document.querySelector("#attachment-picker");
 const attachButton = document.querySelector("#attach");
 const attachmentMenu = document.querySelector("#attachment-menu");
 const choosePhotosButton = document.querySelector("#choose-photos");
+const chooseExpiryButton = document.querySelector("#choose-expiry");
 const chooseFilesButton = document.querySelector("#choose-files");
 const sendButton = document.querySelector("#send");
 const attachmentQueue = document.querySelector("#attachment-queue");
@@ -778,7 +779,7 @@ function pastedImage(event) {
 function setAttachmentMenuOpen(open) {
   attachmentMenu.hidden = !open;
   attachButton.setAttribute("aria-expanded", String(open));
-  if (open) choosePhotosButton.focus();
+  if (open) (choosePhotosButton.disabled ? chooseExpiryButton : choosePhotosButton).focus();
 }
 
 // The toggle changes only the layout: the view, draft and selection stay as
@@ -1192,6 +1193,7 @@ function updateComposer() {
   const count = attachmentQueue.childElementCount;
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
+  composer.classList.toggle("offers-send", count > 0 || !!textInput.value.trim());
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
   const typing = document.activeElement === textInput;
   textInput.disabled = (count > 0 && localAI.ordinary) || voice.busy;
@@ -1201,7 +1203,10 @@ function updateComposer() {
   updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
   expiryComposer.sync(selectingMessages || !localAI.ordinary);
   syncFilterDisabled();
-  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked);
+  // A reply takes no files, but on a narrow composer "+" also sets its expiry.
+  choosePhotosButton.disabled = chooseFilesButton.disabled = interactions.attachmentsLocked;
+  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked &&
+    (chooseExpiryButton.hidden || !composer.classList.contains('is-compact')));
   for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
   interactions.sync(); agentProgress.sync();
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
@@ -1210,13 +1215,9 @@ function updateComposer() {
 
 function resizeComposer(preserveEndZone = false) {
   textInput.style.height = "auto";
-  // The folded narrow composer uses the textarea's existing single row.
-  // Focus restores the same editor and its normal content-driven height.
-  if (!composer.classList.contains('is-collapsed')) {
-    textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
-  }
-  // Opening the resting narrow row must not turn the existing end zone into
-  // an older reading position solely by adding composer clearance.
+  textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
+  // Rearranging the composer must not turn the existing end zone into an older
+  // reading position solely by changing its clearance.
   if (preserveEndZone === true) updateComposerClearance(true);
 }
 
@@ -3550,6 +3551,10 @@ chooseFilesButton.addEventListener("click", () => {
   setAttachmentMenuOpen(false);
   attachButton.focus();
   fileInput.click();
+});
+chooseExpiryButton.addEventListener("click", () => {
+  setAttachmentMenuOpen(false);
+  expiryComposer.open();
 });
 for (const picker of [photoInput, fileInput]) {
   picker.addEventListener("change", () => {

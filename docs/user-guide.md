@@ -69,7 +69,7 @@ Reply to a message or displayed file group from its menu, review the quote above
 
 ### Send a message that expires
 
-Choose a duration with the composer timer before sending. A timeline's **Auto-cleanup** is separate: enabling it or shortening its interval previews the affected message count and asks for confirmation. Both can remove favorites too. Hiding their controls locally does not stop a policy already set on the server.
+Choose a duration with the composer timer before sending; on a phone, open **+** and choose **Message expiry**. A timeline's **Auto-cleanup** is separate: enabling it or shortening its interval previews the affected message count and asks for confirmation. Both can remove favorites too. Hiding their controls locally does not stop a policy already set on the server.
 
 ### Tag messages and file groups
 

@@ -159,7 +159,10 @@ function createExpiryComposer({canChoose}) {
   const key = 'ferry.web.v1.default-expiry'; // Stored like the other display preferences.
   const $ = id => document.getElementById(id);
   const picker = $('expiry-picker'), button = $('expiry-button'), value = $('expiry-value'), note = $('expiry-note');
-  const menu = createMenuButton(button, $('expiry-menu'));
+  // On a narrow composer the timer lives in the "+" menu, and "+" takes the focus back.
+  const attach = $('attach'), chooser = $('choose-expiry');
+  const trigger = () => getComputedStyle(button).visibility === 'hidden' ? attach : button;
+  const menu = createMenuButton(button, $('expiry-menu'), trigger);
   const presets = Array.from($('expiry-menu').querySelectorAll('[data-seconds]')), customItem = $('expiry-custom');
   const customDialog = $('expiry-custom-dialog'), defaultDialog = $('expiry-default-dialog');
   const defaultStatus = $('expiry-default-status');
@@ -179,6 +182,8 @@ function createExpiryComposer({canChoose}) {
     const seconds = choice();
     button.classList.toggle('is-set', seconds > 0);
     value.textContent = seconds ? FerryDurations.compact(seconds) : '';
+    $('choose-expiry-value').textContent = seconds ? FerryDurations.label(seconds) : 'Off';
+    attach.setAttribute('aria-description', seconds ? `Message expiry: ${FerryDurations.label(seconds)}` : '');
     button.title = seconds ? `Message expiry: ${FerryDurations.label(seconds)}` : 'Message expiry';
     for (const item of presets) item.setAttribute('aria-checked', String(Number(item.dataset.seconds) === seconds));
     customItem.setAttribute('aria-checked', String(seconds > 0 && !FerryDurations.presets.includes(seconds)));
@@ -190,7 +195,7 @@ function createExpiryComposer({canChoose}) {
   }
   function closeDialog(dialog) {
     if (dialog.open) dialog.close();
-    if (!picker.closest('[hidden]') && !button.disabled) button.focus({preventScroll: true});
+    if (!picker.closest('[hidden]') && !button.disabled) trigger().focus({preventScroll: true});
   }
   for (const item of presets) item.addEventListener('click', () => choose(Number(item.dataset.seconds)));
 
@@ -237,6 +242,7 @@ function createExpiryComposer({canChoose}) {
   render();
 
   return {
+    open() { menu.open(); },
     get seconds() { return enabled() ? choice() : 0; },
     // Only a confirmed send of the text, or of the whole file queue, returns to the default.
     sent() { override = null; render(); },
@@ -248,7 +254,7 @@ function createExpiryComposer({canChoose}) {
     // Hidden in the managed Agent timeline, in selection mode and when Settings turns it off.
     sync(hidden) {
       hidden ||= !enabled();
-      picker.hidden = hidden;
+      picker.hidden = chooser.hidden = hidden;
       if (hidden) for (const dialog of [customDialog, defaultDialog]) if (dialog.open) dialog.close();
       menu.sync();
     },

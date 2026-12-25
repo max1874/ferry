@@ -45,8 +45,6 @@ struct TimelineView: View {
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var composerFocused = false
-    @FocusState private var composerTrailingFocus: ComposerTrailingFocus?
-    @ScaledMetric(relativeTo: .body) private var composerBodySize: CGFloat = 17
     @State private var awayFromNewest = false
     @State private var readerScrolling = false
     @State private var scrollAnimating = false
@@ -92,11 +90,18 @@ struct TimelineView: View {
     @State private var expirySheet: ExpirySheet?
 
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
-    /// Every intake eventually joins files; asynchronous copies and finalized captures exist first.
-    private var composerHasAttachments: Bool {
-        !model.files.isEmpty || model.preparingFiles || model.agent.media != nil
-            || model.camera.phase == .preparing || model.voice.phase == .finishing
+    /// The field's one action: the microphone, or Send once there is something to send. Every intake
+    /// eventually joins files; asynchronous copies and finalized captures exist first.
+    private var composerOffersSend: Bool {
+        switch model.voice.phase {
+        case .requesting, .authorized, .recording: false
+        case .finishing: true
+        case .idle:
+            !model.draft.allSatisfy(\.isWhitespace) || !model.files.isEmpty || model.preparingFiles
+                || model.agent.media != nil || model.camera.phase == .preparing
+        }
     }
+    private var offersExpiry: Bool { prefs.expiringMessages && !model.plainFeed }
     private var composerUncovered: Bool {
         path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && !showingMenu && !showingExport
             && galleryID == nil && editingMessage == nil && selectingText == nil && model.recallSelection == nil
@@ -108,10 +113,7 @@ struct TimelineView: View {
         })
     }
 
-    private func dismissComposer() {
-        composerFocused = false
-        composerTrailingFocus = nil
-    }
+    private func dismissComposer() { composerFocused = false }
 
     private func handlePaste(_ paste: LongTextPaste) {
         if prefs.askBeforeQueue {
@@ -733,59 +735,64 @@ struct TimelineView: View {
             if model.timeline.protected { AgentBar(model: model) }
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
-            GlassEffectContainer(spacing: 10) {
-                AdaptiveComposer(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
-                                 + 2 * MessageInput.horizontalInset, isFocused: composerFocused,
-                                 draft: model.draft, hasAttachments: composerHasAttachments,
-                                 trailingFocus: $composerTrailingFocus) {
-                    HStack(alignment: .bottom, spacing: 10) {
-                        attachMenu
-                        if prefs.expiringMessages && !model.plainFeed {
-                            ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
-                        }
-                    }
-                } editor: { collapsed in
+            HStack(alignment: .bottom, spacing: 10) {
+                attachMenu
+                HStack(alignment: .bottom, spacing: 0) {
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                                 isCollapsed: collapsed, onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
                                  onPasteImageProvider: { model.pasteImageProvider($0) })
-                } microphone: {
-                    microphoneButton
-                } send: {
-                    Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
-                        .labelStyle(.iconOnly).ferryProminentAction().controlSize(.large)
-                        .disabled(!model.canSend).accessibilityIdentifier("send-message")
+                    // Both actions take the same room, so swapping them never rewraps the text.
+                    if composerOffersSend { sendButton } else { microphoneButton }
                 }
-                .ferryComposer(focused: composerFocused)
+                // Not `.interactive()`: the attachment menu opens over this surface, and interactive glass
+                // swallowed the first tap on the menu item above it (+ then Photos needed several taps).
+                .glassEffect(.regular, in: .rect(cornerRadius: 22))
             }
         }
         .frame(maxWidth: 760)
-        .padding(.horizontal, 12).padding(.bottom, 6)
+        .padding(.horizontal, 16).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
         .clearOfFold(.leading)
     }
 
-    /// Photos and Files, each into the same queue. Only Send publishes them.
+    /// Photos, files and captures, each into the same queue that only Send publishes, and the next send's expiry.
     private var attachMenu: some View {
         Menu {
-            Button("Photos", systemImage: "photo.on.rectangle") {
-                dismissComposer()
-                pickingPhotos = true
+            Group {
+                Button("Photos", systemImage: "photo.on.rectangle") {
+                    dismissComposer()
+                    pickingPhotos = true
+                }
+                Button("Files", systemImage: "doc") { importingFile = true }
+                Section {
+                    Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
+                    Button("Record Video", systemImage: "video") { openCamera(.video) }
+                }
+                .disabled(!composerUncovered || !model.isActive || model.timelineBefore == nil)
             }
-            Button("Files", systemImage: "doc") { importingFile = true }
-            // Capture choices share the attachment menu; all of them prepare the same outgoing queue.
-            Section {
-                Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
-                Button("Record Video", systemImage: "video") { openCamera(.video) }
-            }
-            .disabled(!composerUncovered || !model.isActive || model.timelineBefore == nil)
+            .disabled(!model.canAddFiles)
+            if offersExpiry { Section { ComposerExpiryMenu(model: model, sheet: $expirySheet) } }
         } label: {
-            Label("Attach file", systemImage: "plus").labelStyle(.iconOnly)
+            Image(systemName: "plus").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).contentShape(.circle)
         }
-        .buttonStyle(.glass).controlSize(.large)
-        .disabled(!model.canAddFiles)
-        .accessibilityLabel("Attach file").accessibilityHint("Add photos, videos or files, or take a photo or video. Only Send shares them.")
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .overlay(alignment: .bottomTrailing) {
+            if offersExpiry, let seconds = model.expiryChoice { ComposerExpiryBadge(seconds: seconds).offset(x: 5, y: 3) }
+        }
+        // A reply takes no files, but it can still expire.
+        .disabled(!model.canAddFiles && (!offersExpiry || model.isSending))
+        .accessibilityLabel("Attach file")
+        .accessibilityValue(Text(verbatim: offersExpiry ? model.expiryChoice.map { "Message expiry: " + MessageExpiry.label($0) } ?? "" : ""))
+        .accessibilityHint("Add photos, videos or files, take a photo or video, or set when the message expires. Only Send shares them.")
         .accessibilityIdentifier("attach-file")
+    }
+
+    private var sendButton: some View {
+        Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
+            .labelStyle(.iconOnly).buttonStyle(ComposerActionStyle(filled: true))
+            .disabled(!model.canSend).accessibilityIdentifier("send-message")
     }
 
     private func openCamera(_ kind: CameraKind) {
@@ -799,8 +806,8 @@ struct TimelineView: View {
             if recording { model.voice.stop() }
             else { dismissComposer(); model.voice.begin(in: model) { composerUncovered } }
         }
-        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-        .tint(recording ? .red : FerryTheme.accent)
+        .labelStyle(.iconOnly).buttonStyle(ComposerActionStyle())
+        .foregroundStyle(recording ? .red : FerryTheme.secondaryText)
         .disabled(!recording && (!model.canAddFiles || !composerUncovered || !model.isActive || model.timelineBefore == nil))
         .accessibilityHint("Only Send publishes the queued recording.")
         .accessibilityIdentifier("voice-message")
