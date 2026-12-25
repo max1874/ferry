@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
@@ -25,6 +27,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,11 +35,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.core.view.WindowCompat
 
 // Shared app compositions over native Material3 controls. Role-specific layouts remain with callers.
 // Canonical component rules: docs/design-system.md at the repository root.
@@ -120,4 +130,35 @@ internal fun ManagementRow(content: @Composable RowScope.() -> Unit) {
 internal fun FerryDialogSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(modifier, shape = MaterialTheme.shapes.large, color = LocalFerryColors.current.elevated,
         contentColor = MaterialTheme.colorScheme.onSurface, content = content)
+}
+
+/** A page over the timeline, which stays composed underneath. */
+@Composable
+internal fun FerryPageDialog(onDismiss: () -> Unit, secure: Boolean, content: @Composable () -> Unit) =
+    FullScreenDialog(onDismiss, if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff,
+        MaterialTheme.colorScheme.background, content)
+
+/** Images on their black canvas, with the dark palette for its controls in either appearance. */
+@Composable
+internal fun FerryViewerDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) =
+    FerryTheme(darkTheme = true) { FullScreenDialog(onDismiss, SecureFlagPolicy.Inherit, Color.Black, content) }
+
+/** [color] fills the window behind the system bars; having its own window, the dialog picks its own bar icons. */
+@Composable
+private fun FullScreenDialog(onDismiss: () -> Unit, secure: SecureFlagPolicy, color: Color, content: @Composable () -> Unit) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = secure)) {
+        val view = LocalView.current
+        val light = color.luminance() > .5f
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = light
+                    isAppearanceLightNavigationBars = light
+                }
+            }
+        }
+        Surface(Modifier.fillMaxSize(), color = color, contentColor = MaterialTheme.colorScheme.onBackground) {
+            Box(Modifier.safeDrawingPadding()) { content() }
+        }
+    }
 }

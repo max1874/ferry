@@ -230,6 +230,8 @@ iOS 27.1 的接口放在编译器版本判断之内，因此 Xcode 26 仍能在�
 | `SectionCard` | 全宽原生 `OutlinedCard`，16 dp 内容内边距与 10 dp 纵向间隔。紧凑内容示例保留独立比例。 |
 | `ManagementRow` | 设备/标签行共享 56 dp 最小高度、12 dp 间隔与居中对齐；标签、操作和语义由调用方负责。 |
 | `FerryDialogSurface` | 原生 large 形状与 elevated 表面，配套 on-surface 内容。各编辑器负责宽度、内边距及关闭行为；标准确认仍使用 `AlertDialog`。 |
+| `FerryPageDialog` | 覆盖在时间线上的整页（Settings、Devices、Tags、Search history、Change server）。画布颜色铺满窗口，包括系统栏后方；系统栏图标跟随 App 外观；内容留在安全区内。 |
+| `FerryViewerDialog` | 全屏看图：黑色画布铺到系统栏后方，控件在两种外观下都用深色调色板。 |
 
 `FerryTheme` 显式提供 Material3 文字与形状角色。菜单和对话框使用映射后的 elevated 容器角色。外观示例复用真实消息气泡的形状与颜色，同时保留刻意缩小的内容内边距。
 

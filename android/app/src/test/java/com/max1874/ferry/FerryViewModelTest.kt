@@ -359,6 +359,31 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun aRestoredStartReadsTheTimelineListForDefault() = runTest {
+        val rows = listOf(TimelineInfo("default", "Default"), TimelineInfo("a".repeat(32), "Work"))
+        val service = FakeService().apply { timelinesResult = { rows } }
+        val credentials = MemoryCredentials().apply { values["http://10.0.0.2:42817"] = "token" }
+        val model = FerryViewModel(service, credentials, MemorySettings("http://10.0.0.2:42817", "Pixel"), MemoryContentStore(),
+            "Android", this, StandardTestDispatcher(testScheduler))
+        model.start()
+        runCurrent()
+        assertEquals(rows, model.state.value.timelines)
+        model.disconnect()
+    }
+
+    @Test fun returningToTheAppReadsLimitsChangedOnAnotherDevice() = runTest {
+        var limit = 1024L
+        val service = FakeService().apply { sessionInfoResult = { SessionInfo(device(), maxFileBytes = limit) } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        assertEquals(1024L, model.state.value.maxFileBytes)
+        limit = 4096
+        model.setActive(false)
+        model.setActive(true)
+        runCurrent()
+        assertEquals(4096L, model.state.value.maxFileBytes)
+        model.disconnect()
+    }
+
     @Test fun earlierRowsFollowASendersLatestProfile() = runTest {
         val other = "fedcba9876543210fedcba9876543210"
         fun row(sequence: Long, profile: SenderProfile) = FerryMessage.Text(
@@ -1836,6 +1861,10 @@ class FerryViewModelTest {
         model.setStorageHeaderVisible(true)
         runCurrent()
         assertEquals(1, service.storageCalls)
+        model.openDevices()
+        runCurrent()
+        model.closeDevices()
+        assertEquals("a visit to another page keeps the reading", ServerStorage(25, 100), model.state.value.serverStorage)
         service.storageResult = { throw FerryApiException(404, "not_found", "optional endpoint") }
         advanceTimeBy(60_000)
         runCurrent()

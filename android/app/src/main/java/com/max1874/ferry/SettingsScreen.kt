@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -17,7 +16,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,13 +30,10 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 data class AccessPanel(
@@ -61,67 +56,63 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         }
     }
     // Keep the timeline composed underneath so returning preserves its reading position and draft.
-    Dialog(onDismissRequest = model::closeSettings,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    TextButton(onClick = model::closeSettings) { Text("Done") }
-                }
-                state.settingsMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                    DeviceSettings(state, model, onPickPhoto)
-                    SettingsGroup("Access & integrations") {
-                        LocalPasswordSettings(state, model)
-                        HorizontalDivider()
-                        SettingsSectionTitle("Authentication", "Server")
-                        Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                        Text(state.serverAddress, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("New devices use this password to join the server. Devices already connected stay connected.")
-                        if (state.currentDevice == null) Text("Connect to a server to manage access.")
-                        else {
-                            Text(when {
-                                access.busy -> "Loading…"
-                                access.required == true -> "A password is required to join."
-                                access.required == false -> "Devices can join without a password."
-                                else -> "Password status is unavailable."
-                            })
-                            access.error?.let {
-                                Text(it, color = MaterialTheme.colorScheme.error)
-                                TextButton(onClick = model::requestAccess, enabled = !access.busy) { Text("Retry") }
-                            }
-                            if (access.required != null) {
-                                if (access.required) Text("New shared join password", style = MaterialTheme.typography.labelLarge)
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(value = password, onValueChange = { password = it },
-                                        label = if (access.required) null else { { Text("New shared join password") } },
-                                        placeholder = if (access.required) { { Text("********") } } else null,
-                                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                                        enabled = !access.busy, modifier = Modifier.weight(1f).semantics {
-                                            contentType = ContentType.NewPassword
-                                            contentDescription = "New shared join password"
-                                        })
-                                    if (access.required) TextButton(enabled = !access.busy, onClick = {
-                                        password = ""
-                                        model.requestSharedPasswordRemoval()
-                                    }, modifier = Modifier.semantics { contentDescription = "Remove shared join password" }) { Text("Remove") }
-                                }
-                                TextButton(enabled = password.isNotBlank() && !access.busy, onClick = {
-                                    autofill?.commit()
-                                    model.setSharedPassword(password)
-                                    password = ""
-                                }) { Text(if (access.required) "Change join password" else "Set join password") }
-                            }
+    FerryPageDialog(model::closeSettings, secure = state.lockConfigured) {
+        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                TextButton(onClick = model::closeSettings) { Text("Done") }
+            }
+            state.settingsMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                DeviceSettings(state, model, onPickPhoto)
+                SettingsGroup("Access & integrations") {
+                    LocalPasswordSettings(state, model)
+                    HorizontalDivider()
+                    SettingsSectionTitle("Authentication", "Server")
+                    Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    Text(state.serverAddress, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("New devices use this password to join the server. Devices already connected stay connected.")
+                    if (state.currentDevice == null) Text("Connect to a server to manage access.")
+                    else {
+                        Text(when {
+                            access.busy -> "Loading…"
+                            access.required == true -> "A password is required to join."
+                            access.required == false -> "Devices can join without a password."
+                            else -> "Password status is unavailable."
+                        })
+                        access.error?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = model::requestAccess, enabled = !access.busy) { Text("Retry") }
                         }
-
-                        HorizontalDivider()
-                        SettingsSectionTitle("Integrations", "Server")
-                        IntegrationsSettings(state, model)
+                        if (access.required != null) {
+                            if (access.required) Text("New shared join password", style = MaterialTheme.typography.labelLarge)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(value = password, onValueChange = { password = it },
+                                    label = if (access.required) null else { { Text("New shared join password") } },
+                                    placeholder = if (access.required) { { Text("********") } } else null,
+                                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                                    enabled = !access.busy, modifier = Modifier.weight(1f).semantics {
+                                        contentType = ContentType.NewPassword
+                                        contentDescription = "New shared join password"
+                                    })
+                                if (access.required) TextButton(enabled = !access.busy, onClick = {
+                                    password = ""
+                                    model.requestSharedPasswordRemoval()
+                                }, modifier = Modifier.semantics { contentDescription = "Remove shared join password" }) { Text("Remove") }
+                            }
+                            TextButton(enabled = password.isNotBlank() && !access.busy, onClick = {
+                                autofill?.commit()
+                                model.setSharedPassword(password)
+                                password = ""
+                            }) { Text(if (access.required) "Change join password" else "Set join password") }
+                        }
                     }
+
+                    HorizontalDivider()
+                    SettingsSectionTitle("Integrations", "Server")
+                    IntegrationsSettings(state, model)
                 }
             }
         }

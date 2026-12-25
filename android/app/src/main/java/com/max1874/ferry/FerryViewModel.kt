@@ -71,10 +71,13 @@ data class FerryUiState(
     val locked: Boolean = false,
     val lockBusy: Boolean = false,
     val lockError: String? = null,
+    val lockNotice: String? = null,
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
     val timeline: TimelineInfo = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"),
     val timelines: List<TimelineInfo> = emptyList(),
+    /** The server has no timeline list; an empty [timelines] alone may only mean not read yet. */
+    val timelinesMissing: Boolean = false,
     val timelineError: String? = null,
     val pendingTimeline: TimelineInfo? = null,
     val timelineEditor: TimelineEditor? = null,
@@ -88,6 +91,8 @@ data class FerryUiState(
     val agent: AgentPanel = AgentPanel(),
     val devices: DevicesPanel? = null,
     val serverStorage: ServerStorage? = null,
+    /** The last read gave nothing; no [serverStorage] alone may only mean not read yet. */
+    val storageMissing: Boolean = false,
     val serverChange: ServerChangePanel? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
     /** The session's file limit and features are read; Send waits for them, as on iOS. */
@@ -2161,14 +2166,14 @@ class FerryViewModel(
             try {
                 val rows = service.timelines(server, credential)
                 if (current != generation) return@launch
-                mutableState.update { it.copy(timelines = rows, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
+                mutableState.update { it.copy(timelines = rows, timelinesMissing = false, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
                     timelineError = if (rows.none { row -> row.id == it.timelineId }) "This timeline no longer exists. Choose another timeline." else null) }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation) return@launch
                 if (isUnauthorized(error)) handle(error, current, authenticated = true)
                 else if (error is FerryApiException && error.status == 404 && state.value.timeline.isDefault)
-                    mutableState.update { it.copy(timelines = emptyList(), timelineError = null) }
+                    mutableState.update { it.copy(timelines = emptyList(), timelinesMissing = true, timelineError = null) }
                 else mutableState.update { it.copy(timelineError = readable(error)) }
             }
         }
@@ -2385,7 +2390,7 @@ class FerryViewModel(
         if (!active || s.locked || token == null || s.currentDevice == null || s.devices != null || s.access != null ||
             s.viewingFavorites || s.bulkRecall != null) return
         discardCamera(); discardVoice()
-        closeSettings(); stopStorageRead(clear = true)
+        closeSettings(); stopStorageRead(clear = false)
         mutableState.update { it.copy(devices = DevicesPanel(address = server.origin)) }
         refreshDevices()
     }
@@ -2493,7 +2498,7 @@ class FerryViewModel(
         val state = mutableState.value
         if (!active || state.locked || state.edit != null || state.serverChange != null || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
         closeDevices()
-        stopStorageRead(clear = true)
+        stopStorageRead(clear = false)
         mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting),
             imageLimit = FileLimitPanel(busy = imageLimitWriting),
             linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting)) }
@@ -2508,7 +2513,7 @@ class FerryViewModel(
         updateIntegrations { it.copy(aiBusy = false) }
         closeTokens()
         lockRevision++; lockJob?.cancel(); lockJob = null
-        mutableState.update { it.copy(lockBusy = false, lockError = null) }
+        mutableState.update { it.copy(lockBusy = false, lockError = null, lockNotice = null) }
         photoRevision++
         photoJob?.cancel(); photoJob = null; photoTicket = null
         mutableState.update { it.copy(photoBusy = false, photoDraft = null) }
@@ -3330,8 +3335,10 @@ class FerryViewModel(
         }
     }
 
-    private fun readSessionInfo(current: Long) {
-        if (!active || mutableState.value.locked || mutableState.value.sessionInfoLoaded || sessionInfoJob?.isActive == true) return
+    /** Coming back to the app reads again: another device may have changed the server's limits or link previews. */
+    private fun readSessionInfo(current: Long, again: Boolean = false) {
+        val loaded = mutableState.value.sessionInfoLoaded
+        if (!active || mutableState.value.locked || loaded && !again || sessionInfoJob?.isActive == true) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         val revision = fileLimitRevision
@@ -3348,14 +3355,15 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
-                        loadTimelines()
-                        shareProfile()
+                        if (!loaded || state.value.timelines.isEmpty()) loadTimelines()
+                        if (!loaded) shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
                         return@launch
                     } catch (error: Exception) {
                         if (current != generation) return@launch
                         if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                        if (loaded) return@launch // The last reading stands until the next return.
                         // The join is already confirmed. Retry only this read; keep the legacy file limit until then.
                         delay(2_000)
                     }
@@ -3437,7 +3445,7 @@ class FerryViewModel(
         val snapshot = mutableState.value
         if (!active || snapshot.lockBusy || unlock != snapshot.locked || (!unlock && snapshot.access == null)) return
         val operation = ++lockRevision
-        mutableState.update { it.copy(lockBusy = true, lockError = null) }
+        mutableState.update { it.copy(lockBusy = true, lockError = null, lockNotice = null) }
         lockJob = scope.launch {
             try {
                 val stored = settings.read()
@@ -3455,7 +3463,7 @@ class FerryViewModel(
                     runCatching { notices.privacyChanged() }
                 }
                 mutableState.update { it.copy(locked = false, lockConfigured = next != null, lockBusy = false,
-                    settingsMessage = if (!unlock) "Local app lock updated." else null) }
+                    lockNotice = if (!unlock) "Local app lock updated." else null) }
                 if (unlock) { if (endpoint == null || token == null) start(); setActive(true) }
             } catch (_: CancellationException) {
                 return@launch
@@ -3915,7 +3923,7 @@ class FerryViewModel(
         val state = mutableState.value
         if (!active || !state.canChangeServer || state.serverChange != null || pendingPick != null) return
         persistComposerDraft()
-        closeSettings(); closeDevices(); stopStorageRead(clear = true)
+        closeSettings(); closeDevices(); stopStorageRead(clear = false)
         mutableState.update { it.copy(serverChange = ServerChangePanel(it.serverAddress, it.deviceName)) }
     }
 
@@ -4082,7 +4090,7 @@ class FerryViewModel(
             finishCameraIfReady()
             if (mutableState.value.devices != null) refreshDevices()
             if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews() }
-            if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation)
+            if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation, again = true)
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
@@ -4097,10 +4105,11 @@ class FerryViewModel(
             suspendForward()
             suspendEdit()
             stopStorageRead(clear = true)
+            sessionInfoJob?.cancel(); sessionInfoJob = null // Returning reads again.
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false, revoking = null, confirm = null)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
-            mutableState.update { it.copy(lockBusy = false, lockError = null) }
+            mutableState.update { it.copy(lockBusy = false, lockError = null, lockNotice = null) }
             // Ferry's own picker covers it the way an iOS sheet does: returning with the choice does not lock.
             if (mutableState.value.lockConfigured) {
                 if (pendingPick != null && state.value.cameraTicket == null) { if (pickerLeftAt == null) pickerLeftAt = elapsedMillis() } else sealOpening()
@@ -4127,7 +4136,7 @@ class FerryViewModel(
         mutableState.update {
             it.copy(
                 currentDevice = null,
-                timeline = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"), timelines = emptyList(), timelineError = null,
+                timeline = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"), timelines = emptyList(), timelinesMissing = false, timelineError = null,
                 maxFileBytes = FerryJson.LEGACY_MAX_FILE_BYTES,
                 maxImageBytes = FerryImageLimit.DEFAULT_BYTES, imageLimit = FileLimitPanel(),
                 features = ServerFeatures(),
@@ -4230,19 +4239,15 @@ class FerryViewModel(
 
     internal fun setStorageHeaderVisible(visible: Boolean) {
         storageHeaderVisible = visible
-        if (visible) {
-            if (mutableState.value.serverStorage != null && elapsedMillis() >= nextStorageRead) {
-                mutableState.update { it.copy(serverStorage = null) }
-            }
-            readStorageIfDue()
-        } else stopStorageRead(clear = false)
+        // A read that is due starts now and replaces the old reading, or drops it on failure, within its deadline.
+        if (visible) readStorageIfDue() else stopStorageRead(clear = false)
     }
 
     private fun stopStorageRead(clear: Boolean) {
         val job = storageJob
         storageJob = null
         job?.cancel()
-        if (clear) mutableState.update { it.copy(serverStorage = null) }
+        if (clear) mutableState.update { it.copy(serverStorage = null, storageMissing = false) }
     }
 
     /** One optional read per minute, including failed/canceled attempts, driven by foreground feed wakeups. */
@@ -4262,7 +4267,7 @@ class FerryViewModel(
                     catch (error: CancellationException) { throw error }
                     catch (_: Exception) { null }
                 // Missing, invalid or failed measurements stay unknown and never change conversation status.
-                if (live()) mutableState.update { it.copy(serverStorage = sample) }
+                if (live()) mutableState.update { it.copy(serverStorage = sample, storageMissing = sample == null) }
             } finally {
                 if (storageJob === owner) storageJob = null
             }
@@ -4305,6 +4310,7 @@ class FerryViewModel(
                             features = session.features, statusMessage = null) }
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
+                        if (state.value.timelines.isEmpty()) loadTimelines() // The menu's Auto-cleanup needs it.
                         shareProfile()
                         refresh(current)
                         startPolling()

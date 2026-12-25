@@ -99,6 +99,7 @@ internal fun LocalPasswordSettings(state: FerryUiState, model: FerryViewModel) {
             })
         }
         if (state.lockBusy) Text("Checking…")
+        state.lockNotice?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         state.lockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

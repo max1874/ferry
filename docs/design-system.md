@@ -230,6 +230,8 @@ Extend the existing menu selector group for a matching action instead of copying
 | `SectionCard` | Full-width native `OutlinedCard`, 16 dp content insets and 10 dp vertical spacing. Compact content examples keep their separate scale. |
 | `ManagementRow` | Device/tag rows share a 56 dp minimum, 12 dp spacing and centered alignment; labels, actions and semantics stay with the caller. |
 | `FerryDialogSurface` | Native large shape and elevated surface with on-surface content. Each editor owns width, padding and dismissal behavior. Standard confirmations remain `AlertDialog`. |
+| `FerryPageDialog` | A full page over the timeline (Settings, Devices, Tags, Search history, Change server). The canvas color fills the window behind the system bars, whose icons follow the app's appearance; content stays inside the safe area. |
+| `FerryViewerDialog` | Full-screen images: a black canvas behind the system bars and the dark palette for the controls, in either appearance. |
 
 `FerryTheme` explicitly supplies Material3 typography and shape roles. Menus and dialogs use mapped elevated container roles. Appearance examples reuse real message bubble shapes and colors, retaining their intentionally smaller content insets.
 
