@@ -46,6 +46,7 @@ internal class ShareViewModel(
     private var limit = 0L
     private var files = emptyList<SelectedContent>()
     private var confirmed = 0
+    private var downgraded = 0
     private var attempted = false
     private var closed = false
     var started = false
@@ -142,7 +143,6 @@ internal class ShareViewModel(
         mutable.value = ShareState.Sending(target)
         val destination = ServerEndpoint.parse(review.origin).scoped(target.id)
         task = scope.launch {
-            var downgraded = 0
             try {
                 check(unchanged(destination, credential) && expiry() == review.expiresIn)
                 check(service.timelines(destination, credential).any {
@@ -181,13 +181,20 @@ internal class ShareViewModel(
                     }
                 }
                 ensureActive()
-                val notice = photosAsFilesNotice(downgraded)?.let { "\n$it" }.orEmpty()
-                mutable.value = ShareState.Result("Sent to ${target.name}.$notice", sent = true)
+                finishSend("Sent to ${target.name}.", sent = true)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
+            catch (e: Exception) {
                 ensureActive()
-                mutable.value = ShareState.Result(if (attempted) uncertain(target)
-                    else "$confirmed confirmed. Check the connection and timeline in FerryDrop before sharing again.")
+                // A rejected request has a definite outcome. A lost or invalid receipt does not.
+                val status = (e as? FerryApiException)?.status
+                finishSend(when {
+                    !attempted -> "$confirmed confirmed. Check the connection and timeline in FerryDrop before sharing again."
+                    status == 413 -> "$confirmed confirmed. The server rejected the current item because it was too large."
+                    status == 401 || status == 403 -> "$confirmed confirmed. The server denied access. Check your connection in FerryDrop."
+                    status == 404 -> "$confirmed confirmed. The destination is no longer available."
+                    status == 400 || status == 415 -> "$confirmed confirmed. The server rejected the current item."
+                    else -> uncertain(target)
+                })
             } finally {
                 release()
             }
@@ -197,8 +204,13 @@ internal class ShareViewModel(
     private fun confirm(message: FerryMessage, review: ShareState.Review): Boolean {
         confirmed++
         if (review.expiresIn == null || message.expiresAt != null) return true
-        mutable.value = ShareState.Result("$confirmed sent. The server did not apply expiry to the last item. Sharing stopped.")
+        finishSend("$confirmed sent. The server did not apply expiry to the last item. Sharing stopped.")
         return false
+    }
+
+    private fun finishSend(message: String, sent: Boolean = false) {
+        val notice = photosAsFilesNotice(downgraded)?.let { "\n$it" }.orEmpty()
+        mutable.value = ShareState.Result(message + notice, sent)
     }
 
     private fun uncertain(target: TimelineInfo) =
@@ -215,7 +227,7 @@ internal class ShareViewModel(
         closed = true
         task?.cancel()
         val sending = mutable.value as? ShareState.Sending
-        if (sending != null) mutable.value = ShareState.Result(
+        if (sending != null) finishSend(
             if (attempted) uncertain(sending.target) else "Sharing cancelled. $confirmed sent.")
         release()
     }

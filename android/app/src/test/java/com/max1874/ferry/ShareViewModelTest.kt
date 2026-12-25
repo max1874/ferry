@@ -150,6 +150,28 @@ class ShareViewModelTest {
         assertEquals(2, writes.size)
     }
 
+    @Test fun serverRejectionStopsTheBatchAndKeepsConfirmedPhotoNotice() = runTest {
+        val model = model(IncomingShare(listOf(photo, pdf, photo))); runCurrent()
+        action = { if (it.uri == pdf) throw FerryApiException(413, "payload_too_large", "New server limit") }
+        model.choose(work.id); model.send(); runCurrent()
+        val result = model.state.value as ShareState.Result
+        assertFalse(result.sent)
+        assertTrue(result.message.contains("1 confirmed") && result.message.contains("too large"))
+        assertTrue(result.message.contains("1 photo sent as a file"))
+        assertFalse(result.message.contains("may have arrived"))
+        assertEquals(listOf(photo, pdf), writes.map { it.uri })
+    }
+
+    @Test fun serverErrorAfterUploadIsStillUncertain() = runTest {
+        val model = model(IncomingShare(listOf(photo, pdf))); runCurrent()
+        action = { throw FerryApiException(500, "internal_error", "No receipt") }
+        model.choose(work.id); model.send(); runCurrent()
+        val result = model.state.value as ShareState.Result
+        assertTrue(!result.sent && result.message.contains("0 confirmed") && result.message.contains("may have arrived"))
+        assertFalse(result.message.contains("photo sent as a file"))
+        assertEquals(photo, writes.single().uri)
+    }
+
     @Test fun cancelStopsFollowingUploadsAndReleasesTheSnapshot() = runTest {
         val blocker = CompletableDeferred<Unit>()
         action = { blocker.await() }
