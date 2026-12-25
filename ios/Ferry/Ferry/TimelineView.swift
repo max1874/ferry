@@ -35,6 +35,20 @@ private struct ChatColumn: ViewModifier {
     }
 }
 
+/// The chat's space without its offset: scrolling to the newest message moves the offset, so holding on to that
+/// would ask for the next scroll, and in a chat about as tall as the screen never stop.
+nonisolated struct ChatSpace: Equatable {
+    let content: CGSize
+    let container: CGSize
+    let insets: EdgeInsets
+
+    init(_ geometry: ScrollGeometry) {
+        content = geometry.contentSize
+        container = geometry.containerSize
+        insets = geometry.contentInsets
+    }
+}
+
 struct TimelineView: View {
     private enum Destination: Hashable { case devices, settings }
     private struct LastRow: Equatable { let id: String; let edit: Int64 }
@@ -53,7 +67,7 @@ struct TimelineView: View {
     /// From a change of the chat's space until the reader's next touch: a reader at the newest message stays there,
     /// however late the composer and the rows find their sizes.
     @State private var holdsNewest = true
-    @State private var heldGeometry: ScrollGeometry?
+    @State private var heldSpace: ChatSpace?
     @State private var followingNewest = true
     @State private var previousCount = 0
     @State private var newestShown: String?
@@ -585,13 +599,13 @@ struct TimelineView: View {
         .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
             if !readerScrolling {
                 if old.containerSize != new.containerSize || old.contentInsets != new.contentInsets { holdsNewest = true }
-                if holdsNewest { heldGeometry = new }
+                if holdsNewest { heldSpace = ChatSpace(new) }
             }
             if readerScrolling || model.recallSelection != nil && !holdsNewest { place(new) }
         }
         .onChange(of: fold) { holdsNewest = true; keepNewest(proxy) }
-        // After the update that changed the geometry: a scroll inside it would use sizes that are not final.
-        .task(id: heldGeometry) { keepNewest(proxy) }
+        // After the update that changed the space: a scroll inside it would use sizes that are not final.
+        .task(id: heldSpace) { keepNewest(proxy) }
         .onScrollPhaseChange { _, phase, context in
             let moving = phase == .tracking || phase == .interacting || phase == .decelerating
             scrollAnimating = phase == .animating
