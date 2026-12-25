@@ -119,7 +119,8 @@ struct MessageRow: View {
                         FileCard(file: file, load: loadFile, preview: gallery.map { action in { action.open(message.id) } })
                     } else {
                         RoundedRectangle(cornerRadius: 18).fill(.quaternary)
-                            .frame(width: 176, height: 118)
+                            .frame(width: inBatch ? nil : 176, height: inBatch ? nil : 118)
+                            .aspectRatio(inBatch ? 1 : nil, contentMode: .fit)
                             .overlay { ProgressView() }
                             .task(id: scenePhase == .active && model.phase == .connected) {
                                 if scenePhase == .active && model.phase == .connected { await loadImage() }

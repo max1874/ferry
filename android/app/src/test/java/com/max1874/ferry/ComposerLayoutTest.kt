@@ -278,7 +278,7 @@ class ComposerLayoutTest {
                 files = listOf(queued("notes.txt", "text/plain").copy(error = "Upload interrupted")))
         }
         assertRow("Retry queued files")
-        assertEquals("Retry takes the same room as Send", 52f, action("Retry queued files").width, 1f)
+        assertEquals("Retry takes the same room as Send", 48f, action("Retry queued files").width, 1f)
         compose.runOnIdle { state.value = state.value.copy(files = emptyList()) }
         assertRow("Record voice message")
     }

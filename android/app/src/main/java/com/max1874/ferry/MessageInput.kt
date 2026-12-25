@@ -3,6 +3,7 @@ package com.max1874.ferry
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.text.InputType
 import android.view.Gravity
@@ -50,16 +51,24 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         maxLines = 5; minLines = 1; isSaveEnabled = false
-        // No platform underline: the composer draws the field around this text and its action.
+        // No platform underline: the composer draws the field around this text and its controls.
         background = null
-        gravity = Gravity.CENTER_VERTICAL or Gravity.START
         val density = resources.displayMetrics.density
-        setPadding((16 * density).toInt(), (12 * density).toInt(), 0, (12 * density).toInt())
+        setPadding((4 * density).toInt(), (12 * density).toInt(), (4 * density).toInt(), (12 * density).toInt())
         setText(model.state.value.draft); setSelection(length())
-        doAfterTextChanged { val text = it.toString(); if (text != model.state.value.draft) model.updateDraft(text) }
+        placeHint()
+        doAfterTextChanged { placeHint(); val text = it.toString(); if (text != model.state.value.draft) model.updateDraft(text) }
         ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/*")) { _, payload ->
             if (receive(payload.clip, payload.source, payload)) null else payload
         }
+    }
+    /** The hint rests in the middle of the field and stands beside the caret while editing. */
+    private fun placeHint() {
+        gravity = Gravity.CENTER_VERTICAL or if (length() == 0 && !hasFocus()) Gravity.CENTER_HORIZONTAL else Gravity.START
+    }
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        placeHint()
     }
     // Android 12+ tells the keyboard what the listener takes and delivers what the keyboard inserts. Before that only
     // AppCompat's EditText did; this is the same wiring.

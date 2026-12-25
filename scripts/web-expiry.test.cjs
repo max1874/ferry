@@ -232,7 +232,7 @@ test('expiry badge in Search, Favorites and filter results; one shared minute ti
   assert.equal(await left.innerText(), '<1m', 'Past due stays until the server recalls it');
   assert.equal(await expiryTickerCount(), 1, 'Repainting does not schedule another expiry ticker');
 
-  // At 320px the duration moves to a badge on "+", clear of the field.
+  // At 320px the duration stands beside "+", clear of the text.
   { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value=""]').click(); await page.keyboard.press('Escape'); }
   await choose(page, '1 week');
   await page.setViewportSize({width: 320, height: 640});

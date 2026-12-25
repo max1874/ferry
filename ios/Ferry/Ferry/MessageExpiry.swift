@@ -166,6 +166,7 @@ struct ExpiryBadge: View {
             Image(systemName: "timer")
             Text(verbatim: MessageExpiry.remaining(until: expiresAt, now: ticker.now)).monospacedDigit()
         }
+        .fixedSize() // The line keeps its first width, and "59m" is wider than "1h".
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: detail))
         .help(Text(verbatim: detail))
@@ -209,20 +210,6 @@ struct ComposerExpiryMenu: View {
 
     private func option(_ seconds: Int?, choice: Int?) -> some View {
         Toggle(MessageExpiry.label(seconds), isOn: Binding(get: { choice == seconds }, set: { _ in model.chooseExpiry(seconds) }))
-    }
-}
-
-/// The next send's expiry, on the corner of "+".
-struct ComposerExpiryBadge: View {
-    let seconds: Int
-
-    var body: some View {
-        Text(verbatim: MessageExpiry.compact(seconds))
-            .font(.system(size: 11, weight: .bold)).monospacedDigit()
-            .foregroundStyle(FerryTheme.onAccent)
-            .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 17)
-            .background(FerryTheme.accent, in: .capsule)
-            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

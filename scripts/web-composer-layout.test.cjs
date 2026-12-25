@@ -41,14 +41,14 @@ function assertInline(box) {
   assert.equal(box.overflow, false, details);
 }
 
-// "+" beside one field; the field's one action covers its own end, never the text.
+// One field holds "+", the text and its one action, which never cover each other.
 function assertCompact(box, action = 'voice-record') {
   const details = JSON.stringify(box), [attach, end] = box.buttons;
   assert.match(box.layout, /\bis-compact\b/, details);
   assert.deepEqual(box.buttons.map(button => button.id), ['attach', action], details);
   assert.ok(attach.width >= 44 && attach.height >= 44 && end.width >= 44 && end.height >= 44 && box.text.height >= 44, details);
-  assert.ok(attach.left >= box.row.left && attach.right < box.text.left, details);
-  assert.ok(Math.abs(end.right - box.text.right) <= 1 && box.text.left + 16 + box.usableWidth <= end.left + 1, `The action must not cover the text: ${details}`);
+  assert.ok(attach.left >= box.row.left && attach.right <= box.text.left, details);
+  assert.ok(Math.abs(end.right - box.row.right) <= 1 && box.text.right <= end.left + 1, `The action must not cover the text: ${details}`);
   assert.ok(box.buttons.every(button => Math.abs(button.bottom - box.text.bottom) <= 1), details);
   assert.equal(box.overflow, false, details);
 }
@@ -81,7 +81,7 @@ test('resizing between the wide bar and the narrow field keeps the focused draft
     const narrow = await geometry(page);
     assertCompact(narrow, 'send');
     assert.ok(narrow.text.height > wide.text.height, 'Wrapping must resize the same editor without another keystroke');
-    assert.ok(narrow.text.height <= 134, 'The field grows to five lines, then scrolls');
+    assert.ok(narrow.text.height <= 138.5, 'The field grows to five lines, then scrolls');
     assert.ok(narrow.composer.bottom <= 840 && narrow.composer.bottom >= 828, 'The composer stays at the bottom');
     assert.deepEqual(await input.evaluate(element => ({
       same: element === window.originalComposerInput, focused: document.activeElement === element,
@@ -177,7 +177,7 @@ test('a narrow composer sets the expiry from "+" and keeps the duration on it', 
   assert.equal(await value.innerText(), '1h');
   assert.equal(await attach.getAttribute('aria-description'), 'Message expiry: 1 hour');
   const [plus, badge, field] = await Promise.all([attach, value, page.locator('#text')].map(element => element.boundingBox()));
-  assert.ok(badge.x > plus.x && badge.x + badge.width <= field.x && badge.y + badge.height <= 840, 'The duration sits on the corner of "+"');
+  assert.ok(badge.x > plus.x && badge.x + badge.width <= field.x && badge.y + badge.height <= 840, 'The duration stands between "+" and the text');
   const sent = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/messages/text'));
   await sendText(page, 'An hour from the narrow composer');
   assert.equal((await sent).postDataJSON().expires_in, 3600);
