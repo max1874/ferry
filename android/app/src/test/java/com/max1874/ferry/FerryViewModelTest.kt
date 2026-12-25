@@ -1886,6 +1886,9 @@ class FerryViewModelTest {
         late.resume(ServerStorage(1, 100))
         runCurrent()
         assertNull(model.state.value.serverStorage)
+        model.setStorageHeaderVisible(false)
+        model.setStorageHeaderVisible(true)
+        assertTrue("no read runs within the minute, so none is announced", model.state.value.storageMissing)
         assertEquals(3, service.storageCalls)
         model.disconnect()
     }

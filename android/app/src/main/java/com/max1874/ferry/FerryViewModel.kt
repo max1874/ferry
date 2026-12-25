@@ -4253,7 +4253,12 @@ class FerryViewModel(
     /** One optional read per minute, including failed/canceled attempts, driven by foreground feed wakeups. */
     private fun readStorageIfDue() {
         fun allowed() = active && storageHeaderVisible && mutableState.value.canReadStorage
-        if (!allowed() || storageJob != null || elapsedMillis() < nextStorageRead) return
+        if (!allowed() || storageJob != null) return
+        if (elapsedMillis() < nextStorageRead) {
+            // Nothing is being read, so the menu must not say that it is.
+            mutableState.update { it.copy(storageMissing = it.serverStorage == null) }
+            return
+        }
         val server = endpoint ?: return
         val credential = token ?: return
         val current = generation

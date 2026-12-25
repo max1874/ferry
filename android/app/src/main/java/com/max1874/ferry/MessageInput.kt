@@ -53,10 +53,10 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
         maxLines = 5; minLines = 1; isSaveEnabled = false
         // No platform underline: the composer draws the field around this text and its controls.
         background = null
-        placeHint()
         val density = resources.displayMetrics.density
         setPadding((4 * density).toInt(), (12 * density).toInt(), (4 * density).toInt(), (12 * density).toInt())
         setText(model.state.value.draft); setSelection(length())
+        placeHint()
         doAfterTextChanged { placeHint(); val text = it.toString(); if (text != model.state.value.draft) model.updateDraft(text) }
         ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/*")) { _, payload ->
             if (receive(payload.clip, payload.source, payload)) null else payload

@@ -45,6 +45,21 @@ test('a group copies its images together, as one picture where the browser takes
   assert.deepEqual(await page.evaluate(() => window.copied), [[[3, 2], [3, 2]]]);
   await feedback.waitFor({state: 'detached'});
 
+  // Leaving the view while the images are still coming leaves the clipboard alone.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/files/*', async route => { await held; await route.continue().catch(() => {}); });
+  await page.evaluate(() => { window.copied = []; window.itemLimit = 1; });
+  const asked = page.waitForRequest('**/api/v1/files/*');
+  await copy();
+  await asked;
+  await page.locator('#settings-button').click();
+  release();
+  await page.unroute('**/api/v1/files/*');
+  await page.locator('#timeline-button').click();
+  assert.equal(await feedback.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.copied), []);
+
   await page.evaluate(() => { window.itemLimit = 0; });
   await copy();
   await feedback.filter({hasText: "Couldn't copy the 2 images. Save the group instead."}).waitFor();

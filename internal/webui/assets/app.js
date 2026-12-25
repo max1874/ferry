@@ -2478,40 +2478,51 @@ function copyImageControl(row) {
   return button;
 }
 
-async function messageImagePNG(message) {
-  const controller = new AbortController();
+async function messageImagePNG(message, visit = authController.signal) {
+  const controller = new AbortController(), signal = AbortSignal.any([visit, controller.signal]);
   const timer = setTimeout(() => controller.abort(new DOMException('Image request timed out.', 'TimeoutError')), IMAGE_LOAD_TIMEOUT_MS);
   try {
-    const blob = await queueImagePreview(controller.signal, () => readImagePreview(message, controller.signal));
+    const blob = await queueImagePreview(signal, () => readImagePreview(message, signal));
     if (blob.type === "image/png") return blob;
     const bitmap = await createImageBitmap(blob, {imageOrientation: "from-image"});
     try {
       imagePreviewPixels(bitmap);
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       canvas.getContext("2d").drawImage(bitmap, 0, 0);
-      return await canvas.convertToBlob({type: "image/png"});
+      const png = await canvas.convertToBlob({type: "image/png"});
+      signal.throwIfAborted();
+      return png;
     } finally { bitmap.close(); }
   } finally { clearTimeout(timer); }
 }
 
 // Safari takes one clipboard item per image. Chromium and Firefox refuse more than
 // one, so there the images are stacked into a single picture: one paste brings them all.
-async function copyImages(messages) {
-  const images = messages.map(messageImagePNG);
+// Leaving the view or locking Ferry aborts the visit: nothing reaches the clipboard afterwards.
+async function copyImages(messages, visit) {
+  const controller = new AbortController(), signal = AbortSignal.any([visit, controller.signal]);
+  const images = messages.map(message => messageImagePNG(message, signal));
+  for (const png of images) png.catch(() => {}); // A refused write never looks at them.
   try {
-    await navigator.clipboard.write(images.map(png => new ClipboardItem({"image/png": png})));
-    return "";
-  } catch {
-    await navigator.clipboard.write([new ClipboardItem({"image/png": stackImages(images)})]);
-    return images.length > 1 ? " as one picture" : "";
-  }
+    try {
+      await navigator.clipboard.write(images.map(png => new ClipboardItem({"image/png": png})));
+      return "";
+    } catch (error) {
+      if (signal.aborted || images.length === 1) throw error;
+      const stacked = stackImages(images, signal);
+      stacked.catch(() => {});
+      await navigator.clipboard.write([new ClipboardItem({"image/png": stacked})]);
+      return " as one picture";
+    }
+  } finally { controller.abort(); } // Ends the downloads a failed copy left.
 }
 
 const STACKED_PIXELS = 16_000_000; // Labels in three phone photos stay readable, and apps still accept the paste.
-async function stackImages(images) {
+async function stackImages(images, signal) {
   const parts = [], gap = 12;
   try {
     for (const png of await Promise.all(images)) {
+      signal.throwIfAborted();
       const full = await createImageBitmap(png);
       const scale = Math.min(1, Math.sqrt(STACKED_PIXELS / images.length / (full.width * full.height)));
       parts.push(scale === 1 ? full : await createImageBitmap(full, {resizeWidth: Math.max(1, Math.round(full.width * scale)),
@@ -2526,7 +2537,9 @@ async function stackImages(images) {
     context.scale(fit, fit);
     let top = 0;
     for (const part of parts) { context.drawImage(part, (width - part.width) >> 1, top); top += part.height + gap; }
-    return await canvas.convertToBlob({type: "image/png"});
+    const png = await canvas.convertToBlob({type: "image/png"});
+    signal.throwIfAborted();
+    return png;
   } finally { for (const part of parts) part.close(); }
 }
 

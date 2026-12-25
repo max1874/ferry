@@ -59,7 +59,7 @@ function createGroupActions(list, {
     }
     // The write starts inside the click, as Safari requires; the images follow as promises.
     async function copyGroupImages() {
-      const copying = copyImages(images), note = start(`Copying ${scopeOfImages}…`);
+      const copying = copyImages(images, opened.signal), note = start(`Copying ${scopeOfImages}…`);
       try {
         const how = await copying;
         if (!current()) return;

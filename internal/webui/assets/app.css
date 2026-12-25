@@ -296,6 +296,7 @@ body.compact-sidebar { --content-left: 56px; }
 .composer.is-compact { min-height: 0; padding: 0; background: none; border: 0; border-radius: 0; outline: 0; box-shadow: none; }
 .is-compact .composer-row { grid-template-columns: max-content minmax(0, 1fr) 48px; gap: 0; background: var(--menu); border-radius: 24px; box-shadow: inset 0 .67px 0 rgb(255 255 255 / .26), inset 0 -.67px 0 rgb(255 255 255 / .26), 0 0 0 .5px rgb(20 22 30 / .07), 0 5px 18px var(--composer-shadow); }
 .is-compact .composer-tools-start { flex-wrap: nowrap; }
+.is-compact #attach { position: relative; z-index: 1; } /* Keeps its whole width where the duration tucks in beside it. */
 .is-compact .composer-row textarea { min-height: 48px; max-height: calc(7.5em + 25.5px); padding: 12.75px 4px; scrollbar-gutter: auto; scrollbar-width: none; }
 .is-compact .composer-row textarea:placeholder-shown:not(:focus) { text-align: center; }
 .is-compact :is(#attach, #voice-record, .send) { width: 48px; height: 48px; color: var(--text); background: none; }
