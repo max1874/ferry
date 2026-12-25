@@ -123,6 +123,8 @@ internal fun PhotoEditorDialog(draft: PhotoDraft, model: FerryViewModel, busy: B
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FerryOutlinedButton({ frame = crop.rotatedClockwise(frame) }, Modifier.semantics { contentDescription = "Rotate clockwise by 90 degrees" }, enabled = !busy) { Text("↻ 90°") }
                     FerryOutlinedButton({ frame = crop.centered() }, enabled = !busy) { Text("Reset") }
+                }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TextButton(model::discardPhotoDraft) { Text("Cancel") }
                     Button({ model.savePhotoDraft(frame) }, enabled = !busy) { Text(if (busy) "Saving…" else "Save") }
                 }

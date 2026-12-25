@@ -28,9 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,13 +40,7 @@ import java.util.Locale
  * Android has no system QR encoder and Ferry adds no dependency for one. */
 @Composable
 internal fun DevicesScreen(state: FerryUiState, model: FerryViewModel) {
-    Dialog(onDismissRequest = model::closeDevices,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
-            DevicesContent(state, model)
-        }
-    }
+    FerryPageDialog(model::closeDevices, secure = state.lockConfigured) { DevicesContent(state, model) }
 }
 
 @Composable

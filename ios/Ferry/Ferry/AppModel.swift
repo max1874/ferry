@@ -195,7 +195,7 @@ final class AppModel {
         }
     }
     var sessionID: UUID { generation }
-    private var loadingImages: Set<String> = []
+    private var imageReads: [String: Task<Void, Never>] = [:]
     private var imageReadTickets: [String: UUID] = [:]
     private var downloadTasks: [UUID: Task<TransferFile, Error>] = [:]
     private var previewTasks: [String: Task<Data, Error>] = [:]
@@ -1742,7 +1742,7 @@ final class AppModel {
             prepareTask?.cancel()
             downloadTasks.values.forEach { $0.cancel() }
             previewTasks.values.forEach { $0.cancel() }
-            previewTasks = [:]; loadingImages = []; imageReadTickets = [:]
+            previewTasks = [:]; imageReads = [:]; imageReadTickets = [:]
             senderPhotoTasks.values.forEach { $0.cancel() }
             if recallSelection?.isBusy == true { cancelRecallSelection() }
         }
@@ -1774,7 +1774,7 @@ final class AppModel {
         sendTask?.cancel(); prepareTask?.cancel()
         downloadTasks.values.forEach { $0.cancel() }
         previewTasks.values.forEach { $0.cancel() }
-        previewTasks = [:]; loadingImages = []; imageReadTickets = [:]
+        previewTasks = [:]; imageReads = [:]; imageReadTickets = [:]
         senderPhotoTasks.values.forEach { $0.cancel() }
         images = [:]; fullImages = [:]; fullImageID = nil; imageCacheOrder = []; senderPhotos = [:]; accessPassword = ""
         if recallSelection?.isBusy == true { cancelRecallSelection() }
@@ -1792,7 +1792,7 @@ final class AppModel {
 
     private func cancelImageRead(_ key: String) {
         imageReadTickets[key] = nil
-        loadingImages.remove(key)
+        imageReads[key] = nil
         previewTasks.removeValue(forKey: key)?.cancel()
     }
 
@@ -1812,16 +1812,29 @@ final class AppModel {
     }
 
     private func loadImageRepresentation(for message: MessagePayload, full: Bool) async {
-        guard let file = message.file, file.canPreview, isActive, !localLock.locked else { return }
         let key = full ? "full:" + message.id : message.id
-        guard (full ? fullImages[message.id] : images[message.id]) == nil, !loadingImages.contains(key) else { return }
-        guard let endpoint, let token else { return }
-        let current = generation, readTicket = UUID()
-        imageReadTickets[key] = readTicket
-        loadingImages.insert(key)
+        // A read ends with the row that started it, for example when that row joins a group. Whoever else
+        // shows the image waits for it, then reads the image itself if that left none.
+        while let read = imageReads[key] {
+            await read.value
+            if imageReads[key] == read { imageReads[key] = nil }
+            if Task.isCancelled { return }
+        }
+        guard let file = message.file, file.canPreview, isActive, !localLock.locked,
+              (full ? fullImages[message.id] : images[message.id]) == nil, let endpoint, let token else { return }
+        let ticket = UUID(), current = generation
+        imageReadTickets[key] = ticket
+        let read = Task { await readImage(for: message, file: file, full: full, key: key, ticket: ticket,
+                                          generation: current, endpoint: endpoint, token: token) }
+        imageReads[key] = read
+        await withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }
+    }
+
+    private func readImage(for message: MessagePayload, file: FileInfo, full: Bool, key: String, ticket readTicket: UUID,
+                           generation current: UUID, endpoint: ServerEndpoint, token: String) async {
         defer {
             if current == generation, imageReadTickets[key] == readTicket {
-                loadingImages.remove(key); previewTasks[key] = nil; imageReadTickets[key] = nil
+                imageReads[key] = nil; previewTasks[key] = nil; imageReadTickets[key] = nil
             }
         }
         func live() -> Bool {
@@ -2189,7 +2202,7 @@ final class AppModel {
         messages = []
         images = [:]; fullImages = [:]; fullImageID = nil; imageCacheOrder = []
         imagePreviewReads = PreviewReadLane()
-        loadingImages = []; imageReadTickets = [:]
+        imageReads = [:]; imageReadTickets = [:]
         cursor = 0
         retractionCursor = 0
         usesPagedHistory = false; timelineBefore = nil; plainFeed = false; unknownStarRevision = 0

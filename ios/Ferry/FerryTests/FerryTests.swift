@@ -1,4 +1,5 @@
 import AVFoundation
+import SwiftUI
 import XCTest
 @testable import Ferry
 
@@ -1090,6 +1091,31 @@ final class FerryTests: XCTestCase {
         model.releaseFullImage("selected")
     }
 
+    /// A lone photo becomes the first of a group while it is still being read: the row that asked first goes away.
+    func testAnImageIsReadAgainWhenTheRowThatStartedItsReadLeaves() async throws {
+        let service = QueuedImageService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { service.release(); model.setActive(false) }
+        let object: [String: Any] = ["id": "active", "sequence": 1, "kind": "file", "sender_name": "Phone",
+            "created_at": "2026-08-30T00:00:00Z",
+            "file": ["name": "photo.png", "media_type": "image/png", "size": Self.onePixelPNG.count,
+                     "download_url": "/api/v1/files/active"]]
+        let message = try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: object))
+        let alone = Task { await model.loadImage(for: message) }
+        await waitUntil { service.isWaiting }
+        var joined = false
+        let grouped = Task { joined = true; await model.loadImage(for: message) }
+        await waitUntil { joined }
+        alone.cancel(); service.release()
+        await alone.value
+        await waitUntil { service.isWaiting }
+        XCTAssertEqual(service.reads, ["preview:active", "preview:active"])
+        service.release()
+        await grouped.value
+        XCTAssertNotNil(model.images["active"] ?? nil)
+    }
+
     func testAFailedAttachmentIsRecordedSoTheRowFallsBackInsteadOfRetrying() async throws {
         let service = AttachmentService(data: nil)
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1255,6 +1281,20 @@ final class FerryTests: XCTestCase {
         XCTAssertFalse(near.atBottom, "Following stops before the arrow needs to appear")
         XCTAssertFalse(near.away)
         XCTAssertTrue(JumpToLatest.Position(bottomGap: 2, viewportHeight: 780).atBottom)
+    }
+
+    /// Holding the newest message scrolls to it whenever the space changes. A space that included the offset
+    /// changed with every one of those scrolls, and two short messages froze the app.
+    func testScrollingAloneDoesNotChangeTheChatSpace() {
+        func space(offset: CGFloat, content: CGFloat = 418, container: CGFloat = 639, bottom: CGFloat = 118) -> ChatSpace {
+            ChatSpace(ScrollGeometry(contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 402, height: content),
+                                     contentInsets: EdgeInsets(top: 116, leading: 0, bottom: bottom, trailing: 0),
+                                     containerSize: CGSize(width: 402, height: container)))
+        }
+        XCTAssertEqual(space(offset: -116), space(offset: -232))
+        XCTAssertNotEqual(space(offset: -116), space(offset: -116, content: 505), "a row grew or arrived")
+        XCTAssertNotEqual(space(offset: -116), space(offset: -116, container: 294), "the keyboard or the window")
+        XCTAssertNotEqual(space(offset: -116), space(offset: -116, bottom: 162), "the composer grew")
     }
 
     func testRecallSelectionCountsTogglesAndCancelRecallsNothing() async throws {

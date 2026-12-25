@@ -55,7 +55,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                             ExpiryBadge(earliestExpiry(row.members))
                             OriginIcon(first)
                             if (state.display.tags) TagPills(state.tags.union(row.members, state.timelineId))
-                            Text(formatTime(first.createdAt, LocalDisplayTimeZone.current), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(formatTime(first.createdAt, LocalDisplayTimeZone.current), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", style = MaterialTheme.typography.titleSmall)
                     }
@@ -67,8 +67,8 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     Box(Modifier.absoluteOffset { opened.point.round() }) {
                     if (tagMenu) TagMenu(members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
-                        if (model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(members, opened.context) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
                         DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(members, opened.context)?.let(groupSave) }, enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(saveIconPaths) })
+                        if (model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(members, opened.context) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
                         if (state.display.favorites && state.favorites.pollCursor != null) {
                             val all = members.all { state.favorites.starred(it.id) }
                             DropdownMenuItem({ Text(if (all) "Unfavorite group" else "Favorite group") },

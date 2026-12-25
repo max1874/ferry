@@ -152,7 +152,7 @@ Web 刻意保留启动脚本缺失时的系统深色 CSS 回退，不要求浏�
 | 已有文字或图标可识别的次要操作 | 组件需要边框时使用安静的轮廓，保留标签、原生点击区域和焦点处理。不要把输入框的必要轮廓用于每个按钮。 |
 | 独立编辑字段与必要控件边界 | 使用中性的 control-outline 角色。文字、占位提示和可见边界应在实际周围背景上清晰可读。 |
 | 焦点 | 使用强调色或原生可访问焦点处理。在现有边界上表示焦点，不移动布局；装饰性分隔线不能替代焦点指示。 |
-| 输入区 | 只有一层外部表面；内部编辑器透明且无边框。焦点显示在外层输入区，同时保留编辑器实例、选择范围和输入行为。 |
+| 输入区 | 一个消息输入框，**+** 和操作按钮都在里面，没有描边：`elevated` 填充加柔和阴影，深色下上下边缘有一点光。Web 宽布局是一层外部表面。内部编辑器透明且无边框，并保留编辑器实例、选择范围和输入行为。输入框以光标表示焦点，宽布局还在外缘显示焦点。 |
 
 边框宽度、圆角和内边距仍由各个既有组件负责。弱化边框只调整语义角色或颜色，不能借此缩小点击区域或替换原生控件。错误边框及其说明仍须与焦点可区分。
 
@@ -176,9 +176,9 @@ Android 的队列填充和错误容器由调色板派生，不另设独立常量
 
 应用自有文字通过既有平台文字样式区分正文、标题和元数据。保留字体缩放、换行及消息字号偏好。不要固定高度而截断翻译或大号文字，不要把触摸目标缩到图标绘制范围，也不要仅为跨平台像素一致而把原生选择器换成自定义列表。
 
-窄输入区只有在未获焦且草稿去除首尾空白及换行后为空时，才收起上方书写行节省空间，在保留可用激活目标的同时，为消息内容留出更多位置。点击背景和结束编辑会真正移除焦点；非空白草稿保持展开。空白判断不会修改已保存的草稿。只有已收起的紧凑编辑器使用占位文字 Message，并在没有待发送附件时隐藏 Send；释放的按钮宽度与间距归还同一个编辑器。展开后恢复既有书写布局、上下文占位文字和 Send。任何待发送附件都保留可见 Send，焦点转移或激活期间不能在操作完成前移除它。已有可用同行书写空间的正常宽布局保留现有占位文字和可见 Send。这是同一表面和编辑器内部的空间调整。
+在 iPhone、Android 和较窄的 Web 输入区，这一行就是一个输入框：**+**、文字，然后是麦克风或 Send。打开键盘时控件不换位置；提示文字平时居中，编辑时移到光标旁。设了到期时间后，紧跟 **+** 用次要文字颜色显示短时长。Send 是对比色的圆形。点击背景和结束编辑会真正移除焦点，不改变草稿。Web 宽布局保留原有控件、占位文字和可见 Send。
 
-遵循已有[自适应输入区约定](composer-layout.zh-Hans.md)：宽度或字号改变时保留同一个编辑器、草稿、焦点和选择。主题变化只重新组合或绘制现有视图，不重建输入、重置输入法组合区或替换导航状态。菜单和对话框保留动作顺序、取消/默认焦点、键盘行为及屏幕阅读器名称。
+遵循已有[输入区约定](composer-layout.zh-Hans.md)：宽度或字号改变时保留同一个编辑器、草稿、焦点和选择。主题变化只重新组合或绘制现有视图，不重建输入、重置输入法组合区或替换导航状态。菜单和对话框保留动作顺序、取消/默认焦点、键盘行为及屏幕阅读器名称。
 
 ### 时间显示控件
 
@@ -188,7 +188,7 @@ Android 的队列填充和错误容器由调色板派生，不另设独立常量
 
 ### 结果操作与选择
 
-收藏、搜索及标签或类型筛选复用已有的消息菜单与选择控件，包括语义颜色、尺寸、上下文手势及无障碍标签。保留 Reply、Copy、Forward、Favorite、Tags、Edit 的相对顺序，将 Select messages 放在 Delete 之前，破坏性操作放在最后。结果视图拥有自己的行身份和选择；共享组件不等于与隐藏聊天行共享操作范围。
+收藏、搜索及标签或类型筛选复用已有的消息菜单与选择控件，包括语义颜色、尺寸、上下文手势及无障碍标签。保留 Copy、Reply、Forward、Favorite、Tags、Edit 的相对顺序，将 Select messages 放在 Delete 之前，破坏性操作放在最后。结果视图拥有自己的行身份和选择；共享组件不等于与隐藏聊天行共享操作范围。
 
 Web 的 [message-results.js](../internal/webui/assets/message-results.js) 复用聊天操作构建器及 [selection-actions.js](../internal/webui/assets/selection-actions.js)。一个工具栏跟随当前页面标题栏，输入框隐藏时反馈仍然可见。Android 使用 [SelectionActions.kt](../android/app/src/main/java/com/max1874/ferry/SelectionActions.kt) 及已有消息组件；iOS 使用 [MessageSelection.swift](../ios/Ferry/Ferry/MessageSelection.swift) 与 [SelectionActionsMenu.swift](../ios/Ferry/Ferry/SelectionActionsMenu.swift)。所有权及结果变化规则见[已选消息操作](message-selection.zh-Hans.md#结果视图)。在窄屏及两种主题下验证菜单和选择，并保持已批准的表面角色。
 
@@ -197,6 +197,15 @@ Web 的 [message-results.js](../internal/webui/assets/message-results.js) 复用
 **Decided（Max，2026-12-12）**：在原生应用中，名称 **FerryDrop** 放在已展开的导航菜单中，不再重复显示于时间线页头。Android 使用本地化的应用名称资源作为可供辅助技术识别的抽屉标题，时间线工具栏保留原有操作。iOS 保留菜单标题，并在所有宽度下移除重复的时间线标题，避免旋转手机或扩大窗口后再次出现。Settings、Search、编辑器等上下文标题，以及首次使用时的品牌信息，继续保持清晰可见。
 
 Web 在展开的侧栏中保留现有 **Ferry** 名称。紧凑图标栏隐藏品牌，打开导航抽屉后才显示；不要在会话工具栏重复添加品牌，也不要为了匹配原生商店名称而重命名 Web 应用。保留菜单开关的辅助功能名称与展开状态；打开或关闭移动端抽屉时，不改变草稿、焦点、选择或桌面侧栏偏好。
+
+### iPhone Duo
+
+**建议（Claude，2026-12-24）**：界面随窗口改变大小，不为某台设备单独排版。系统留给 App 处理的两件事由 [Fold.swift](../ios/Ferry/Ferry/Fold.swift) 负责：
+
+- 系统把工具栏竖放在侧边时，聊天页的操作除标题外还带图标；只有标题的项目会留在横向工具栏里，占用消息的高度。横向工具栏仍显示文字。
+- 设备半开时，收到的消息留在竖向折痕之前，发出的消息、输入栏、表单和居中内容留在折痕之后。滚动的文字可以跨过横向折痕。
+
+iOS 27.1 的接口放在编译器版本判断之内，因此 Xcode 26 仍能在不含这些接口的情况下编译本 App。
 
 ### 按职责划分的组件约定
 
@@ -221,21 +230,23 @@ Web 在展开的侧栏中保留现有 **Ferry** 名称。紧凑图标栏隐藏�
 | `SectionCard` | 全宽原生 `OutlinedCard`，16 dp 内容内边距与 10 dp 纵向间隔。紧凑内容示例保留独立比例。 |
 | `ManagementRow` | 设备/标签行共享 56 dp 最小高度、12 dp 间隔与居中对齐；标签、操作和语义由调用方负责。 |
 | `FerryDialogSurface` | 原生 large 形状与 elevated 表面，配套 on-surface 内容。各编辑器负责宽度、内边距及关闭行为；标准确认仍使用 `AlertDialog`。 |
+| `FerryPageDialog` | 覆盖在时间线上的整页（Settings、Devices、Tags、Search history、Change server）。画布颜色铺满窗口，包括系统栏后方；系统栏图标跟随 App 外观；内容留在安全区内。 |
+| `FerryViewerDialog` | 全屏看图：黑色画布铺到系统栏后方，控件在两种外观下都用深色调色板。 |
 
 `FerryTheme` 显式提供 Material3 文字与形状角色。菜单和对话框使用映射后的 elevated 容器角色。外观示例复用真实消息气泡的形状与颜色，同时保留刻意缩小的内容内边距。
 
 | iOS 类别 | 共享约定 |
 | --- | --- |
-| 填充操作 | `ferryProminentAction()` 负责原生 `glassProminent` 及 on-accent 前景。Connect/Send 保留 large 控件，Unlock 保留原生尺寸；其他场景沿用原生 glass、borderless 或 bordered 按钮。 |
-| 应用自有编辑区 | 独立编辑器通过 `ferryInput()` 使用 12 pt 圆角与 1 pt 必要轮廓。输入区不再嵌套这层有边框的表面：透明的 `UITextView` 在外层玻璃内部保留横向 4 pt / 纵向 10 pt 文字内边距及最多五行。原生 Form 字段保持原生。 |
-| 输入区焦点 | `ferryComposer(focused:)` 复用既有编辑器焦点绑定，管理原有 10 pt 内边距与 28 pt 外层玻璃形状，仅在获得焦点时显示 2 pt 强调色轮廓。叠层不处理输入或辅助功能动作。 |
+| 填充操作 | `ferryProminentAction()` 负责原生 `glassProminent` 及 on-accent 前景。Connect 保留 large 控件，Unlock 保留原生尺寸；输入区的 Send 见下文；其他场景沿用原生 glass、borderless 或 bordered 按钮。 |
+| 应用自有编辑区 | 独立编辑器通过 `ferryInput()` 使用 12 pt 圆角与 1 pt 必要轮廓。输入区不再嵌套这层有边框的表面：透明的 `UITextView` 在玻璃输入框内保留横向 4 pt、纵向 13.5 pt 文字内边距及最多五行。原生 Form 字段保持原生。 |
+| 输入框 | 输入框使用 `.regular` 玻璃和 24 pt 圆角，单行高 48 pt，**+** 在开头占 48 pt 的位置。`ComposerActionStyle` 为末端的麦克风和 Send 提供同样的 48 pt 位置；Send 在其中绘制 36 pt 的圆形，用 label 颜色，箭头用系统背景色。使用固定的 `UIColor` 角色让圆形保持实色：层级式的 `.primary` 在玻璃上会变灰。 |
 | Form、List 与导航 | `FerryForm`、`FerryNavigationList`、`ferryRows` 和 `ferryScreen` 负责应用表面；原生 Section、行尺寸、Picker/Toggle 行为及工具栏材质仍由系统控制。 |
-| 消息与输入区构成 | `MessageBubble` 保留 20 pt 圆角、发送方一侧 6 pt 圆角、14 × 9 pt 内容内边距及另一侧 44 pt 留白。Timeline/history 保留 760 pt 阅读宽度上限与 18 pt 侧边距。输入区间隔仍为 10 pt，外层玻璃保留 28 pt 圆角及 10 pt 内边距。 |
+| 消息与输入区构成 | `MessageBubble` 保留 20 pt 圆角、发送方一侧 6 pt 圆角、14 × 9 pt 内容内边距及另一侧 44 pt 留白。Timeline/history 保留 760 pt 阅读宽度上限与 18 pt 侧边距。输入区两侧边距为 16 pt。 |
 | 文字、嵌套卡片与目标 | 消息字号使用原生 subheadline/body/title3，元数据/辅助文字使用 caption 与 footnote，标签使用 caption2。文件/链接/代码/引用卡片分别保留 18/12/8/10 pt 圆角。个人资料/存储点击区域至少 44 pt。 |
 
-这些按场景区分的 iOS 尺寸属于[消息呈现](../ios/Ferry/Ferry/MessagePresentation.swift)、[输入区布局](../ios/Ferry/Ferry/ComposerLayout.swift)和上方链接的组件源码。保留 Dynamic Type 与原生最小值，不要从此表抽取通用圆角或按钮高度。
+这些按场景区分的 iOS 尺寸属于[消息呈现](../ios/Ferry/Ferry/MessagePresentation.swift)、[输入区](../ios/Ferry/Ferry/TimelineView.swift)和上方链接的组件源码。保留 Dynamic Type 与原生最小值，不要从此表抽取通用圆角或按钮高度。
 
-输入区的 modifier 顺序保持为内边距、焦点叠层，最后应用 `glassEffect`。输入区的玻璃使用 `.regular`，不用 `.interactive()`：它是表面而不是控件，附件菜单会在它上方展开。使用可交互玻璃时，启动后压在输入区上方的菜单项常常收不到第一次点击，`+` → Photos 要点好几下（Observed 2026-12-19，iOS 26 模拟器：10 次首次点击丢失 5 次，改用 `.regular` 后 0 次）。[Apple 的 Liquid Glass 指南](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views)要求外观 modifier 放在玻璃效果之前，因为玻璃效果会捕获这些内容并交给容器渲染。切换主题后应检查整个输入区子树：玻璃表面、透明编辑器的文字、Send 的 tint，以及获得焦点时的键盘，并覆盖有待发文件／编辑器禁用的状态。除画布与 token 对比度外，也要验证这些后代的实际外观。由共享组合统一管理外观，使编辑器、操作按钮和键盘一起适应主题。
+输入框的玻璃使用 `.regular`，不用 `.interactive()`：它是表面而不是控件，附件菜单会在它上方展开。使用可交互玻璃时，启动后压在输入区上方的菜单项常常收不到第一次点击，`+` → Photos 要点好几下（Observed 2026-12-19，iOS 26 模拟器：10 次首次点击丢失 5 次，改用 `.regular` 后 0 次）。[Apple 的 Liquid Glass 指南](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views)要求外观 modifier 放在玻璃效果之前，因为玻璃效果会捕获这些内容并交给容器渲染。切换主题后应检查整个输入区子树：玻璃输入框、透明编辑器的文字、Send 圆形，以及获得焦点时的键盘，并覆盖有待发文件／编辑器禁用的状态。除画布与 token 对比度外，也要验证这些后代的实际外观。由共享组合统一管理外观，使编辑器、操作按钮和键盘一起适应主题。
 
 ### 构建示例
 

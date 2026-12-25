@@ -22,6 +22,14 @@ nonisolated struct ImageZoomGeometry {
         return ImageZoomFrame(zoom: zoom, x: min(x, max(-x, frame.x)), y: min(y, max(-y, frame.y)))
     }
 
+    /// The same part of the image after the viewport changed size, as when iPhone Duo opens.
+    func resized(_ frame: ImageZoomFrame, from old: CGSize) -> ImageZoomFrame {
+        guard old.width > 0, old.height > 0, image.width > 0, image.height > 0 else { return clamped(frame) }
+        let ratio = Double(min(viewport.width / image.width, viewport.height / image.height)
+                           / min(old.width / image.width, old.height / image.height))
+        return clamped(ImageZoomFrame(zoom: frame.zoom, x: frame.x * ratio, y: frame.y * ratio))
+    }
+
     func zoomed(_ frame: ImageZoomFrame, to zoom: Double, anchor: CGPoint = .zero) -> ImageZoomFrame {
         let zoom = min(8, max(1, zoom)), ratio = zoom / frame.zoom
         return clamped(ImageZoomFrame(zoom: zoom,
@@ -88,8 +96,11 @@ struct ZoomableImage: View {
                             .labelStyle(.iconOnly).disabled(frame.zoom >= 8)
                     }
                     .buttonStyle(.glass).controlSize(.large).padding(12)
+                    .frame(maxWidth: .infinity).clearOfFold(.leading)
                 }
-                .onChange(of: proxy.size) { _, _ in frame = geometry.clamped(frame) }
+                .onChange(of: proxy.size) { old, new in
+                    frame = ImageZoomGeometry(image: image.size, viewport: new).resized(frame, from: old)
+                }
         }
     }
 }

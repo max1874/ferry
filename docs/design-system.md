@@ -152,7 +152,7 @@ The same border responsibilities apply in Light and Dark:
 | Secondary actions already identified by text or an icon | Use a quiet frame where the component has one, preserving the label, native hit target and focus treatment. Do not borrow a text field's essential outline for every button. |
 | Standalone editable fields and essential control boundaries | Use the neutral control-outline role. Keep text, placeholders and the visible boundary readable against their actual surroundings. |
 | Focus | Use the accent or native accessible focus treatment. Add focus to the existing boundary without shifting layout; never substitute a decorative divider for focus. |
-| Composer | Keep one external surface. The inner editor is transparent and unframed; focus is shown at the outer composer while the editor instance, selection and input behavior remain intact. |
+| Composer | One message field that also holds **+** and its action, without an outline: `elevated` fill with a soft shadow, and in Dark light on its top and bottom edges. The wide Web bar is one external surface. The inner editor is transparent and unframed, and its instance, selection and input behavior remain intact. The caret shows focus in the field; the wide bar also shows it at its outer edge. |
 
 Border widths, corner shapes and insets remain owned by each existing component. A quieter border is a change of semantic role or color, not permission to shrink a hit target or replace a native control. Keep any error border and accompanying explanation distinct from focus.
 
@@ -176,9 +176,9 @@ Before adding a component, look for the existing primitive and its semantic clas
 
 App-owned typography distinguishes body content, headings and metadata through the existing platform text styles. Preserve font scaling, wrapping and the current message text-size preference. Do not fix heights that clip translated labels or large text, reduce touch targets to match an icon's painted bounds, or replace native selectors with custom lists merely to match pixels between platforms.
 
-The narrow composer saves space by folding its upper writing row only while unfocused and empty after trimming whitespace and line breaks, leaving more room for messages while retaining a usable activation target. Background taps and editing dismissal remove actual focus; nonblank drafts stay expanded. The blankness check never modifies the stored draft. Only the collapsed compact editor uses the placeholder Message and hides Send when no attachment is pending; its freed width and gap belong to the same editor. Expanding restores the existing writing layout, contextual placeholder and Send. Any pending attachment keeps Send visible, and focus transfer or activation must not remove it before the action finishes. An already usable wide inline composer retains its existing placeholder and visible Send. This is a spatial change within the same surface and editor.
+On iPhone, on Android and on a narrow Web composer the row is one field: **+**, the text, then the microphone or Send. No control moves when the keyboard opens; the hint rests in the middle and stands beside the caret while editing. A set expiry shows as a short duration in secondary text right after **+**. Send is a circle in the contrast color. Background taps and editing dismissal remove actual focus without changing the draft. The wide Web bar retains its controls, placeholder and visible Send.
 
-Use the existing [adaptive composer contract](composer-layout.md): changes to width or text size preserve the same editor, draft, focus and selection. Theme changes recompose or repaint the existing view; they do not recreate an input, reset an IME composition or replace navigation state. Menus and dialogs preserve their existing action order, cancel/default focus, keyboard behavior and screen-reader names.
+Use the existing [composer contract](composer-layout.md): changes to width or text size preserve the same editor, draft, focus and selection. Theme changes recompose or repaint the existing view; they do not recreate an input, reset an IME composition or replace navigation state. Menus and dialogs preserve their existing action order, cancel/default focus, keyboard behavior and screen-reader names.
 
 ### Time display controls
 
@@ -188,7 +188,7 @@ Do not introduce timezone-specific palette values, borders or typography. Existi
 
 ### Result actions and selection
 
-Favorites, Search and tag/type results reuse existing message menus and selection controls, including their semantic colors, dimensions, context gestures and accessibility labels. Preserve Reply/Copy/Forward/Favorite/Tags/Edit order, put Select messages before Delete, and keep destructive actions last. The result view owns its row identities and selection; sharing a component does not share action scope with hidden chat rows.
+Favorites, Search and tag/type results reuse existing message menus and selection controls, including their semantic colors, dimensions, context gestures and accessibility labels. Preserve Copy/Reply/Forward/Favorite/Tags/Edit order, put Select messages before Delete, and keep destructive actions last. The result view owns its row identities and selection; sharing a component does not share action scope with hidden chat rows.
 
 Web's [message-results.js](../internal/webui/assets/message-results.js) reuses the chat action builder and [selection-actions.js](../internal/webui/assets/selection-actions.js). One toolbar follows the active page header and feedback remains visible when the composer is hidden. Android uses [SelectionActions.kt](../android/app/src/main/java/com/max1874/ferry/SelectionActions.kt) and its message components; iOS uses [MessageSelection.swift](../ios/Ferry/Ferry/MessageSelection.swift) and [SelectionActionsMenu.swift](../ios/Ferry/Ferry/SelectionActionsMenu.swift). Preserve the ownership and changing-result rules in [Selected message actions](message-selection.md#result-contexts). Validate menus and selection at narrow widths in both themes, retaining the approved surface roles.
 
@@ -197,6 +197,15 @@ Web's [message-results.js](../internal/webui/assets/message-results.js) reuses t
 **Decided (Max, 2026-12-12)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
 
 Web keeps its existing **Ferry** identity in the expanded sidebar. The compact rail hides the brand until the navigation drawer is opened; do not add a second brand to the conversation toolbar or rename the Web app to match native store names. Keep the menu toggle's accessible name and expanded state, and preserve drafts, focus, selection and the desktop sidebar preference when opening or closing the mobile drawer.
+
+### iPhone Duo
+
+**Recommended (Claude, 2026-12-24)**: screens resize with the window; nothing is laid out per device. [Fold.swift](../ios/Ferry/Ferry/Fold.swift) owns the two parts the system leaves to the app:
+
+- Where the system stands the bars on a side, chat actions carry a symbol as well as a title, because a title alone stays in a horizontal bar and takes height from the messages. Horizontal bars keep their words.
+- While the device is partly open, received messages stay before an upright fold and outgoing messages, the composer, forms and centered content after it. Scrolling text may cross a level fold.
+
+The iOS 27.1 interfaces are behind a compiler check, so Xcode 26 still builds the app without them.
 
 ### Role-specific component contracts
 
@@ -221,21 +230,23 @@ Extend the existing menu selector group for a matching action instead of copying
 | `SectionCard` | Full-width native `OutlinedCard`, 16 dp content insets and 10 dp vertical spacing. Compact content examples keep their separate scale. |
 | `ManagementRow` | Device/tag rows share a 56 dp minimum, 12 dp spacing and centered alignment; labels, actions and semantics stay with the caller. |
 | `FerryDialogSurface` | Native large shape and elevated surface with on-surface content. Each editor owns width, padding and dismissal behavior. Standard confirmations remain `AlertDialog`. |
+| `FerryPageDialog` | A full page over the timeline (Settings, Devices, Tags, Search history, Change server). The canvas color fills the window behind the system bars, whose icons follow the app's appearance; content stays inside the safe area. |
+| `FerryViewerDialog` | Full-screen images: a black canvas behind the system bars and the dark palette for the controls, in either appearance. |
 
 `FerryTheme` explicitly supplies Material3 typography and shape roles. Menus and dialogs use mapped elevated container roles. Appearance examples reuse real message bubble shapes and colors, retaining their intentionally smaller content insets.
 
 | iOS family | Shared contract |
 | --- | --- |
-| Filled actions | `ferryProminentAction()` owns native `glassProminent` plus on-accent foreground. Connect/Send keep large controls; Unlock keeps its native size. Other contexts retain native glass, borderless or bordered buttons. |
-| App-owned editing | Standalone editors use `ferryInput()` for the 12 pt corner and 1 pt essential outline. The composer does not nest that framed surface: its transparent `UITextView` retains 4 pt horizontal / 10 pt vertical text insets and up to five lines inside the outer glass surface. Native Form fields remain native. |
-| Composer focus | `ferryComposer(focused:)` reuses the existing editor focus binding. It owns the existing 10 pt inset and 28 pt outer glass shape, with a 2 pt accent outline only while focused. The overlay never handles input or accessibility actions. |
+| Filled actions | `ferryProminentAction()` owns native `glassProminent` plus on-accent foreground. Connect keeps the large control; Unlock keeps its native size. The composer's Send is described below. Other contexts retain native glass, borderless or bordered buttons. |
+| App-owned editing | Standalone editors use `ferryInput()` for the 12 pt corner and 1 pt essential outline. The composer does not nest that framed surface: its transparent `UITextView` keeps a 4 pt horizontal and 13.5 pt vertical text inset, and up to five lines, inside the glass field. Native Form fields remain native. |
+| Composer field | The field is `.regular` glass with 24 pt corners, 48 pt high for one line, with **+** in a 48 pt slot at its start. `ComposerActionStyle` gives the microphone and Send the same 48 pt slot at its end; Send draws a 36 pt circle in it, in the label color with a system-background arrow. Fixed `UIColor` roles keep the circle solid: a hierarchical `.primary` turns gray on glass. |
 | Forms, lists and navigation | `FerryForm`, `FerryNavigationList`, `ferryRows` and `ferryScreen` own app surfaces; native sections, row sizing, Picker/Toggle behavior and toolbar materials remain in control. |
-| Messages and composition | `MessageBubble` retains 20 pt corners with a 6 pt sender-side corner, 14 × 9 pt content insets and 44 pt opposite-side inset. Timeline/history retain a 760 pt readable maximum and 18 pt side insets. Composer spacing stays 10 pt; outer glass keeps 28 pt corners and 10 pt insets. |
+| Messages and composition | `MessageBubble` retains 20 pt corners with a 6 pt sender-side corner, 14 × 9 pt content insets and 44 pt opposite-side inset. Timeline/history retain a 760 pt readable maximum and 18 pt side insets. The composer keeps 16 pt side margins. |
 | Type, nested cards and targets | Native subheadline/body/title3 serve message sizes; caption and footnote serve metadata/support. Tags use caption2. File/link/code/reply cards retain respective 18/12/8/10 pt corners. Profile/storage hit regions remain at least 44 pt. |
 
-These context-specific iOS measurements belong to [message presentation](../ios/Ferry/Ferry/MessagePresentation.swift), [composer layout](../ios/Ferry/Ferry/ComposerLayout.swift) and the component source linked above. Preserve Dynamic Type and native minimums; do not extract a universal radius or button height from this table.
+These context-specific iOS measurements belong to [message presentation](../ios/Ferry/Ferry/MessagePresentation.swift), [the composer](../ios/Ferry/Ferry/TimelineView.swift) and the component source linked above. Preserve Dynamic Type and native minimums; do not extract a universal radius or button height from this table.
 
-Keep the composer modifier order as padding, focus overlay, then `glassEffect`. The composer glass is `.regular`, never `.interactive()`: it is a surface, not a control, and the attachment menu opens over it. With interactive glass the menu item lying over the composer often ignored its first tap after launch, so `+` → Photos took several taps (Observed 2026-12-19, iOS 26 Simulator: 5 of 10 first taps lost, 0 of 10 with `.regular`). [Apple's Liquid Glass guidance](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views) places appearance modifiers before the glass effect because it captures their content for its container. Inspect the whole composer subtree after a theme change: glass surface, transparent editor text, Send tint and the keyboard when focused, including the queued/disabled state. Validate those descendants as well as the canvas and token contrast. Keep appearance ownership in the shared composition so its editor, actions and keyboard adapt together.
+The field's glass is `.regular`, never `.interactive()`: it is a surface, not a control, and the attachment menu opens over it. With interactive glass the menu item lying over the composer often ignored its first tap after launch, so `+` → Photos took several taps (Observed 2026-12-19, iOS 26 Simulator: 5 of 10 first taps lost, 0 of 10 with `.regular`). [Apple's Liquid Glass guidance](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views) places appearance modifiers before the glass effect because it captures their content for its container. Inspect the whole composer subtree after a theme change: glass field, transparent editor text, Send circle and the keyboard when focused, including the queued/disabled state. Validate those descendants as well as the canvas and token contrast. Keep appearance ownership in the shared composition so its editor, actions and keyboard adapt together.
 
 ### Construction examples
 

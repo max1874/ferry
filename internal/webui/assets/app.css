@@ -290,24 +290,22 @@ body.compact-sidebar { --content-left: 56px; }
 .composer-tools-start { grid-column: 1; grid-row: 1; justify-self: start; }
 .composer-tools-end { grid-column: 3; grid-row: 1; justify-self: end; }
 .composer-row textarea { grid-column: 2; grid-row: 1; min-width: 0; padding-inline: 8px; scrollbar-gutter: stable; }
-/* A folded preview keeps the same editor and hit area. Clip its ink to the
-   existing content box so another line cannot peek through its padding. */
-.composer.is-collapsed .composer-row textarea { white-space: pre; mask: linear-gradient(currentColor 0 0) content-box; }
-/* Keep Send measurable for the full inline layout, but give its width and gap
-   to the resting field. It leaves painting, hit testing and the tab order. */
-.composer.is-collapsed:not(.has-attachment) .send { position: absolute; visibility: hidden; }
-.composer.is-stacked { border-radius: 32px; }
-.composer.is-stacked .composer-row { grid-template-columns: minmax(0, 1fr) max-content; }
-.composer.is-stacked .composer-row textarea { grid-column: 1 / -1; grid-row: 1; }
-.composer.is-stacked .composer-tools-start { grid-column: 1; grid-row: 2; }
-.composer.is-stacked .composer-tools-end { grid-column: 2; grid-row: 2; }
-.composer.is-tools-wrapped .composer-tools-start { grid-column: 1 / -1; }
-.composer.is-tools-wrapped .composer-tools-end { grid-column: 1 / -1; grid-row: 3; }
-/* Older browsers must reserve scrollbar space too, so draft length cannot
-   alternate the composer between inline and stacked layouts. */
-@supports not (scrollbar-gutter: stable) {
-  .composer-row textarea { overflow-y: scroll; }
-}
+/* A narrow row is one field holding "+", the text and the microphone or Send.
+   It has no outline: a soft shadow lifts it in Light, and in Dark light catches
+   its top and bottom edges. The form itself draws nothing. */
+.composer.is-compact { min-height: 0; padding: 0; background: none; border: 0; border-radius: 0; outline: 0; box-shadow: none; }
+.is-compact .composer-row { grid-template-columns: max-content minmax(0, 1fr) 48px; gap: 0; background: var(--menu); border-radius: 24px; box-shadow: inset 0 .67px 0 rgb(255 255 255 / .26), inset 0 -.67px 0 rgb(255 255 255 / .26), 0 0 0 .5px rgb(20 22 30 / .07), 0 5px 18px var(--composer-shadow); }
+.is-compact .composer-tools-start { flex-wrap: nowrap; }
+.is-compact #attach { position: relative; z-index: 1; } /* Keeps its whole width where the duration tucks in beside it. */
+.is-compact .composer-row textarea { min-height: 48px; max-height: calc(7.5em + 25.5px); padding: 12.75px 4px; scrollbar-gutter: auto; scrollbar-width: none; }
+.is-compact .composer-row textarea:placeholder-shown:not(:focus) { text-align: center; }
+.is-compact :is(#attach, #voice-record, .send) { width: 48px; height: 48px; color: var(--text); background: none; }
+.is-compact :is(#attach, #voice-record) svg { width: 24px; height: 24px; }
+.is-compact .send svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; stroke-width: 2.6; color: var(--on-contrast); background: var(--contrast); }
+.is-compact .send:disabled svg { color: var(--faint); background: var(--soft); }
+.is-compact:not(.offers-send) .send, .is-compact.offers-send #voice-record { display: none; }
+.is-compact :is(#reply-quote, #attachment-queue, #voice-controls) { margin: 0 0 8px; padding: 6px 10px; background: var(--field); border: 1px solid var(--border); border-radius: 16px; }
+.composer:not(.is-compact) #choose-expiry { display: none; }
 .attachment-picker { flex: 0 0 auto; }
 .attach, .send { width: 40px; height: 40px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
 .attach { background: var(--soft); }
@@ -340,9 +338,10 @@ textarea:disabled { color: var(--faint); }
 .footnote:empty { position: absolute; width: 0; margin: 0; }
 .footnote.error { color: var(--error); }
 
-.attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; width: min(248px, 100%); padding: 7px; color: var(--text); background: var(--menu); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }
+.attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; max-height: calc(100dvh - var(--composer-clearance, 0px) - 16px); overflow-y: auto; width: min(248px, 100%); padding: 7px; color: var(--text); background: var(--menu); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }
 .attachment-menu > button { width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px; color: var(--text); text-align: left; background: transparent; border: 0; border-radius: 12px; cursor: pointer; }
-.attachment-menu > button:hover, .attachment-menu > button:focus-visible { background: var(--hover); }
+.attachment-menu > button:enabled:is(:hover, :focus-visible) { background: var(--hover); }
+.attachment-menu > button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .attachment-menu-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 11px; color: inherit; background: var(--soft); }
 .attachment-menu-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .attachment-menu strong, .attachment-menu small { display: block; }
@@ -404,7 +403,7 @@ textarea:disabled { color: var(--faint); }
   /* Expanding the rail overlays the page instead of squeezing a 320px chat. */
   body { --content-left: 56px; }
   .sidebar { max-width: calc(100vw - 32px); }
-  .conversation { padding: 72px 12px max(132px, var(--composer-clearance, 0px)); }
+  .conversation { padding: 72px 12px var(--composer-clearance, 132px); }
   .devices-page { padding: 40px 16px 64px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }

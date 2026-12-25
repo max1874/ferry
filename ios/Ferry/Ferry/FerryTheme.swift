@@ -64,21 +64,6 @@ extension View {
         buttonStyle(.glassProminent).tint(FerryTheme.accent).foregroundStyle(FerryTheme.onAccent)
     }
 
-    /// The composer is one editing surface. Its existing focus binding highlights the outer glass;
-    /// the stable native text view remains transparent instead of drawing a second inner outline.
-    func ferryComposer(focused: Bool) -> some View {
-        padding(10)
-            .overlay {
-                RoundedRectangle(cornerRadius: 28)
-                    .strokeBorder(focused ? FerryTheme.accent : Color.clear, lineWidth: 2)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
-            // Not `.interactive()`: the attachment menu opens over this surface, and interactive glass
-            // swallowed the first tap on the menu item above it (+ then Photos needed several taps).
-            // Glass captures the styled content for its container; keep appearance modifiers before it.
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
-    }
-
     /// Standalone editors need their own field surface and essential boundary.
     func ferryInput() -> some View {
         background(FerryTheme.input, in: .rect(cornerRadius: 12))
@@ -89,12 +74,28 @@ extension View {
     }
 }
 
+/// A wide window keeps rows as wide as the timeline, a fold keeps them after it; otherwise the system's margins.
+private nonisolated struct FormMargins: Equatable {
+    var leading: CGFloat?
+    var trailing: CGFloat?
+
+    init() {}
+    init(_ view: GeometryProxy) {
+        let fold = view.foldInsets.leading, spare = (view.size.width - 760) / 2
+        if fold > 0 { leading = fold } else if spare > 20 { leading = spare; trailing = spare }
+    }
+}
+
 /// Native Forms retain their section headers, row sizing, pickers and accessibility behavior.
 struct FerryForm<Content: View>: View {
     @ViewBuilder var content: () -> Content
+    @State private var margins = FormMargins()
 
     var body: some View {
         Form { content().ferryRows() }
+            .contentMargins(.leading, margins.leading, for: .scrollContent)
+            .contentMargins(.trailing, margins.trailing, for: .scrollContent)
+            .onGeometryChange(for: FormMargins.self) { FormMargins($0) } action: { margins = $0 }
             .scrollContentBackground(.hidden)
             .ferryScreen()
     }

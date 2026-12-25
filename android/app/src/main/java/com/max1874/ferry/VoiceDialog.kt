@@ -29,7 +29,7 @@ private val mic = listOf("M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z", "M5 11v1a7 7 0 0
 internal fun VoiceButton(enabled: Boolean, onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).semantics {
         contentDescription = "Record voice message"
-    }) { StrokeIcon(mic, LocalContentColor.current, size = 22.dp) }
+    }) { StrokeIcon(mic, LocalContentColor.current, size = 24.dp) }
 }
 
 @Composable

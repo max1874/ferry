@@ -19,7 +19,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 internal fun TimelineNavigation(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit) {
     var manage by remember { mutableStateOf(false) }
     LaunchedEffect(open) { if (open) model.loadTimelines() else manage = false }
-    Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Timeline", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         if (state.timelines.isNotEmpty()) Box {
             IconButton({ manage = true }, Modifier.semantics { contentDescription = "Manage timelines" }) {
@@ -42,7 +42,7 @@ internal fun TimelineNavigation(state: FerryUiState, model: FerryViewModel, open
             badge = { if (row.protected) Text("Managed", style = MaterialTheme.typography.labelSmall) },
             modifier = Modifier.padding(horizontal = 12.dp).semantics { this.selected = selected })
     }
-    if (state.timelines.isEmpty() && state.timelineError == null) Text(if (state.legacyFeed)
+    if ((state.legacyFeed || state.timelinesMissing) && state.timelineError == null) Text(if (state.legacyFeed)
         "Older Ferry server: only Default, with sending, saving and deleting. Update the server for favorites, search, tags and the other newer features."
         else "Only Default is available on this server.",
         Modifier.padding(horizontal = 28.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)

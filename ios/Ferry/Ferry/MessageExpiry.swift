@@ -54,6 +54,7 @@ struct ExpiryBadge: View {
             Image(systemName: "timer")
             Text(verbatim: MessageExpiry.remaining(until: expiresAt, now: ticker.now)).monospacedDigit()
         }
+        .fixedSize() // The line keeps its first width, and "59m" is wider than "1h".
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: detail))
         .help(Text(verbatim: detail))
@@ -70,16 +71,15 @@ enum ExpirySheet: String, Identifiable {
     var id: Self { self }
 }
 
-/// The composer's timer, right of "+". The choice applies to the next send only; the chat presents its sheets.
+/// The timer inside the composer's "+" menu. The choice applies to the next send only; the chat presents its sheets.
 struct ComposerExpiryMenu: View {
     let model: AppModel
-    let disabled: Bool
     @Binding var sheet: ExpirySheet?
 
     var body: some View {
         let choice = model.expiryChoice
         Menu {
-            Section("Message expiry") {
+            Section {
                 option(nil, choice: choice)
                 ForEach(MessageExpiry.presets, id: \.self) { seconds in option(seconds, choice: choice) }
                 // Also when Custom… is already checked: tapping it edits the value.
@@ -90,29 +90,14 @@ struct ComposerExpiryMenu: View {
                 Text(verbatim: "Applies to your next send. Default: \(MessageExpiry.label(model.expiryDefault)).")
             }
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "timer")
-                if let choice { Text(verbatim: MessageExpiry.compact(choice)).font(.subheadline.weight(.semibold)).monospacedDigit() }
-            }
-            .modifier(AccentWhenSet(on: choice != nil))
+            Label("Message expiry", systemImage: "timer")
+            Text(verbatim: MessageExpiry.label(choice, off: "Off"))
         }
-        .buttonStyle(.glass).controlSize(.large)
-        .disabled(disabled)
-        .accessibilityLabel("Message expiry")
-        .accessibilityValue(Text(verbatim: MessageExpiry.label(choice)))
         .accessibilityIdentifier("message-expiry")
     }
 
     private func option(_ seconds: Int?, choice: Int?) -> some View {
         Toggle(MessageExpiry.label(seconds), isOn: Binding(get: { choice == seconds }, set: { _ in model.chooseExpiry(seconds) }))
-    }
-}
-
-/// Off, the timer looks like the composer's other buttons; set, it takes the accent color.
-private struct AccentWhenSet: ViewModifier {
-    let on: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if on { content.foregroundStyle(Color.accentColor) } else { content }
     }
 }
 

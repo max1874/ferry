@@ -93,6 +93,7 @@ private struct AccessView: View {
             .frame(maxWidth: 560)
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
+            .clearOfFold(.leading)
         }
         .ferryScreen()
         .alert("Change server?", isPresented: $confirmingChange) {

@@ -232,20 +232,14 @@ test('expiry badge in Search, Favorites and filter results; one shared minute ti
   assert.equal(await left.innerText(), '<1m', 'Past due stays until the server recalls it');
   assert.equal(await expiryTickerCount(), 1, 'Repainting does not schedule another expiry ticker');
 
-  // At 320px the set timer keeps its duration as a corner badge and the field stays usable.
+  // At 320px the duration stands beside "+", clear of the text.
   { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value=""]').click(); await page.keyboard.press('Escape'); }
   await choose(page, '1 week');
   await page.setViewportSize({width: 320, height: 640});
-  await page.locator('#sidebar-toggle[aria-expanded="false"]').waitFor();
-  // The narrow styles are laid out with the next frame; before it the composer still has part of the wide layout.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const row = await page.evaluate(() => ['#attach', '#expiry-button', '#text', '#voice-record', '#send'].map(s => document.querySelector(s).getBoundingClientRect().toJSON()));
-  const [plus, clock, field, voice, send] = row, tools = [plus, clock, voice, send];
-  for (let i = 0; i < tools.length; i++) {
-    assert.ok(field.bottom <= tools[i].top && tools[i].right <= 320, `control ${i} overlaps the writing row or overflows`);
-    if (i) assert.ok(tools[i - 1].right <= tools[i].left + 0.5, `control ${i} overlaps its neighbor`);
-  }
-  assert.ok(clock.width <= 42 && field.left <= plus.left && field.right >= send.right, 'The editor uses the full row above the timer and other controls');
+  await page.locator('#composer.is-compact').waitFor();
+  assert.equal(await timer(page).count(), 0);
+  const [plus, badge, field] = await Promise.all(['#attach', '#expiry-value', '#text'].map(s => page.locator(s).boundingBox()));
+  assert.ok(badge.x > plus.x && badge.x + badge.width <= field.x && field.x + field.width <= 320, JSON.stringify({plus, badge, field}));
   assert.equal(await shown(page), '1w');
   await screenshot(page, 'expiry-320.png');
   assert.deepEqual(errors, []);

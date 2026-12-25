@@ -87,6 +87,7 @@ struct FilteredTimeline: View {
                 .environment(\.openQuote, QuoteAction { locateQuote($0) })
                 .environment(\.openGallery, GalleryAction { galleryID = $0 })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
+                .clearOfFold(.leading)
             }
             .prefetchHistory(toward: .more, available: loaded && before > 0 && job == nil && locating == nil && galleryID == nil && model.isActive, identity: revision) { load(more: true) }
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {

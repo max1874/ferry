@@ -13,10 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +31,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -49,7 +49,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -74,12 +73,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.unit.round
@@ -98,6 +97,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -120,12 +120,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material3.HorizontalDivider
 
 @Composable
 internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: FerryPickers, state: FerryUiState, onCamera: (CameraKind) -> Unit) {
@@ -149,7 +149,10 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         LocalSystemTimeZone provides systemTimeZone, LocalDisplayTimeZone provides FerryTimeZones.effective(state.display, systemTimeZone)) {
     FerryTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = LocalFerryColors.current.navigation, contentColor = MaterialTheme.colorScheme.onBackground) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
+            // The page color runs under the system's bottom bar: the composer has no band of its own.
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                .background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
             NowPlayingBar(model)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.locked) {
@@ -280,24 +283,24 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: Serv
 @Composable
 private fun ServerChangeDialog(state: FerryUiState, model: FerryViewModel) {
     val change = state.serverChange ?: return
-    Dialog(onDismissRequest = model::cancelServerChange,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
-            SetupScreen(state, model, change)
-        }
-    }
+    FerryPageDialog(model::cancelServerChange, secure = state.lockConfigured) { SetupScreen(state, model, change) }
 }
+
+/** Pixels; the list stops at its end. */
+private const val BEYOND_END = 100_000f
 
 /** The chat's jump-to-latest arrow, for a list that shows the oldest message first. */
 internal object JumpToLatest {
-    /** The newest message has scrolled out of view, not merely a few pixels. */
-    fun away(lastVisibleIndex: Int?, itemCount: Int): Boolean =
-        itemCount > 0 && lastVisibleIndex != null && lastVisibleIndex < itemCount - 1
+    /** An offset past any row, so a request for the last row lands on its end even when it is taller than the screen. */
+    const val END = 1_000_000
+
+    /** The newest message has scrolled out of view, not merely a few pixels. A file group is one tall row. */
+    fun away(lastVisibleIndex: Int?, itemCount: Int, hiddenBelow: Int = 0, viewport: Int = 0): Boolean =
+        itemCount > 0 && lastVisibleIndex != null && (lastVisibleIndex < itemCount - 1 || hiddenBelow > viewport / 2)
 
     /** Sender identity never overrides a reader who has left the bottom. */
-    fun follows(previousCount: Int, count: Int, atBottom: Boolean): Boolean =
-        count > previousCount && (previousCount == 0 || atBottom)
+    fun follows(previousNewest: Long, newest: Long, atBottom: Boolean): Boolean =
+        newest > previousNewest && (previousNewest == 0L || atBottom)
 }
 
 @Composable
@@ -321,6 +324,7 @@ private fun TimelineScreen(
     val filtered = state.search?.takeIf { it.filter }
     val displayed = filtered?.hits ?: state.messages
     val restored = remember { model.readingPosition }
+    val openedTimeline = remember { state.timelineId }
     val chatState = rememberLazyListState(restored?.index ?: 0, restored?.offset ?: 0)
     val filterState = rememberLazyListState()
     val listState = if (filtered == null) chatState else filterState
@@ -337,18 +341,34 @@ private fun TimelineScreen(
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     LifecycleResumeEffect(drawer) { onPauseOrDispose { scope.launch { drawer.close() } } }
-    var previousCount by remember { mutableStateOf(if (restored == null) 0 else state.messages.size) }
+    var previousNewest by remember(state.timelineId) { mutableStateOf(if (restored == null || state.timelineId != openedTimeline) 0L else state.messages.lastOrNull()?.sequence ?: 0L) }
     val awayFromNewest by remember(listState) {
-        derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
+        derivedStateOf { listState.layoutInfo.let {
+            val last = it.visibleItemsInfo.lastOrNull()
+            JumpToLatest.away(last?.index, it.totalItemsCount, last?.run { offset + size - it.viewportEndOffset } ?: 0, it.viewportSize.height)
+        } }
     }
     // Read when the reader's own scroll ends, so a row that grows after it was placed
     // (an image loading) does not count as leaving the bottom.
-    var atBottom by remember(listState) { mutableStateOf(restored?.atBottom ?: true) }
+    var atBottom by remember(listState) {
+        // A list already laid out is the chat coming back from a filter, where the reader left it.
+        val laidOut = Snapshot.withoutReadObservation { listState.layoutInfo.totalItemsCount > 0 }
+        mutableStateOf(if (laidOut) Snapshot.withoutReadObservation { !listState.canScrollForward } else restored?.atBottom ?: true)
+    }
+    // Without a new row, only a growing row, the keyboard, a longer draft or a reply card can push the end out of
+    // view: a reader at the bottom stays there. Raw, because an ordinary scroll would count as the reader's own.
     LaunchedEffect(listState) {
-        var first = true
-        snapshotFlow { listState.isScrollInProgress }.collect {
-            if (first && restored != null) first = false
-            else { first = false; if (!it) atBottom = !listState.canScrollForward }
+        var scrolling = false
+        var count = 0
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            Triple(listState.isScrollInProgress, layout.totalItemsCount,
+                layout.viewportSize.height to layout.visibleItemsInfo.lastOrNull()?.run { index to offset + size })
+        }.collect { (scrollingNow, countNow, _) ->
+            if (scrolling && !scrollingNow) atBottom = !listState.canScrollForward
+            else if (!scrollingNow && listState === chatState && countNow == count && atBottom && listState.canScrollForward)
+                listState.dispatchRawDelta(BEYOND_END)
+            scrolling = scrollingNow; count = countNow
         }
     }
     // Decided against the layout from before the new rows; the request applies in the
@@ -359,20 +379,35 @@ private fun TimelineScreen(
     LaunchedEffect(state.reveal?.request) {
         val reveal = state.reveal ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
-        if (index >= 0) { atBottom = false; listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0) }
+        if (index >= 0) {
+            atBottom = false
+            listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0)
+            atBottom = !listState.canScrollForward // The message may be among the newest.
+        }
     }
     val historyHead = if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0
     val working = if (filtered == null && state.timelineProtected) state.agent.progress.working else emptyList()
     val count = rows.size + historyHead
-    val follow = batch == null &&
-        JumpToLatest.follows(previousCount, count, atBottom)
+    // Only the chat runs oldest first; a filter's newest match is its first row.
+    // By the newest message, not a count: a file can join the last group, and a recall can arrive with a message.
+    val newest = displayed.lastOrNull()?.sequence ?: 0L
+    val follow = batch == null && filtered == null && JumpToLatest.follows(previousNewest, newest, atBottom)
+    var firstRow by remember { mutableStateOf<String?>(null) }
     SideEffect {
-        previousCount = count
-        if (follow) listState.requestScrollToItem(count + working.size - 1)
+        if (filtered != null) return@SideEffect
+        previousNewest = newest
+        // The list holds its place by the first row in view, and "Load older messages" stays first while rows
+        // arrive under it. Hold the oldest message that was already here instead.
+        val older = if (listState.firstVisibleItemIndex == 0) rows.indexOfFirst { it.key == firstRow } else 0
+        if (older > 0) listState.layoutInfo.visibleItemsInfo.find { it.key == firstRow }
+            ?.let { listState.requestScrollToItem(older + historyHead, -it.offset) }
+        firstRow = rows.firstOrNull()?.key
+        val leaving = listState.isScrollInProgress && listState.canScrollForward // atBottom settles when the scroll ends.
+        if (follow && !leaving) { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) } // Also a first load.
     }
     LaunchedEffect(working) {
         if (working.isNotEmpty() && batch == null && atBottom && !listState.isScrollInProgress && state.reveal == null)
-            listState.scrollToItem(count + working.size - 1)
+            listState.scrollToItem(count + working.size - 1, JumpToLatest.END)
     }
     // The selection footer keeps the composer's height, so the list does not move when selection starts.
     var composerHeight by remember { mutableStateOf(0) }
@@ -467,7 +502,7 @@ private fun TimelineScreen(
             }
             // Return to the newest message without sending the draft.
             if (filtered == null && awayFromNewest) SmallFloatingActionButton(
-                onClick = { atBottom = true; listState.requestScrollToItem(count + working.size - 1) },
+                onClick = { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
                     .semantics { contentDescription = "Jump to latest message" },
                 shape = CircleShape,
@@ -611,14 +646,14 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
-                if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
-                if (state.search != null) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
                 if (message is FerryMessage.Text) {
                     DropdownMenuItem({ Text("Copy") }, { menu = null; model.messageTextToCopy(message, actionContext)?.let { clipboard.setText(AnnotatedString(it)); confirmCopy(context) } }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id, actionContext) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
+                if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
+                if (state.search != null) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
                 if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message, actionContext) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 if (state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
@@ -864,13 +899,9 @@ private fun dismissComposerFocus(focus: FocusManager, view: View) {
 internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit,
                       onCamera: (CameraKind) -> Unit, active: Boolean = true) {
     var menuOpen by remember { mutableStateOf(false) }
+    var expiryOpen by remember { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
-    var editorCollapsed by remember { mutableStateOf(false) }
-    val sendInteraction = remember { MutableInteractionSource() }
-    var leadingFocused by remember { mutableStateOf(false) }
-    var trailingFocused by remember { mutableStateOf(false) }
-    var sendFocused by remember { mutableStateOf(false) }
-    val sendPressed by sendInteraction.collectIsPressedAsState()
+    var controlsFocused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val view = LocalView.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -885,22 +916,19 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
     // The timeline stays composed under navigation and sheets. Retire its focus when covered,
     // but never clear a different field that already owns focus in the newly opened surface.
     LaunchedEffect(active) {
-        if (!active && (editorFocused || leadingFocused || trailingFocused || sendFocused)) dismissComposerFocus(focus, view)
+        if (!active && (editorFocused || controlsFocused)) dismissComposerFocus(focus, view)
     }
-    BackHandler(enabled = active && (editorFocused || leadingFocused || trailingFocused || sendFocused)) {
+    BackHandler(enabled = active && (editorFocused || controlsFocused)) {
         dismissComposerFocus(focus, view)
         keyboard?.hide()
     }
-    val minimumTextWidth = with(LocalDensity.current) { 200.dp.toPx() }
-    // Admit the full inline writing area only after the native editor reports its scaled font and insets.
-    var minimumEditorWidth by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     if (state.pasteOffer != null) AlertDialog(
         onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
         text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Your existing draft stays.") },
         confirmButton = { TextButton(onClick = { model.finishPaste(true) }) { Text("Queue .txt") } },
         dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Keep as text") } },
     )
-    Column(Modifier.fillMaxWidth().background(LocalFerryColors.current.navigation).padding(horizontal = 10.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
         state.draftError?.let { ErrorText(it) }
         state.statusMessage?.let {
@@ -920,67 +948,53 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         if (state.timelineProtected) AgentBar(state, model)
         if (state.reply != null) ReplyPreview(state, model)
         if (state.files.isNotEmpty()) SendQueue(state, model)
-        Surface(shape = RoundedCornerShape(28.dp), color = LocalFerryColors.current.input,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, if (editorFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
-            AdaptiveComposerLayout(
-                minimumInlineEditorWidth = { minimumEditorWidth },
-                // Keep Send in place while a press or keyboard focus moves away from the editor.
-                editorFocused = { editorFocused || leadingFocused || trailingFocused || sendFocused || sendPressed },
-                draftIsBlank = state.draft.trim().isEmpty(),
-                hasPendingAttachments = state.files.isNotEmpty() || state.preparingFile ||
-                    state.pendingCamera?.preparing == true || state.agent.media != null,
-                onCollapsedChange = { editorCollapsed = it },
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                leadingActions = {
-                    Row(Modifier.onFocusChanged { leadingFocused = it.hasFocus }.focusGroup(),
-                        verticalAlignment = Alignment.Bottom) {
-                        Box {
-                            TextButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp).semantics { contentDescription = "Add attachments" }) { Text("+", fontSize = 26.sp) }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() }, leadingIcon = { ActionMenuIcon(photoIconPaths) })
-                                DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() }, leadingIcon = { ActionMenuIcon(folderIconPaths) })
-                            }
-                        }
-                        if (state.showsExpiry) ExpiryButton(state, model)
+        val canCapture = state.captureEligible && !state.capturing
+        // Every intake eventually joins files; copies and captures being prepared come first.
+        val offersSend = state.draft.isNotBlank() || state.files.isNotEmpty() || state.preparingFile ||
+            state.pendingCamera?.preparing == true || state.agent.media != null
+        // No outline: a soft shadow lifts the field in Light; in Dark light catches its top and bottom edges.
+        val edge = Brush.verticalGradient(0f to Color.White.copy(alpha = .26f), .3f to Color.Transparent, .7f to Color.Transparent, 1f to Color.White.copy(alpha = .26f))
+        Surface(Modifier.onFocusChanged { controlsFocused = it.hasFocus }, shape = RoundedCornerShape(24.dp),
+            color = LocalFerryColors.current.elevated, contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp, border = BorderStroke(.67.dp, edge)) { Row(verticalAlignment = Alignment.Bottom) {
+            // A reply takes no files, but it can still expire.
+            val offersMore = state.canAddFiles || canCapture || state.showsExpiry && !state.isSending
+            Box {
+                Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                    .clickable(enabled = offersMore, role = Role.Button) { menuOpen = true }
+                    .semantics {
+                        contentDescription = "Add attachments"
+                        if (state.expiryChoice > 0) stateDescription = "Message expiry: ${Durations.label(state.expiryChoice)}"
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        StrokeIcon(addIconPaths, MaterialTheme.colorScheme.onSurface.copy(alpha = if (offersMore) 1f else 0.38f), size = 26.dp)
                     }
-                },
-                editor = {
-                    MessageInput(state, model, Modifier.fillMaxWidth(), collapsed = editorCollapsed, onTextMetrics = { textSize, padding ->
-                        minimumEditorWidth = maxOf(minimumTextWidth, 12 * textSize) + padding
-                    }, onFocus = { editorFocused = it })
-                },
-                trailingActions = {
-                    Row(Modifier.onFocusChanged { trailingFocused = it.hasFocus }.focusGroup(),
-                        verticalAlignment = Alignment.Bottom) {
-                        val canCapture = state.captureEligible && !state.capturing
-                        CameraButton(canCapture, onCamera)
-                        VoiceButton(canCapture, model::requestVoice)
+                    if (state.expiryChoice > 0) Text(Durations.compact(state.expiryChoice), Modifier.offset((-6).dp).clearAndSetSemantics {},
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (state.showsExpiry) {
+                        DropdownMenuItem(text = { Text("Message expiry") }, onClick = { menuOpen = false; expiryOpen = true },
+                            enabled = !state.isSending, leadingIcon = { ActionMenuIcon(timerIconPaths) },
+                            trailingIcon = { Text(if (state.expiryChoice > 0) Durations.compact(state.expiryChoice) else "Off") })
+                        HorizontalDivider()
                     }
-                },
-                sendAction = {
-                    val retry = state.files.firstOrNull()?.error != null && !state.isSending
-                    Button(
-                        onClick = model::send,
-                        enabled = state.canSend,
-                        shape = CircleShape,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                        modifier = Modifier.size(if (retry) 56.dp else 48.dp).onFocusChanged { sendFocused = it.hasFocus }.semantics {
-                            contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
-                        },
-                        interactionSource = sendInteraction,
-                        colors = ButtonDefaults.buttonColors(),
-                    ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
-                },
-            )
-        }
-
-        Text(
-            "Your data stays on this Ferry server.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),
-        )
+                    DropdownMenuItem(text = { Text("Record video") }, onClick = { menuOpen = false; onCamera(CameraKind.Video) },
+                        enabled = canCapture, leadingIcon = { ActionMenuIcon(videoIconPaths) })
+                    DropdownMenuItem(text = { Text("Take photo") }, onClick = { menuOpen = false; onCamera(CameraKind.Photo) },
+                        enabled = canCapture, leadingIcon = { ActionMenuIcon(cameraIcon) })
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() },
+                        enabled = state.canAddFiles, leadingIcon = { ActionMenuIcon(folderIconPaths) })
+                    DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() },
+                        enabled = state.canAddFiles, leadingIcon = { ActionMenuIcon(photoIconPaths) })
+                }
+                ExpiryMenu(state, model, expiryOpen) { expiryOpen = false }
+            }
+            MessageInput(state, model, Modifier.weight(1f).heightIn(min = 48.dp), onFocus = { editorFocused = it })
+            // Both actions take the same room, so swapping them never rewraps the text.
+            if (offersSend) SendButton(state, model::send) else VoiceButton(canCapture, model::requestVoice)
+        } }
     }
 }
 
@@ -988,18 +1002,25 @@ private val cameraIcon = listOf("M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1
     "M16 13a4 4 0 1 1-8 0a4 4 0 1 1 8 0z")
 
 @Composable
-private fun CameraButton(enabled: Boolean, capture: (CameraKind) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(48.dp).semantics {
-            contentDescription = "Camera"
-        }) { StrokeIcon(cameraIcon, LocalContentColor.current, size = 22.dp) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem({ Text("Take photo") }, { open = false; capture(CameraKind.Photo) }, enabled = enabled, leadingIcon = { ActionMenuIcon(cameraIcon) })
-            DropdownMenuItem({ Text("Record video") }, { open = false; capture(CameraKind.Video) }, enabled = enabled, leadingIcon = { ActionMenuIcon(videoIconPaths) })
+private fun SendButton(state: FerryUiState, send: () -> Unit) {
+    val retry = state.files.firstOrNull()?.error != null && !state.isSending
+    val colors = MaterialTheme.colorScheme
+    val content = if (state.canSend) colors.inverseOnSurface else colors.onSurface.copy(alpha = 0.38f)
+    Box(Modifier.size(48.dp).clip(CircleShape)
+        .clickable(enabled = state.canSend, role = Role.Button, onClick = send)
+        .semantics {
+            contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
+        }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(36.dp)
+            .background(if (state.canSend) colors.inverseSurface else colors.onSurface.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            StrokeIcon(if (retry) retryIcon else sendIcon, content, size = if (retry) 16.dp else 20.dp)
         }
     }
 }
+
+private val sendIcon = listOf("M6 12l6-6 6 6", "M12 18V6")
+private val retryIcon = listOf("M21 12a9 9 0 1 1-2.6-6.4L21 8", "M21 3v5h-5")
 
 @Composable
 internal fun ErrorText(value: String) {

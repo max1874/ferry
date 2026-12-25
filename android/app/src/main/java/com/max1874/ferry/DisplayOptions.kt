@@ -66,4 +66,4 @@ data class DisplayOptions(
 
 internal fun validProfileName(value: String): Boolean = value.toByteArray(Charsets.UTF_8).size <= 64 && value.none(Char::isISOControl)
 
-internal val FerryUiState.showsExpiry: Boolean get() = display.expiringMessages && !legacyFeed
+internal val FerryUiState.showsExpiry: Boolean get() = display.expiringMessages && !legacyFeed && !timelineProtected

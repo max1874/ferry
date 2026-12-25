@@ -519,6 +519,8 @@ struct UnlockView: View {
             Button("Unlock", action: unlock).ferryProminentAction().disabled(password.isEmpty || operation != nil)
         }
         .frame(maxWidth: 360).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clearOfFold([.leading, .top])
         .onDisappear { reset() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { reset() } }
     }
