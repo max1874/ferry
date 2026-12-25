@@ -116,8 +116,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -278,13 +276,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: Serv
 @Composable
 private fun ServerChangeDialog(state: FerryUiState, model: FerryViewModel) {
     val change = state.serverChange ?: return
-    Dialog(onDismissRequest = model::cancelServerChange,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
-            SetupScreen(state, model, change)
-        }
-    }
+    FerryPageDialog(model::cancelServerChange, secure = state.lockConfigured) { SetupScreen(state, model, change) }
 }
 
 /** Pixels; the list stops at its end. */
@@ -292,9 +284,12 @@ private const val BEYOND_END = 100_000f
 
 /** The chat's jump-to-latest arrow, for a list that shows the oldest message first. */
 internal object JumpToLatest {
-    /** The newest message has scrolled out of view, not merely a few pixels. */
-    fun away(lastVisibleIndex: Int?, itemCount: Int): Boolean =
-        itemCount > 0 && lastVisibleIndex != null && lastVisibleIndex < itemCount - 1
+    /** An offset past any row, so a request for the last row lands on its end even when it is taller than the screen. */
+    const val END = 1_000_000
+
+    /** The newest message has scrolled out of view, not merely a few pixels. A file group is one tall row. */
+    fun away(lastVisibleIndex: Int?, itemCount: Int, hiddenBelow: Int = 0, viewport: Int = 0): Boolean =
+        itemCount > 0 && lastVisibleIndex != null && (lastVisibleIndex < itemCount - 1 || hiddenBelow > viewport / 2)
 
     /** Sender identity never overrides a reader who has left the bottom. */
     fun follows(previousCount: Int, count: Int, atBottom: Boolean): Boolean =
@@ -340,7 +335,10 @@ private fun TimelineScreen(
     LifecycleResumeEffect(drawer) { onPauseOrDispose { scope.launch { drawer.close() } } }
     var previousCount by remember { mutableStateOf(if (restored == null) 0 else state.messages.size) }
     val awayFromNewest by remember(listState) {
-        derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
+        derivedStateOf { listState.layoutInfo.let {
+            val last = it.visibleItemsInfo.lastOrNull()
+            JumpToLatest.away(last?.index, it.totalItemsCount, last?.run { offset + size - it.viewportEndOffset } ?: 0, it.viewportSize.height)
+        } }
     }
     // Read when the reader's own scroll ends, so a row that grows after it was placed
     // (an image loading) does not count as leaving the bottom.
@@ -379,14 +377,14 @@ private fun TimelineScreen(
     val working = if (filtered == null && state.timelineProtected) state.agent.progress.working else emptyList()
     val count = rows.size + historyHead
     val follow = batch == null &&
-        JumpToLatest.follows(previousCount, count, atBottom)
+        JumpToLatest.follows(previousCount, displayed.size, atBottom) // Messages, not rows: a file can join the last group.
     SideEffect {
-        previousCount = count
-        if (follow) listState.requestScrollToItem(count + working.size - 1)
+        previousCount = displayed.size
+        if (follow) listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END)
     }
     LaunchedEffect(working) {
         if (working.isNotEmpty() && batch == null && atBottom && !listState.isScrollInProgress && state.reveal == null)
-            listState.scrollToItem(count + working.size - 1)
+            listState.scrollToItem(count + working.size - 1, JumpToLatest.END)
     }
     // The selection footer keeps the composer's height, so the list does not move when selection starts.
     var composerHeight by remember { mutableStateOf(0) }
@@ -481,7 +479,7 @@ private fun TimelineScreen(
             }
             // Return to the newest message without sending the draft.
             if (filtered == null && awayFromNewest) SmallFloatingActionButton(
-                onClick = { atBottom = true; listState.requestScrollToItem(count + working.size - 1) },
+                onClick = { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
                     .semantics { contentDescription = "Jump to latest message" },
                 shape = CircleShape,

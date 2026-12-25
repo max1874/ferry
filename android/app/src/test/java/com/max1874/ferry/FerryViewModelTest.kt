@@ -1836,6 +1836,10 @@ class FerryViewModelTest {
         model.setStorageHeaderVisible(true)
         runCurrent()
         assertEquals(1, service.storageCalls)
+        model.openDevices()
+        runCurrent()
+        model.closeDevices()
+        assertEquals("a visit to another page keeps the reading", ServerStorage(25, 100), model.state.value.serverStorage)
         service.storageResult = { throw FerryApiException(404, "not_found", "optional endpoint") }
         advanceTimeBy(60_000)
         runCurrent()

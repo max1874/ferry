@@ -11,6 +11,8 @@ class JumpToLatestTest {
         assertFalse("newest visible", JumpToLatest.away(lastVisibleIndex = 11, itemCount = 12))
         assertTrue("newest below the viewport", JumpToLatest.away(lastVisibleIndex = 10, itemCount = 12))
         assertTrue("reading old history", JumpToLatest.away(lastVisibleIndex = 3, itemCount = 12))
+        assertFalse("the end of a tall group", JumpToLatest.away(lastVisibleIndex = 11, itemCount = 12, hiddenBelow = 40, viewport = 2000))
+        assertTrue("the top of a tall group", JumpToLatest.away(lastVisibleIndex = 11, itemCount = 12, hiddenBelow = 1400, viewport = 2000))
     }
 
     @Test fun allNewMessagesFollowOnlyFromTheBottom() {

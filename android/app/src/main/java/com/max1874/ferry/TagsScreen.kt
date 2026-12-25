@@ -34,9 +34,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 internal val tagIconPaths = listOf("M3 6v5.2a2 2 0 0 0 .6 1.4l7.7 7.7a2.4 2.4 0 0 0 3.4 0l5.6-5.6a2.4 2.4 0 0 0 0-3.4L12.6 3.6A2 2 0 0 0 11.2 3H6a3 3 0 0 0-3 3z",
@@ -207,11 +204,7 @@ private fun messages(count: Long) = if (count == 1L) "1 message" else "$count me
 /** The Tags screen of the open timeline: the shared tags and its own, with Add, Edit, Delete and `Copy tags…`. */
 @Composable
 internal fun TagsScreen(state: FerryUiState, model: FerryViewModel) {
-    Dialog(onDismissRequest = { if (state.tagsPanel?.busy != true) model.closeTags() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) { TagsContent(state, model) }
-    }
+    FerryPageDialog({ if (state.tagsPanel?.busy != true) model.closeTags() }, secure = state.lockConfigured) { TagsContent(state, model) }
 }
 
 @Composable

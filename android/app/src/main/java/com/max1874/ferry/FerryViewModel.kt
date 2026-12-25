@@ -71,6 +71,7 @@ data class FerryUiState(
     val locked: Boolean = false,
     val lockBusy: Boolean = false,
     val lockError: String? = null,
+    val lockNotice: String? = null,
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
     val timeline: TimelineInfo = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"),
@@ -2385,7 +2386,7 @@ class FerryViewModel(
         if (!active || s.locked || token == null || s.currentDevice == null || s.devices != null || s.access != null ||
             s.viewingFavorites || s.bulkRecall != null) return
         discardCamera(); discardVoice()
-        closeSettings(); stopStorageRead(clear = true)
+        closeSettings(); stopStorageRead(clear = false)
         mutableState.update { it.copy(devices = DevicesPanel(address = server.origin)) }
         refreshDevices()
     }
@@ -2493,7 +2494,7 @@ class FerryViewModel(
         val state = mutableState.value
         if (!active || state.locked || state.edit != null || state.serverChange != null || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
         closeDevices()
-        stopStorageRead(clear = true)
+        stopStorageRead(clear = false)
         mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting),
             imageLimit = FileLimitPanel(busy = imageLimitWriting),
             linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting)) }
@@ -2508,7 +2509,7 @@ class FerryViewModel(
         updateIntegrations { it.copy(aiBusy = false) }
         closeTokens()
         lockRevision++; lockJob?.cancel(); lockJob = null
-        mutableState.update { it.copy(lockBusy = false, lockError = null) }
+        mutableState.update { it.copy(lockBusy = false, lockError = null, lockNotice = null) }
         photoRevision++
         photoJob?.cancel(); photoJob = null; photoTicket = null
         mutableState.update { it.copy(photoBusy = false, photoDraft = null) }
@@ -3437,7 +3438,7 @@ class FerryViewModel(
         val snapshot = mutableState.value
         if (!active || snapshot.lockBusy || unlock != snapshot.locked || (!unlock && snapshot.access == null)) return
         val operation = ++lockRevision
-        mutableState.update { it.copy(lockBusy = true, lockError = null) }
+        mutableState.update { it.copy(lockBusy = true, lockError = null, lockNotice = null) }
         lockJob = scope.launch {
             try {
                 val stored = settings.read()
@@ -3455,7 +3456,7 @@ class FerryViewModel(
                     runCatching { notices.privacyChanged() }
                 }
                 mutableState.update { it.copy(locked = false, lockConfigured = next != null, lockBusy = false,
-                    settingsMessage = if (!unlock) "Local app lock updated." else null) }
+                    lockNotice = if (!unlock) "Local app lock updated." else null) }
                 if (unlock) { if (endpoint == null || token == null) start(); setActive(true) }
             } catch (_: CancellationException) {
                 return@launch
@@ -4100,7 +4101,7 @@ class FerryViewModel(
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false, revoking = null, confirm = null)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
-            mutableState.update { it.copy(lockBusy = false, lockError = null) }
+            mutableState.update { it.copy(lockBusy = false, lockError = null, lockNotice = null) }
             // Ferry's own picker covers it the way an iOS sheet does: returning with the choice does not lock.
             if (mutableState.value.lockConfigured) {
                 if (pendingPick != null && state.value.cameraTicket == null) { if (pickerLeftAt == null) pickerLeftAt = elapsedMillis() } else sealOpening()
