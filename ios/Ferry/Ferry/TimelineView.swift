@@ -35,8 +35,8 @@ private struct ChatColumn: ViewModifier {
     }
 }
 
-/// The chat's space without its offset: scrolling to the newest message moves the offset, so holding on to that
-/// would ask for the next scroll, and in a chat shorter than the screen never stop.
+/// The chat's space without its offset: scrolling to the newest message moves the offset, so counting that as a
+/// change would ask for the next scroll, and in a chat shorter than the screen never stop.
 nonisolated struct ChatSpace: Equatable {
     let content: CGSize
     let container: CGSize
@@ -67,7 +67,7 @@ struct TimelineView: View {
     /// From a change of the chat's space until the reader's next touch: a reader at the newest message stays there,
     /// however late the composer and the rows find their sizes.
     @State private var holdsNewest = true
-    @State private var heldSpace: ChatSpace?
+    @State private var heldSpaceChanges = 0
     @State private var followingNewest = true
     @State private var previousCount = 0
     @State private var newestShown: String?
@@ -389,7 +389,7 @@ struct TimelineView: View {
         if let batch = message.batchID { collapsedGroups.remove("batch:" + batch) }
         readingID = message.id
         if let block = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).first(where: { $0.members.contains { $0.id == message.id } }) {
-            proxy.scrollTo(block.id, anchor: .center)
+            scroll(proxy, to: block.id, anchor: .center)
         }
     }
 
@@ -597,15 +597,15 @@ struct TimelineView: View {
             }
         }
         .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
-            if !readerScrolling {
+            if !readerScrolling, ChatSpace(old) != ChatSpace(new) {
                 if old.containerSize != new.containerSize || old.contentInsets != new.contentInsets { holdsNewest = true }
-                if holdsNewest { heldSpace = ChatSpace(new) }
+                if holdsNewest { heldSpaceChanges += 1 }
             }
             if readerScrolling || model.recallSelection != nil && !holdsNewest { place(new) }
         }
         .onChange(of: fold) { holdsNewest = true; keepNewest(proxy) }
         // After the update that changed the space: a scroll inside it would use sizes that are not final.
-        .task(id: heldSpace) { keepNewest(proxy) }
+        .task(id: heldSpaceChanges) { keepNewest(proxy) }
         .onScrollPhaseChange { _, phase, context in
             let moving = phase == .tracking || phase == .interacting || phase == .decelerating
             scrollAnimating = phase == .animating
@@ -629,18 +629,18 @@ struct TimelineView: View {
             // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
             let single = newCount - oldCount == 1
             if !single { holdsNewest = true }
-            withAnimation(single ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+            withAnimation(single ? Animation.default : nil) { scroll(proxy, to: id, anchor: .bottom) }
         }
         .onChange(of: model.agent.progress) { _, turns in
             guard !turns.isEmpty, followingNewest, !readerScrolling, readingID == nil, query.isEmpty,
                   composerUncovered, model.recallSelection == nil else { return }
-            proxy.scrollTo(Self.progressEnd, anchor: .bottom)
+            scroll(proxy, to: Self.progressEnd, anchor: .bottom)
         }
         // An edit can grow the newest row without adding one; a reader following the bottom keeps its end in view.
         .onChange(of: model.messages.last.map { LastRow(id: $0.id, edit: $0.editSequence) }) { old, new in
             guard let old, let new, old.id == new.id, new.edit > old.edit, model.recallSelection == nil,
                   followingNewest, !readerScrolling else { return }
-            proxy.scrollTo(new.id, anchor: .bottom)
+            scroll(proxy, to: new.id, anchor: .bottom)
         }
         // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
         .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
@@ -648,10 +648,17 @@ struct TimelineView: View {
             if readingID != nil {
                 Button("Back to latest", systemImage: "arrow.down") {
                     readingID = nil; followingNewest = true
-                    if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    if let last = model.messages.last { scroll(proxy, to: last.id, anchor: .bottom) }
                 }.buttonStyle(.glass).padding(.leading, fold.leading)
             }
         }
+    }
+
+    /// Gives up the reader's own place first: the scroll view returns to `topBlock` whenever the rows' height
+    /// changes, and would fight a scroll to anywhere else.
+    private func scroll(_ proxy: ScrollViewProxy, to id: String, anchor: UnitPoint) {
+        topBlock = nil
+        proxy.scrollTo(id, anchor: anchor)
     }
 
     private func place(_ geometry: ScrollGeometry) {
@@ -666,7 +673,7 @@ struct TimelineView: View {
         guard holdsNewest, model.recallSelection == nil ? followingNewest : !awayFromNewest,
               !readerScrolling, !scrollAnimating, readingID == nil,
               let last = model.messages.last, last.id == newestShown else { return }
-        proxy.scrollTo(model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom)
+        scroll(proxy, to: model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom)
     }
 
     private func messageRow(_ message: MessagePayload, grouped: Bool, proxy: ScrollViewProxy) -> some View {
@@ -681,7 +688,7 @@ struct TimelineView: View {
             .id(message.id)
             .background(readingID == message.id ? FerryTheme.selected : .clear, in: .rect(cornerRadius: 12))
             .onChange(of: readingID, initial: true) { _, target in
-                if target == message.id { proxy.scrollTo(message.id, anchor: .center) }
+                if target == message.id { scroll(proxy, to: message.id, anchor: .center) }
             }
     }
 
@@ -690,7 +697,7 @@ struct TimelineView: View {
             Button("Jump to latest message", systemImage: "arrow.down") {
                 followingNewest = true; readingID = nil
                 awayFromNewest = false
-                withAnimation { proxy.scrollTo(model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom) }
+                withAnimation { scroll(proxy, to: model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom) }
             }
             .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
             .padding(.trailing, 16).padding(.bottom, 8)

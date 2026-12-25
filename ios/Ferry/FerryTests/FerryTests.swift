@@ -1231,14 +1231,15 @@ final class FerryTests: XCTestCase {
     /// Holding the newest message scrolls to it whenever the space changes. A space that included the offset
     /// changed with every one of those scrolls, and two short messages froze the app.
     func testScrollingAloneDoesNotChangeTheChatSpace() {
-        func space(offset: CGFloat, content: CGFloat = 418, container: CGFloat = 639) -> ChatSpace {
+        func space(offset: CGFloat, content: CGFloat = 418, container: CGFloat = 639, bottom: CGFloat = 118) -> ChatSpace {
             ChatSpace(ScrollGeometry(contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 402, height: content),
-                                     contentInsets: EdgeInsets(top: 116, leading: 0, bottom: 118, trailing: 0),
+                                     contentInsets: EdgeInsets(top: 116, leading: 0, bottom: bottom, trailing: 0),
                                      containerSize: CGSize(width: 402, height: container)))
         }
         XCTAssertEqual(space(offset: -116), space(offset: -232))
         XCTAssertNotEqual(space(offset: -116), space(offset: -116, content: 505), "a row grew or arrived")
         XCTAssertNotEqual(space(offset: -116), space(offset: -116, container: 294), "the keyboard or the window")
+        XCTAssertNotEqual(space(offset: -116), space(offset: -116, bottom: 162), "the composer grew")
     }
 
     func testRecallSelectionCountsTogglesAndCancelRecallsNothing() async throws {
