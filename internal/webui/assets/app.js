@@ -2518,9 +2518,12 @@ async function stackImages(images) {
         resizeHeight: Math.max(1, Math.round(full.height * scale)), resizeQuality: "high"}).finally(() => full.close()));
     }
     const width = Math.max(...parts.map(part => part.width));
-    const canvas = new OffscreenCanvas(width, parts.reduce((height, part) => height + part.height + gap, -gap));
+    const height = parts.reduce((height, part) => height + part.height + gap, -gap);
+    const fit = Math.min(1, Math.sqrt(STACKED_PIXELS / (width * height)), 32_767 / height); // Firefox's longest canvas side.
+    const canvas = new OffscreenCanvas(Math.ceil(width * fit), Math.floor(height * fit));
     const context = canvas.getContext("2d");
     context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height);
+    context.scale(fit, fit);
     let top = 0;
     for (const part of parts) { context.drawImage(part, (width - part.width) >> 1, top); top += part.height + gap; }
     return await canvas.convertToBlob({type: "image/png"});

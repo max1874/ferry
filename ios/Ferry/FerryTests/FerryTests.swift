@@ -1061,6 +1061,31 @@ final class FerryTests: XCTestCase {
         model.releaseFullImage("selected")
     }
 
+    /// A lone photo becomes the first of a group while it is still being read: the row that asked first goes away.
+    func testAnImageIsReadAgainWhenTheRowThatStartedItsReadLeaves() async throws {
+        let service = QueuedImageService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { service.release(); model.setActive(false) }
+        let object: [String: Any] = ["id": "active", "sequence": 1, "kind": "file", "sender_name": "Phone",
+            "created_at": "2026-08-30T00:00:00Z",
+            "file": ["name": "photo.png", "media_type": "image/png", "size": Self.onePixelPNG.count,
+                     "download_url": "/api/v1/files/active"]]
+        let message = try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: object))
+        let alone = Task { await model.loadImage(for: message) }
+        await waitUntil { service.isWaiting }
+        var joined = false
+        let grouped = Task { joined = true; await model.loadImage(for: message) }
+        await waitUntil { joined }
+        alone.cancel(); service.release()
+        await alone.value
+        await waitUntil { service.isWaiting }
+        XCTAssertEqual(service.reads, ["preview:active", "preview:active"])
+        service.release()
+        await grouped.value
+        XCTAssertNotNil(model.images["active"] ?? nil)
+    }
+
     func testAFailedAttachmentIsRecordedSoTheRowFallsBackInsteadOfRetrying() async throws {
         let service = AttachmentService(data: nil)
         let model = makeModel(client: service, credentials: MemoryCredentials())

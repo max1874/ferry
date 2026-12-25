@@ -166,6 +166,7 @@ struct ExpiryBadge: View {
             Image(systemName: "timer")
             Text(verbatim: MessageExpiry.remaining(until: expiresAt, now: ticker.now)).monospacedDigit()
         }
+        .fixedSize() // The line keeps its first width, and "59m" is wider than "1h".
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: detail))
         .help(Text(verbatim: detail))
