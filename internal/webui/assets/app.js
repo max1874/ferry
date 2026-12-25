@@ -697,7 +697,7 @@ function resetTimeline() {
   FerryLinkPreview.reset();
   exportManager.reset();
   resetTimelineFilter(); restoreChatPosition = null;
-  historyError = ""; initialNeedsBottom = false; touchY = null; pager.reset(supportsHistory);
+  historyError = ""; initialNeedsBottom = holdsNewest = gliding = false; touchY = null; pager.reset(supportsHistory);
   imageGallery?.close();
   favorites.reset(); messageTags.reset(); messageSearch.reset(); currentEdits.clear(); batches.reset();
   closeEditor();
@@ -779,7 +779,7 @@ function pastedImage(event) {
 function setAttachmentMenuOpen(open) {
   attachmentMenu.hidden = !open;
   attachButton.setAttribute("aria-expanded", String(open));
-  if (open) (choosePhotosButton.disabled ? chooseExpiryButton : choosePhotosButton).focus();
+  if (open) Array.from(attachmentMenu.children).find(item => !item.disabled && item.getClientRects().length)?.focus();
 }
 
 // The toggle changes only the layout: the view, draft and selection stay as
@@ -3725,6 +3725,7 @@ function focusTimelineMessage(id) {
   selectView('timeline');
   timelineVirtualizer.reveal(row);
   batches.reveal(row);
+  holdsNewest = gliding = false; // The reader went to this message.
   row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
   historyMotion.sync();
   row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);

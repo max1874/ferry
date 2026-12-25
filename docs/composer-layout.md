@@ -11,7 +11,7 @@
 - The field's trailing end holds one action: the microphone, or Send once the draft has something other than whitespace or any attachment is queued or being prepared. Both take the same room, so changing one for the other never rewraps the text.
 - Opening the keyboard moves the row up and changes nothing else. The caret shows the focus; the field has no focus outline.
 - The field grows upward to five lines, then scrolls.
-- A set expiry shows as a short duration, such as **1h**, on the corner of **+**, and is part of that button's accessible description. A reply takes no files, but **+** still opens for its expiry.
+- A set expiry shows as a short duration, such as **1h**, on the corner of **+**, and is part of that button's accessible description. A reply takes no files, but **+** still opens for its expiry. The Agent timeline has no expiry, so nothing about it shows there.
 
 Two costs are accepted: choosing an expiry takes one more tap than a separate timer button, and recording starts only from an empty field.
 

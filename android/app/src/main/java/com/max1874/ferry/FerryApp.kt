@@ -122,7 +122,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.HorizontalDivider
 
 @Composable
@@ -977,22 +976,21 @@ private fun SendButton(state: FerryUiState, send: () -> Unit) {
     val retry = state.files.firstOrNull()?.error != null && !state.isSending
     val colors = MaterialTheme.colorScheme
     val content = if (state.canSend) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f)
-    Box(Modifier.height(48.dp).widthIn(min = 52.dp).clip(RoundedCornerShape(24.dp))
+    Box(Modifier.size(52.dp, 48.dp).clip(RoundedCornerShape(24.dp))
         .clickable(enabled = state.canSend, role = Role.Button, onClick = send)
         .semantics {
             contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
-        }
-        .padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.height(34.dp).widthIn(min = 40.dp)
-            .background(if (state.canSend) colors.primary else colors.onSurface.copy(alpha = 0.12f), CircleShape)
-            .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            if (retry) Text("Retry", color = content, style = MaterialTheme.typography.labelLarge)
-            else StrokeIcon(sendIcon, content, size = 20.dp)
+        }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp, 34.dp)
+            .background(if (state.canSend) colors.primary else colors.onSurface.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            StrokeIcon(if (retry) retryIcon else sendIcon, content, size = if (retry) 16.dp else 20.dp)
         }
     }
 }
 
 private val sendIcon = listOf("M6 12l6-6 6 6", "M12 18V6")
+private val retryIcon = listOf("M21 12a9 9 0 1 1-2.6-6.4L21 8", "M21 3v5h-5")
 
 @Composable
 internal fun ErrorText(value: String) {

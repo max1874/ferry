@@ -18,6 +18,7 @@
     const changed = compact !== composer.classList.contains('is-compact');
     if (changed) {
       composer.classList.toggle('is-compact', compact);
+      setAttachmentMenuOpen(false); // Its items differ between the two.
       updateComposer();
     }
     const width = editor.clientWidth, font = [style.fontSize, style.lineHeight, style.fontFamily].join('/');

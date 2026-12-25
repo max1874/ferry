@@ -81,7 +81,7 @@ test('resizing between the wide bar and the narrow field keeps the focused draft
     const narrow = await geometry(page);
     assertCompact(narrow, 'send');
     assert.ok(narrow.text.height > wide.text.height, 'Wrapping must resize the same editor without another keystroke');
-    assert.ok(narrow.text.height <= 132, 'The field grows to five lines, then scrolls');
+    assert.ok(narrow.text.height <= 134, 'The field grows to five lines, then scrolls');
     assert.ok(narrow.composer.bottom <= 840 && narrow.composer.bottom >= 828, 'The composer stays at the bottom');
     assert.deepEqual(await input.evaluate(element => ({
       same: element === window.originalComposerInput, focused: document.activeElement === element,
@@ -201,6 +201,7 @@ test('a narrow composer sets the expiry from "+" and keeps the duration on it', 
   await page.locator('#timeline-button').click();
   await attach.click();
   assert.ok(await page.locator('#choose-expiry').isHidden());
+  assert.equal(await attach.getAttribute('aria-description'), '');
   assert.deepEqual(errors, []);
 });
 

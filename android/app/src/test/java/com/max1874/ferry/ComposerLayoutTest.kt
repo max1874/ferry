@@ -276,10 +276,8 @@ class ComposerLayoutTest {
             state.value = state.value.copy(agent = AgentPanel(),
                 files = listOf(queued("notes.txt", "text/plain").copy(error = "Upload interrupted")))
         }
-        compose.onNodeWithContentDescription("Retry queued files").assertIsDisplayed()
-        val retry = action("Retry queued files")
-        val composer = compose.onNodeWithTag("composer-review").fetchSemanticsNode().boundsInRoot
-        assertTrue("The wider retry target stays inside the composer", retry.right <= composer.right && retry.bottom <= composer.bottom)
+        assertRow("Retry queued files")
+        assertEquals("Retry takes the same room as Send", 52f, action("Retry queued files").width, 1f)
         compose.runOnIdle { state.value = state.value.copy(files = emptyList()) }
         assertRow("Record voice message")
     }
@@ -431,7 +429,8 @@ class ComposerLayoutTest {
 
     @Test fun keyboardTraversalReachesTheMicrophoneAndBackLeavesTheControls() {
         connect()
-        show(liveState = true)
+        show(focused = false, liveState = true)
+        // Asked for before the editor has focus: Compose answers by searching downward, and nothing is below the row.
         compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
         focusEditor(true)
         val visited = mutableListOf<String>()
@@ -483,8 +482,9 @@ class ComposerLayoutTest {
         connect()
         val draft = "Send using the keyboard"
         model.updateDraft(draft)
-        show(liveState = true)
+        show(focused = false, liveState = true)
         // Compose key injection bypasses Android's hardware-key Touch -> Keyboard transition.
+        // Asked for before the editor has focus: Compose answers by searching downward, and nothing is below the row.
         compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
         focusEditor(true)
         compose.runOnIdle {

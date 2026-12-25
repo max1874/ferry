@@ -101,7 +101,7 @@ struct TimelineView: View {
                 || model.agent.media != nil || model.camera.phase == .preparing
         }
     }
-    private var offersExpiry: Bool { prefs.expiringMessages && !model.plainFeed }
+    private var offersExpiry: Bool { prefs.expiringMessages && !model.plainFeed && !model.timeline.protected }
     private var composerUncovered: Bool {
         path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && !showingMenu && !showingExport
             && galleryID == nil && editingMessage == nil && selectingText == nil && model.recallSelection == nil

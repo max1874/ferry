@@ -235,7 +235,7 @@ iOS 27.1 的接口放在编译器版本判断之内，因此 Xcode 26 仍能在�
 
 | iOS 类别 | 共享约定 |
 | --- | --- |
-| 填充操作 | `ferryProminentAction()` 负责原生 `glassProminent` 及 on-accent 前景。Connect/Send 保留 large 控件，Unlock 保留原生尺寸；其他场景沿用原生 glass、borderless 或 bordered 按钮。 |
+| 填充操作 | `ferryProminentAction()` 负责原生 `glassProminent` 及 on-accent 前景。Connect 保留 large 控件，Unlock 保留原生尺寸；输入区的 Send 见下文；其他场景沿用原生 glass、borderless 或 bordered 按钮。 |
 | 应用自有编辑区 | 独立编辑器通过 `ferryInput()` 使用 12 pt 圆角与 1 pt 必要轮廓。输入区不再嵌套这层有边框的表面：透明的 `UITextView` 在玻璃输入框内保留起始侧 16 pt、纵向 11.5 pt 文字内边距及最多五行。原生 Form 字段保持原生。 |
 | 输入框 | 输入框使用 `.regular` 玻璃和 22 pt 圆角，单行高 44 pt，与 44 pt 的 **+** 相距 10 pt。`ComposerActionStyle` 为麦克风和 Send 提供同样的 52 × 44 pt 位置；Send 在其中绘制 40 × 32 pt 的强调色胶囊。 |
 | Form、List 与导航 | `FerryForm`、`FerryNavigationList`、`ferryRows` 和 `ferryScreen` 负责应用表面；原生 Section、行尺寸、Picker/Toggle 行为及工具栏材质仍由系统控制。 |

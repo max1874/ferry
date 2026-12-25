@@ -235,7 +235,7 @@ Extend the existing menu selector group for a matching action instead of copying
 
 | iOS family | Shared contract |
 | --- | --- |
-| Filled actions | `ferryProminentAction()` owns native `glassProminent` plus on-accent foreground. Connect/Send keep large controls; Unlock keeps its native size. Other contexts retain native glass, borderless or bordered buttons. |
+| Filled actions | `ferryProminentAction()` owns native `glassProminent` plus on-accent foreground. Connect keeps the large control; Unlock keeps its native size. The composer's Send is described below. Other contexts retain native glass, borderless or bordered buttons. |
 | App-owned editing | Standalone editors use `ferryInput()` for the 12 pt corner and 1 pt essential outline. The composer does not nest that framed surface: its transparent `UITextView` keeps a 16 pt leading and 11.5 pt vertical text inset, and up to five lines, inside the glass field. Native Form fields remain native. |
 | Composer field | The field is `.regular` glass with 22 pt corners, 44 pt high for one line, 10 pt from the 44 pt **+**. `ComposerActionStyle` gives the microphone and Send the same 52 × 44 pt slot; Send draws a 40 × 32 pt accent capsule in it. |
 | Forms, lists and navigation | `FerryForm`, `FerryNavigationList`, `ferryRows` and `ferryScreen` own app surfaces; native sections, row sizing, Picker/Toggle behavior and toolbar materials remain in control. |

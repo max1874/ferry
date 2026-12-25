@@ -178,12 +178,16 @@ function createExpiryComposer({canChoose}) {
     } catch { return 0; }
   }
   const choice = () => override ?? storedDefault();
+  function describe() {
+    const seconds = chooser.hidden || !$('composer').classList.contains('is-compact') ? 0 : choice();
+    attach.setAttribute('aria-description', seconds ? `Message expiry: ${FerryDurations.label(seconds)}` : '');
+  }
   function render() {
     const seconds = choice();
     button.classList.toggle('is-set', seconds > 0);
     value.textContent = seconds ? FerryDurations.compact(seconds) : '';
     $('choose-expiry-value').textContent = seconds ? FerryDurations.label(seconds) : 'Off';
-    attach.setAttribute('aria-description', seconds ? `Message expiry: ${FerryDurations.label(seconds)}` : '');
+    describe();
     button.title = seconds ? `Message expiry: ${FerryDurations.label(seconds)}` : 'Message expiry';
     for (const item of presets) item.setAttribute('aria-checked', String(Number(item.dataset.seconds) === seconds));
     customItem.setAttribute('aria-checked', String(seconds > 0 && !FerryDurations.presets.includes(seconds)));
@@ -255,6 +259,7 @@ function createExpiryComposer({canChoose}) {
     sync(hidden) {
       hidden ||= !enabled();
       picker.hidden = chooser.hidden = hidden;
+      describe();
       if (hidden) for (const dialog of [customDialog, defaultDialog]) if (dialog.open) dialog.close();
       menu.sync();
     },
