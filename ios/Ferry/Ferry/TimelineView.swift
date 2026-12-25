@@ -36,7 +36,7 @@ private struct ChatColumn: ViewModifier {
 }
 
 /// The chat's space without its offset: scrolling to the newest message moves the offset, so holding on to that
-/// would ask for the next scroll, and in a chat about as tall as the screen never stop.
+/// would ask for the next scroll, and in a chat shorter than the screen never stop.
 nonisolated struct ChatSpace: Equatable {
     let content: CGSize
     let container: CGSize
