@@ -205,6 +205,7 @@ class ComposerLayoutTest {
     }
 
     @Test fun expiryLivesInTheAddMenuAndIsAnnouncedOnItsButton() {
+        service.historyResult = { _, _ -> HistoryPage(SearchPage(emptyList(), 0), 0, 0, 0, 0) }
         connect()
         show(focused = false, liveState = true)
         val add = compose.onNodeWithContentDescription("Add attachments")

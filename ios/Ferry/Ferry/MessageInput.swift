@@ -92,9 +92,11 @@ struct MessageInput: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PastingTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
-        let fitting = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let lineHeight = view.font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
         let insets = PastingTextView.insets
+        // An empty text view keeps measuring its previous font after a text-size change.
+        let fitting = view.text.isEmpty ? (lineHeight + insets.top + insets.bottom).rounded(.up)
+            : view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         // Five lines, then the text scrolls.
         let limit = (lineHeight * 5 + insets.top + insets.bottom).rounded(.up)
         view.isScrollEnabled = fitting > limit
@@ -148,6 +150,11 @@ final class PastingTextView: UITextView {
             // Truncates inside the field instead of running under the button beside it.
             placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor),
         ])
+        // UIKit rescales the font only after SwiftUI has measured the field, so rescale it first and measure again.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: PastingTextView, _) in
+            view.font = .preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
+            view.invalidateIntrinsicContentSize()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -917,7 +916,7 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         val offersSend = state.draft.isNotBlank() || state.files.isNotEmpty() || state.preparingFile ||
             state.pendingCamera?.preparing == true || state.agent.media != null
         val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        Row(Modifier.onFocusChanged { controlsFocused = it.hasFocus }.focusGroup(),
+        Row(Modifier.onFocusChanged { controlsFocused = it.hasFocus },
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box {
                 Surface(onClick = { menuOpen = true },
