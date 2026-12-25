@@ -33,6 +33,7 @@ struct TimelineBlockView<Member: View>: View {
     var body: some View {
         let grouped = block.members.count > 1
         let open = !collapsed.contains(block.id)
+        let mine = block.members.first?.isCurrentDevice == true
         VStack(spacing: 8) {
             if grouped {
                 HStack(spacing: 8) {
@@ -75,10 +76,13 @@ struct TimelineBlockView<Member: View>: View {
         .padding(grouped ? 10 : 0)
         .background {
             if grouped {
-                MessageBubble.shape(mine: block.members.first?.isCurrentDevice == true).fill(MessageBubble.fill(mine: block.members.first?.isCurrentDevice == true))
+                MessageBubble.shape(mine: mine).fill(MessageBubble.fill(mine: mine))
                     .modifier(GroupMenuModifier(members: block.members, context: menu))
             }
         }
+        // More than two photos use a wide window's width, in more columns.
+        .frame(maxWidth: grouped && block.members.count(where: { $0.file?.canPreview == true }) < 3 ? 440 : nil)
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }
 

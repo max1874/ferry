@@ -24,6 +24,17 @@ enum JumpToLatest {
     }
 }
 
+/// Centers a row while the row itself spans the scroll view. `scrollPosition(id:)` keeps the top row's place in both
+/// directions: a row that starts further in when the chat widens would leave the list scrolled sideways.
+private struct ChatColumn: ViewModifier {
+    let maxWidth: CGFloat
+    let margin: CGFloat
+
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: maxWidth).padding(.horizontal, margin).frame(maxWidth: .infinity)
+    }
+}
+
 struct TimelineView: View {
     private enum Destination: Hashable { case devices, settings }
     private struct LastRow: Equatable { let id: String; let edit: Int64 }
@@ -38,11 +49,22 @@ struct TimelineView: View {
     @ScaledMetric(relativeTo: .body) private var composerBodySize: CGFloat = 17
     @State private var awayFromNewest = false
     @State private var readerScrolling = false
+    @State private var scrollAnimating = false
+    /// From a change of the chat's space until the reader's next touch: a reader at the newest message stays there,
+    /// however late the composer and the rows find their sizes.
+    @State private var holdsNewest = true
+    @State private var heldGeometry: ScrollGeometry?
     @State private var followingNewest = true
     @State private var previousCount = 0
+    @State private var newestShown: String?
     @State private var confirmingRecall: MessageRecallReview?
     @State private var dropTargeted = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.barsAtSide) private var barsAtSide
+    /// Selection keeps symbols once a bar stood at the side: an item that turned from words into a symbol
+    /// during a fold could stay behind in a horizontal bar.
+    @State private var selectsWithSymbols = false
+    @State private var fold = EdgeInsets()
     @State private var editingMessage: MessagePayload?
     @State private var pendingPaste: LongTextPaste?
     @State private var pasteSession: UUID?
@@ -113,51 +135,66 @@ struct TimelineView: View {
     @ToolbarContentBuilder
     private var navigationToolbar: some ToolbarContent {
         if model.recallSelection == nil && !model.plainFeed {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 10) { typeFilterMenu; tagFilterMenu }
+            if !barsAtSide {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 10) { typeFilterMenu; tagFilterMenu }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if query.isEmpty {
                     Button("Search", systemImage: "magnifyingglass") { dismissComposer(); model.groups.leave(.timeline); showingSearch = true }
-                        .labelStyle(.iconOnly)
                 } else {
-                    Button("Reset filters", systemImage: "xmark") { closeFilter() }.labelStyle(.iconOnly)
+                    Button("Reset filters", systemImage: "xmark") { closeFilter() }
                 }
             }
         }
         if query.isEmpty && prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Favorites", systemImage: "star") { dismissComposer(); model.groups.leave(.timeline); showingFavorites = true }
-                    .labelStyle(.iconOnly)
             }
         }
         ToolbarItem(placement: .topBarLeading) { leadingNavigationAction }
+        if barsAtSide && model.recallSelection == nil && !model.plainFeed {
+            ToolbarItem(placement: .topBarLeading) { typeFilterMenu }
+            if prefs.tags && !model.tags.available(in: model.timeline.id).isEmpty {
+                ToolbarItem(placement: .topBarLeading) { tagFilterMenu }
+            }
+        }
         if model.recallSelection?.isBusy == false {
             ToolbarItem(placement: .topBarTrailing) { SelectionActionsMenu(model: model) }
         }
-        ToolbarItem(placement: .topBarTrailing) { trailingNavigationAction }
+        if barsAtSide && model.recallSelection == nil {
+            if query.isEmpty { SystemMoreMenu { timelineMoreActions } }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { trailingNavigationAction }
+        }
     }
 
     @ViewBuilder private var leadingNavigationAction: some View {
         if let selection = model.recallSelection {
             let title: String = selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel"
-            Button(title) { model.cancelRecallSelection() }
+            Button { model.cancelRecallSelection() } label: { selectionLabel(title, symbol: selection.isBusy ? "stop.fill" : "xmark") }
                 .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
         } else {
             Button("Open menu", systemImage: "line.3.horizontal") {
                 dismissComposer(); clearPendingPaste(); showingMenu = true
-            }.labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
+            }.accessibilityIdentifier("open-menu")
         }
+    }
+
+    @ViewBuilder private func selectionLabel(_ title: String, symbol: String) -> some View {
+        if selectsWithSymbols { Label(title, systemImage: symbol) } else { Text(title) }
     }
 
     @ViewBuilder private var trailingNavigationAction: some View {
         if let selection = model.recallSelection {
             if selection.isBusy {
-                ProgressView()
+                if !selectsWithSymbols { ProgressView() } // The stop symbol already says so.
             } else {
                 let count = selection.ids.count
-                let title: LocalizedStringKey = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
-                Button(title, role: .destructive) { confirmingRecall = model.recallReview() }
+                let title = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
+                Button(role: .destructive) { confirmingRecall = model.recallReview() } label: { selectionLabel(title, symbol: "trash") }
+                    .badge(selectsWithSymbols ? count : 0)
                     .disabled(count == 0).accessibilityIdentifier("recall-selected")
             }
         } else if query.isEmpty {
@@ -166,29 +203,31 @@ struct TimelineView: View {
     }
 
     private var timelineMoreMenu: some View {
-        Menu {
-            Button("Select messages", systemImage: "checklist") {
-                dismissComposer()
-                model.startRecallSelection()
-            }
-            .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
-            .accessibilityIdentifier("select-messages")
-            if notifyPrefs.newMessages {
-                Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
-                       systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
-                    model.toggleTimelineMute()
-                }.accessibilityIdentifier("mute-timeline")
-            }
-            if prefs.autoCleanup && !model.plainFeed {
-                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
-                    .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
-            }
-            if !model.plainFeed {
-                Button("Clear history", systemImage: "trash", role: .destructive) { dismissComposer(); model.openClearHistory() }
-                    .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
-            }
-        } label: { Label("More options", systemImage: "ellipsis") }
+        Menu { timelineMoreActions } label: { Label("More options", systemImage: "ellipsis") }
         .accessibilityIdentifier("more-options")
+    }
+
+    @ViewBuilder private var timelineMoreActions: some View {
+        Button("Select messages", systemImage: "checklist") {
+            dismissComposer()
+            model.startRecallSelection()
+        }
+        .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
+        .accessibilityIdentifier("select-messages")
+        if notifyPrefs.newMessages {
+            Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
+                   systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
+                model.toggleTimelineMute()
+            }.accessibilityIdentifier("mute-timeline")
+        }
+        if prefs.autoCleanup && !model.plainFeed {
+            Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
+                .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
+        }
+        if !model.plainFeed {
+            Button("Clear history", systemImage: "trash", role: .destructive) { dismissComposer(); model.openClearHistory() }
+                .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
+        }
     }
 
     var body: some View {
@@ -229,6 +268,7 @@ struct TimelineView: View {
             .ferryScreen()
             .navigationTitle("")
             .toolbar { navigationToolbar }
+            .onChange(of: barsAtSide, initial: true) { _, side in if side { selectsWithSymbols = true } }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
                 case .devices: DevicesView(model: model)
@@ -397,7 +437,9 @@ struct TimelineView: View {
                 })) { Text(kind.label) }
             }
         } label: {
-            Text(verbatim: query.typeText).lineLimit(1)
+            if barsAtSide {
+                Label(query.typeName, systemImage: "line.3.horizontal.decrease" + (query.kinds.isEmpty ? "" : ".circle.fill"))
+            } else { Text(verbatim: query.typeText).lineLimit(1) }
         }
         .menuActionDismissBehavior(.disabled)
         .disabled(model.timelineBefore == nil)
@@ -421,7 +463,8 @@ struct TimelineView: View {
                     }
                 }
             } label: {
-                Text(verbatim: TimelineFilterQuery.tagText(names)).lineLimit(1)
+                if barsAtSide { Label(TimelineFilterQuery.tagName(names), systemImage: names.isEmpty ? "tag" : "tag.fill") }
+                else { Text(verbatim: TimelineFilterQuery.tagText(names)).lineLimit(1) }
             }
             .menuActionDismissBehavior(.disabled)
             .disabled(model.timelineBefore == nil)
@@ -474,8 +517,13 @@ struct TimelineView: View {
     private static let progressEnd = "agent-progress-end"
 
     private func chat(_ proxy: ScrollViewProxy) -> some View {
-        ScrollView {
+        // Across a fold, received messages keep to the leading half and everything else to the trailing one.
+        let margin: CGFloat = 18
+        let afterFold = max(0, fold.leading - margin), beforeFold = max(0, fold.trailing - margin)
+        let column = ChatColumn(maxWidth: fold.leading > 0 ? .infinity : 760, margin: margin)
+        return ScrollView {
             LazyVStack(spacing: prefs.timelineSpacing) {
+                Group {
                 if (model.timelineBefore ?? 0) > 0 {
                     Button("Load earlier messages") { loadEarlier() }.disabled(earlierJob != nil)
                     if let earlierIssue { Text(earlierIssue).foregroundStyle(FerryTheme.errorText) }
@@ -486,6 +534,7 @@ struct TimelineView: View {
                                            description: Text("Send text or a file to your other devices."))
                 }
                 GroupFeedback(model: model, surface: .timeline)
+                }.padding(.leading, afterFold).modifier(column)
                 let blocks = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)
                 let starts = SenderRuns.starts(blocks)
                 ForEach(blocks) { block in
@@ -501,20 +550,20 @@ struct TimelineView: View {
                         AgentActivityDisclosure(summary: summary).padding(.leading, SenderMark.gutter).padding(.trailing, MessageBubble.inset)
                     }
                     }
-
+                    .padding(first.isCurrentDevice ? .leading : .trailing, first.isCurrentDevice ? afterFold : beforeFold)
+                    .modifier(column)
                 }
                 if model.timeline.protected && !model.agent.progress.isEmpty {
                     ForEach(model.agent.progress, id: \.source) { turn in
-                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter)
+                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter).padding(.trailing, beforeFold).modifier(column)
                     }
                     Color.clear.frame(height: 1).id(Self.progressEnd)
                 }
             }
             .scrollTargetLayout()
-            .frame(maxWidth: 760)
-            .padding(.horizontal, 18).padding(.vertical, 20)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.foldInsets } action: { fold = $0 }
         // The message field is multi-line, so Return adds a line instead of
         // closing the keyboard; dragging or tapping the timeline closes it.
         .scrollPosition(id: $topBlock)
@@ -523,47 +572,50 @@ struct TimelineView: View {
         .scrollDismissesKeyboard(.interactively)
         .contentShape(Rectangle())
         .accessibilityIdentifier("chat-timeline")
-        .simultaneousGesture(TapGesture().onEnded { dismissComposer() })
+        .simultaneousGesture(TapGesture().onEnded { holdsNewest = false; dismissComposer() })
         // Dropped files join the queue; only Send publishes them.
         .onDrop(of: DropIntake.types, isTargeted: $dropTargeted) { providers in composerUncovered && !captureBusy ? model.drop(providers) : false }
         .overlay(alignment: .top) {
             if dropTargeted && model.recallSelection == nil && model.canAddFiles {
                 Label("Drop files to queue them", systemImage: "plus.circle")
-                    .padding().background(.regularMaterial, in: .capsule).padding(.top, 12)
+                    .padding().background(.regularMaterial, in: .capsule).padding(.top, 12).padding(.leading, fold.leading)
                     .allowsHitTesting(false)
             }
         }
-        .onScrollGeometryChange(for: JumpToLatest.Position.self) { geometry in
-            JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                  viewportHeight: geometry.visibleRect.height)
-        } action: { _, position in
-            if readerScrolling || model.recallSelection != nil {
-                awayFromNewest = position.away
-                followingNewest = position.atBottom
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+            if !readerScrolling {
+                if old.containerSize != new.containerSize || old.contentInsets != new.contentInsets { holdsNewest = true }
+                if holdsNewest { heldGeometry = new }
             }
+            if readerScrolling || model.recallSelection != nil && !holdsNewest { place(new) }
         }
+        .onChange(of: fold) { holdsNewest = true; keepNewest(proxy) }
+        // After the update that changed the geometry: a scroll inside it would use sizes that are not final.
+        .task(id: heldGeometry) { keepNewest(proxy) }
         .onScrollPhaseChange { _, phase, context in
             let moving = phase == .tracking || phase == .interacting || phase == .decelerating
+            scrollAnimating = phase == .animating
+            if moving { holdsNewest = false }
             if readerScrolling && !moving {
-                let geometry = context.geometry
-                let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                                     viewportHeight: geometry.visibleRect.height)
-                awayFromNewest = position.away
-                followingNewest = position.atBottom
+                place(context.geometry)
             }
             readerScrolling = moving
+            if phase == .idle { keepNewest(proxy) }
         }
         // Content growth also changes the bottom gap. Only the reader can pause following.
         .task(id: model.recallSelection == nil ? model.messages.last?.sequence : nil) {
             let oldCount = previousCount, newCount = model.messages.count
             previousCount = newCount
+            newestShown = model.messages.last?.id
             guard model.recallSelection == nil,
                   JumpToLatest.follows(previousCount: oldCount, count: newCount,
                                        atBottom: followingNewest && !readerScrolling),
                   let id = model.messages.last?.id else { return }
-            awayFromNewest = false
+            awayFromNewest = false; followingNewest = true
             // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
-            withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+            let single = newCount - oldCount == 1
+            if !single { holdsNewest = true }
+            withAnimation(single ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
         }
         .onChange(of: model.agent.progress) { _, turns in
             guard !turns.isEmpty, followingNewest, !readerScrolling, readingID == nil, query.isEmpty,
@@ -583,9 +635,24 @@ struct TimelineView: View {
                 Button("Back to latest", systemImage: "arrow.down") {
                     readingID = nil; followingNewest = true
                     if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
-                }.buttonStyle(.glass)
+                }.buttonStyle(.glass).padding(.leading, fold.leading)
             }
         }
+    }
+
+    private func place(_ geometry: ScrollGeometry) {
+        let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                             viewportHeight: geometry.visibleRect.height)
+        awayFromNewest = position.away
+        followingNewest = position.atBottom
+    }
+
+    /// Selection holds the place near the newest message too. A message that just arrived scrolls into view by its own rule.
+    private func keepNewest(_ proxy: ScrollViewProxy) {
+        guard holdsNewest, model.recallSelection == nil ? followingNewest : !awayFromNewest,
+              !readerScrolling, !scrollAnimating, readingID == nil,
+              let last = model.messages.last, last.id == newestShown else { return }
+        proxy.scrollTo(model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom)
     }
 
     private func messageRow(_ message: MessagePayload, grouped: Bool, proxy: ScrollViewProxy) -> some View {
@@ -695,6 +762,7 @@ struct TimelineView: View {
         .frame(maxWidth: 760)
         .padding(.horizontal, 12).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
+        .clearOfFold(.leading)
     }
 
     /// Photos and Files, each into the same queue. Only Send publishes them.

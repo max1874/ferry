@@ -161,6 +161,7 @@ struct ReplyQuoteBlock: View {
         .padding(.vertical, 4).padding(.horizontal, 6)
         .background(FerryTheme.inset, in: .rect(cornerRadius: 10))
         .contentShape(.rect)
+        .frame(maxWidth: MessageBubble.cardWidth)
     }
 }
 
@@ -191,6 +192,7 @@ struct ReplyComposerPreview: View {
                 .disabled(model.isSending)
                 .accessibilityIdentifier("cancel-reply")
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)

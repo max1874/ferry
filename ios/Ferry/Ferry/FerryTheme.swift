@@ -89,12 +89,28 @@ extension View {
     }
 }
 
+/// A wide window keeps rows as wide as the timeline, a fold keeps them after it; otherwise the system's margins.
+private nonisolated struct FormMargins: Equatable {
+    var leading: CGFloat?
+    var trailing: CGFloat?
+
+    init() {}
+    init(_ view: GeometryProxy) {
+        let fold = view.foldInsets.leading, spare = (view.size.width - 760) / 2
+        if fold > 0 { leading = fold } else if spare > 20 { leading = spare; trailing = spare }
+    }
+}
+
 /// Native Forms retain their section headers, row sizing, pickers and accessibility behavior.
 struct FerryForm<Content: View>: View {
     @ViewBuilder var content: () -> Content
+    @State private var margins = FormMargins()
 
     var body: some View {
         Form { content().ferryRows() }
+            .contentMargins(.leading, margins.leading, for: .scrollContent)
+            .contentMargins(.trailing, margins.trailing, for: .scrollContent)
+            .onGeometryChange(for: FormMargins.self) { FormMargins($0) } action: { margins = $0 }
             .scrollContentBackground(.hidden)
             .ferryScreen()
     }

@@ -80,6 +80,7 @@ struct ImageGallery: View {
                 ZoomableImage(image: decoded, name: name, step: { select(index, delta: $0) }, close: { current = nil })
             case .some(.none):
                 Text("Could not preview image. Save the original instead.").foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).clearOfFold([.leading, .top])
             case .none:
                 ProgressView().tint(.white).accessibilityLabel("Loading image")
             }
@@ -106,6 +107,7 @@ struct ImageGallery: View {
                     Button("Next image", systemImage: "chevron.right") { select(index, delta: 1) }
                 }
                 .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).padding(.horizontal, 8)
+                .frame(maxHeight: .infinity).clearOfFold(.top)
             }
         }
         // Only the selection (and, with automatic previews, its neighbors) is read, selection first.

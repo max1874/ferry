@@ -48,7 +48,6 @@ struct SelectionActionsMenu: View {
             }
         } label: {
             Label("Selected message actions", systemImage: copied ? "checkmark" : "ellipsis.circle")
-                .labelStyle(.iconOnly)
         }
         .disabled(!valid)
         .accessibilityLabel(copied ? "Copied \(messages.count) messages. Selected message actions" : "Actions for \(messages.count) selected messages")

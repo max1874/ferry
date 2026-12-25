@@ -11,7 +11,7 @@ struct BatchLayout: Layout {
     private func frames(width: CGFloat, subviews: Subviews) -> ([CGRect], CGFloat) {
         var rects = Array(repeating: CGRect.zero, count: subviews.count)
         let photos = subviews.indices.filter { subviews[$0][BatchImageTile.self] }
-        let columns = min(photos.count, width >= 220 ? 2 : 1)
+        let columns = min(photos.count, width >= 480 ? 4 : width >= 220 ? 2 : 1)
         var y: CGFloat = 0
         if columns > 0 {
             let w = (width - CGFloat(columns - 1) * gap) / CGFloat(columns)
