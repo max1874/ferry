@@ -45,7 +45,8 @@ internal class ShareViewModel(
     private var token: String? = null
     private var limit = 0L
     private var files = emptyList<SelectedContent>()
-    private var confirmed = 0
+    private val receiptIds = mutableSetOf<String>()
+    private val confirmed get() = receiptIds.size
     private var downgraded = 0
     private var attempted = false
     private var closed = false
@@ -174,7 +175,6 @@ internal class ShareViewModel(
                         }
                         ensureActive()
                         check(message is FerryMessage.File && message.file.size == file.size)
-                        if (file.mediaType.startsWith("image/") && message.file.presentation == FilePresentation.File) downgraded++
                         if (!confirm(message, review)) return@launch
                         attempted = false
                         done += checkNotNull(file.size)
@@ -202,7 +202,9 @@ internal class ShareViewModel(
     }
 
     private fun confirm(message: FerryMessage, review: ShareState.Review): Boolean {
-        confirmed++
+        // A repeated receipt cannot confirm another upload, even if the files have the same size.
+        check(receiptIds.add(message.id))
+        if (message is FerryMessage.File && message.file.presentation == FilePresentation.File) downgraded++
         if (review.expiresIn == null || message.expiresAt != null) return true
         finishSend("$confirmed sent. The server did not apply expiry to the last item. Sharing stopped.")
         return false
