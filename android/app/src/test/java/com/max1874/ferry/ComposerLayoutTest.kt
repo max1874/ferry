@@ -34,6 +34,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -396,6 +397,21 @@ class ComposerLayoutTest {
             assertFalse("Returning from navigation must not restore the dismissed editor focus", editor().hasFocus())
             assertEquals("A preserved draft\nwith another line", model.state.value.draft)
         }
+    }
+
+    @Test fun aGrowingDraftKeepsTheNewestMessageAboveTheComposer() {
+        val messages = (1..40).map { FerryMessage.Text("m$it", it.toLong(), "Browser", DeviceKind.BROWSER, "2026-12-15T12:00:00Z", "Message number $it") }
+        service.historyResult = { _, _ -> HistoryPage(SearchPage(messages, 0), 40, 0, 0, 0) }
+        connect()
+        show(timeline = true)
+        val newest = compose.onNodeWithText("Message number 40").assertIsDisplayed()
+        val before = newest.getUnclippedBoundsInRoot().bottom
+        val height = compose.runOnIdle { editor().height }
+        compose.runOnIdle { editor().setText("one\ntwo\nthree\nfour\nfive") }
+        compose.waitForIdle()
+        val grown = compose.runOnIdle { editor().height } - height
+        assertTrue("The draft must take room from the timeline", grown > 40)
+        assertEquals(grown.toFloat(), (before - newest.getUnclippedBoundsInRoot().bottom).value, 2f)
     }
 
     private fun assertBackgroundDismissal() {

@@ -75,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.unit.round
@@ -286,6 +287,9 @@ private fun ServerChangeDialog(state: FerryUiState, model: FerryViewModel) {
     }
 }
 
+/** Pixels; the list stops at its end. */
+private const val BEYOND_END = 100_000f
+
 /** The chat's jump-to-latest arrow, for a list that shows the oldest message first. */
 internal object JumpToLatest {
     /** The newest message has scrolled out of view, not merely a few pixels. */
@@ -340,12 +344,25 @@ private fun TimelineScreen(
     }
     // Read when the reader's own scroll ends, so a row that grows after it was placed
     // (an image loading) does not count as leaving the bottom.
-    var atBottom by remember(listState) { mutableStateOf(restored?.atBottom ?: true) }
+    var atBottom by remember(listState) {
+        // A list already laid out is the chat coming back from a filter, where the reader left it.
+        val laidOut = Snapshot.withoutReadObservation { listState.layoutInfo.totalItemsCount > 0 }
+        mutableStateOf(if (laidOut) Snapshot.withoutReadObservation { !listState.canScrollForward } else restored?.atBottom ?: true)
+    }
+    // Without a new row, only a growing row, the keyboard, a longer draft or a reply card can push the end out of
+    // view: a reader at the bottom stays there. Raw, because an ordinary scroll would count as the reader's own.
     LaunchedEffect(listState) {
-        var first = true
-        snapshotFlow { listState.isScrollInProgress }.collect {
-            if (first && restored != null) first = false
-            else { first = false; if (!it) atBottom = !listState.canScrollForward }
+        var scrolling = false
+        var count = 0
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            Triple(listState.isScrollInProgress, layout.totalItemsCount,
+                layout.viewportSize.height to layout.visibleItemsInfo.lastOrNull()?.run { index to offset + size })
+        }.collect { (scrollingNow, countNow, _) ->
+            if (scrolling && !scrollingNow) atBottom = !listState.canScrollForward
+            else if (!scrollingNow && listState === chatState && countNow == count && atBottom && listState.canScrollForward)
+                listState.dispatchRawDelta(BEYOND_END)
+            scrolling = scrollingNow; count = countNow
         }
     }
     // Decided against the layout from before the new rows; the request applies in the
@@ -917,16 +934,16 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         Row(Modifier.onFocusChanged { controlsFocused = it.hasFocus },
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // A reply takes no files, but it can still expire.
+            val offersMore = state.canAddFiles || canCapture || state.showsExpiry && !state.isSending
             Box {
-                Surface(onClick = { menuOpen = true },
-                    // A reply takes no files, but it can still expire.
-                    enabled = state.canAddFiles || canCapture || state.showsExpiry && !state.isSending,
+                Surface(onClick = { menuOpen = true }, enabled = offersMore,
                     modifier = Modifier.size(48.dp).semantics {
                         contentDescription = "Add attachments"
                         if (state.expiryChoice > 0) stateDescription = "Message expiry: ${Durations.label(state.expiryChoice)}"
                     },
                     shape = CircleShape, color = LocalFerryColors.current.input,
-                    contentColor = MaterialTheme.colorScheme.onSurface, border = border) {
+                    contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (offersMore) 1f else 0.38f), border = border) {
                     Box(contentAlignment = Alignment.Center) { StrokeIcon(addIconPaths, LocalContentColor.current, size = 24.dp) }
                 }
                 if (state.expiryChoice > 0) ExpiryCorner(state.expiryChoice, Modifier.align(Alignment.BottomEnd).offset(5.dp, 3.dp))
