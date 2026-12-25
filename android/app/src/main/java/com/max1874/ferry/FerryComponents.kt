@@ -132,14 +132,23 @@ internal fun FerryDialogSurface(modifier: Modifier = Modifier, content: @Composa
         contentColor = MaterialTheme.colorScheme.onSurface, content = content)
 }
 
-/** A page over the timeline, which stays composed underneath. The page paints behind the system bars and,
- * having its own window, picks its own bar icons. */
+/** A page over the timeline, which stays composed underneath. */
 @Composable
-internal fun FerryPageDialog(onDismiss: () -> Unit, secure: Boolean, content: @Composable () -> Unit) {
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-        securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
+internal fun FerryPageDialog(onDismiss: () -> Unit, secure: Boolean, content: @Composable () -> Unit) =
+    FullScreenDialog(onDismiss, if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff,
+        MaterialTheme.colorScheme.background, content)
+
+/** Images on their black canvas, with the dark palette for its controls in either appearance. */
+@Composable
+internal fun FerryViewerDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) =
+    FerryTheme(darkTheme = true) { FullScreenDialog(onDismiss, SecureFlagPolicy.Inherit, Color.Black, content) }
+
+/** [color] fills the window behind the system bars; having its own window, the dialog picks its own bar icons. */
+@Composable
+private fun FullScreenDialog(onDismiss: () -> Unit, secure: SecureFlagPolicy, color: Color, content: @Composable () -> Unit) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = secure)) {
         val view = LocalView.current
-        val light = MaterialTheme.colorScheme.background.luminance() > .5f
+        val light = color.luminance() > .5f
         SideEffect {
             (view.parent as? DialogWindowProvider)?.window?.let { window ->
                 WindowCompat.getInsetsController(window, view).apply {
@@ -148,7 +157,7 @@ internal fun FerryPageDialog(onDismiss: () -> Unit, secure: Boolean, content: @C
                 }
             }
         }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(Modifier.fillMaxSize(), color = color, contentColor = MaterialTheme.colorScheme.onBackground) {
             Box(Modifier.safeDrawingPadding()) { content() }
         }
     }
