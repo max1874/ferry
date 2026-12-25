@@ -1,7 +1,8 @@
 // A menu button (WAI-ARIA APG pattern). Its items stay ordinary buttons whose
 // features own their hidden/disabled state and click handlers; this only
 // discloses them, moves focus and hides the trigger when no item is available.
-function createMenuButton(button, menu) {
+// `returnTo` names the control that takes focus back when it is not the trigger.
+function createMenuButton(button, menu, returnTo = () => button) {
   const control = button.parentElement;
   let pointerClosed = false;
   const item = '[role="menuitem"], [role="menuitemradio"]';
@@ -20,7 +21,7 @@ function createMenuButton(button, menu) {
     if (!isOpen()) return;
     const focused = control.contains(document.activeElement);
     menu.hidden = true; button.setAttribute('aria-expanded', 'false');
-    if (returnFocus && focused && !button.hidden) button.focus({preventScroll: true});
+    if (returnFocus && focused && !button.hidden) returnTo().focus({preventScroll: true});
   }
   button.addEventListener('click', () => { if (isOpen()) close(true); else open(); });
   button.addEventListener('keydown', event => {
@@ -57,7 +58,7 @@ function createMenuButton(button, menu) {
     if (!pointerClosed) return;
     pointerClosed = false;
     const active = document.activeElement;
-    if ((!active || active === document.body || menu.contains(active)) && !button.hidden) button.focus({preventScroll: true});
+    if ((!active || active === document.body || menu.contains(active)) && !button.hidden) returnTo().focus({preventScroll: true});
   }
   document.addEventListener('click', settle, true);
   document.addEventListener('pointercancel', settle, true);
@@ -73,6 +74,6 @@ function createMenuButton(button, menu) {
       if (!active || active === document.body || menu.contains(active) && (active.hidden || active.disabled)) focusItem();
       else if (!control.contains(active)) close(false); // Focus moved on without a focusout target.
     },
-    close,
+    open, close,
   };
 }

@@ -67,8 +67,8 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     Box(Modifier.absoluteOffset { opened.point.round() }) {
                     if (tagMenu) TagMenu(members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
-                        if (model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(members, opened.context) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
                         DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(members, opened.context)?.let(groupSave) }, enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(saveIconPaths) })
+                        if (model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(members, opened.context) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
                         if (state.display.favorites && state.favorites.pollCursor != null) {
                             val all = members.all { state.favorites.starred(it.id) }
                             DropdownMenuItem({ Text(if (all) "Unfavorite group" else "Favorite group") },

@@ -163,8 +163,8 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     menus.set(m.id, entry); updateGroup(row, c);
   }
   function syncHint(c = context()) {
-    input.placeholder = input.form?.classList.contains('is-collapsed') ? 'Message' :
-      quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : normalHint;
+    input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint :
+      input.form?.classList.contains('is-compact') ? 'Message' : normalHint;
   }
   function sync() {
     const c = context(), ready = canSend(c), validQuote = quote.sync(c, !!pending);

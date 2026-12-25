@@ -212,14 +212,14 @@ struct GroupMenuItems: View {
         let model = context.model, groups = model.groups
         let files = members.filter { $0.file != nil }
         let idle = !groups.busy
+        Button("Save group", systemImage: "square.and.arrow.down") {
+            groups.save(members: files, surface: context.surface, shown: { context.liveRows }, model: model)
+        }.disabled(!idle || model.isDownloading || groups.document != nil)
         if context.surface == .timeline, model.groupReplyTarget(files, in: context.source) != nil {
             Button("Reply", systemImage: "arrowshape.turn.up.left") {
                 model.startGroupReply(files, in: context.source)
             }
         }
-        Button("Save group", systemImage: "square.and.arrow.down") {
-            groups.save(members: files, surface: context.surface, shown: { context.liveRows }, model: model)
-        }.disabled(!idle || model.isDownloading || groups.document != nil)
         if model.supportsFavorites && prefs.favorites {
             let all = files.allSatisfy { model.favorites[$0.id]?.favorite == true }
             Button(all ? "Unfavorite group" : "Favorite group", systemImage: all ? "star.slash" : "star") {

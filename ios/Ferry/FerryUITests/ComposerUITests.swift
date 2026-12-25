@@ -17,22 +17,17 @@ import XCTest
         let input = app.textViews["message-input"]
         let send = app.buttons["send-message"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
-        XCTAssertFalse(send.exists, "Collapsed Send must be absent from the accessibility hierarchy")
+        XCTAssertFalse(send.exists, "An empty composer offers the microphone, not Send")
 
         let timeline = app.scrollViews["chat-timeline"]
         XCTAssertTrue(timeline.exists)
+        let microphone = app.buttons["voice-message"]
+        XCTAssertTrue(microphone.exists)
         input.tap()
         input.typeText(" \n ")
-        XCTAssertTrue(send.waitForExistence(timeout: 3))
-        app.typeKey(.tab, modifierFlags: [])
-        let microphone = app.buttons["voice-message"]
-        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"),
-                                             object: microphone)], timeout: 3)
-        XCTAssertTrue(send.exists, "A blank draft must not hide Send while trailing controls retain keyboard focus")
+        XCTAssertFalse(send.exists, "Whitespace alone is nothing to send")
         // The left inset is bare timeline background, including when the history is empty.
         timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.25)).tap()
-        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                             object: send)], timeout: 3)
         XCTAssertEqual(input.value as? String, " \n ", "Dismissal preserves whitespace in the saved draft")
 
         let body = "composer keyboard " + UUID().uuidString
@@ -43,24 +38,20 @@ import XCTest
         timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.25)).tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == false"),
                                              object: input)], timeout: 3)
-        XCTAssertTrue(send.exists, "A nonblank draft keeps its writing row after an outside tap")
+        XCTAssertTrue(send.exists, "A nonblank draft keeps Send after an outside tap")
         XCTAssertEqual(input.value as? String, body)
         input.tap()
         XCTAssertTrue(send.isHittable)
 
-        app.typeKey(.tab, modifierFlags: [])
-        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"),
-                                             object: microphone)], timeout: 3)
-        XCTAssertEqual(input.value as? String, body, "Tab must move native focus, not enter a tab character")
-        XCTAssertTrue(send.exists, "Passing through the microphone must keep Send available")
-
+        XCTAssertFalse(microphone.exists, "Send takes the microphone's place")
         app.typeKey(.tab, modifierFlags: [])
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"),
                                              object: send)], timeout: 3)
+        XCTAssertEqual(input.value as? String, body, "Tab must move native focus, not enter a tab character")
         XCTAssertTrue(send.isHittable)
         app.typeKey(" ", modifierFlags: [])
         let posted = app.staticTexts.matching(NSPredicate(format: "identifier == 'message-text' AND label == %@", body)).firstMatch
-        XCTAssertTrue(posted.waitForExistence(timeout: 10), "The keyboard action must complete before the composer can fold")
+        XCTAssertTrue(posted.waitForExistence(timeout: 10), "The keyboard action must complete")
     }
 
     private func connectedApp() throws -> XCUIApplication {

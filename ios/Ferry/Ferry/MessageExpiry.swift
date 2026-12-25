@@ -182,16 +182,15 @@ enum ExpirySheet: String, Identifiable {
     var id: Self { self }
 }
 
-/// The composer's timer, right of "+". The choice applies to the next send only; the chat presents its sheets.
+/// The timer inside the composer's "+" menu. The choice applies to the next send only; the chat presents its sheets.
 struct ComposerExpiryMenu: View {
     let model: AppModel
-    let disabled: Bool
     @Binding var sheet: ExpirySheet?
 
     var body: some View {
         let choice = model.expiryChoice
         Menu {
-            Section("Message expiry") {
+            Section {
                 option(nil, choice: choice)
                 ForEach(MessageExpiry.presets, id: \.self) { seconds in option(seconds, choice: choice) }
                 // Also when Custom… is already checked: tapping it edits the value.
@@ -202,16 +201,9 @@ struct ComposerExpiryMenu: View {
                 Text(verbatim: "Applies to your next send. Default: \(MessageExpiry.label(model.expiryDefault)).")
             }
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "timer")
-                if let choice { Text(verbatim: MessageExpiry.compact(choice)).font(.subheadline.weight(.semibold)).monospacedDigit() }
-            }
-            .modifier(AccentWhenSet(on: choice != nil))
+            Label("Message expiry", systemImage: "timer")
+            Text(verbatim: MessageExpiry.label(choice, off: "Off"))
         }
-        .buttonStyle(.glass).controlSize(.large)
-        .disabled(disabled)
-        .accessibilityLabel("Message expiry")
-        .accessibilityValue(Text(verbatim: MessageExpiry.label(choice)))
         .accessibilityIdentifier("message-expiry")
     }
 
@@ -220,11 +212,17 @@ struct ComposerExpiryMenu: View {
     }
 }
 
-/// Off, the timer looks like the composer's other buttons; set, it takes the accent color.
-private struct AccentWhenSet: ViewModifier {
-    let on: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if on { content.foregroundStyle(Color.accentColor) } else { content }
+/// The next send's expiry, on the corner of "+".
+struct ComposerExpiryBadge: View {
+    let seconds: Int
+
+    var body: some View {
+        Text(verbatim: MessageExpiry.compact(seconds))
+            .font(.system(size: 11, weight: .bold)).monospacedDigit()
+            .foregroundStyle(FerryTheme.onAccent)
+            .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 17)
+            .background(FerryTheme.accent, in: .capsule)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

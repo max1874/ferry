@@ -1,3 +1,5 @@
+// The chat arrives after load and opens at its newest message; a restored offset would be for another height.
+history.scrollRestoration = 'manual';
 const messagesElement = document.querySelector("#messages");
 const chatMenu = createMenuButton(document.querySelector('#chat-more'),document.querySelector('#chat-more-menu'));
 const recallToolbar = document.querySelector("#recall-toolbar");
@@ -20,6 +22,7 @@ const attachmentPicker = document.querySelector("#attachment-picker");
 const attachButton = document.querySelector("#attach");
 const attachmentMenu = document.querySelector("#attachment-menu");
 const choosePhotosButton = document.querySelector("#choose-photos");
+const chooseExpiryButton = document.querySelector("#choose-expiry");
 const chooseFilesButton = document.querySelector("#choose-files");
 const sendButton = document.querySelector("#send");
 const attachmentQueue = document.querySelector("#attachment-queue");
@@ -185,7 +188,7 @@ const agentProgress = createAgentProgress({
     renderMessageLinks(host, {text}, {cards: false, videos: false});
   },
   atBottom: () => nearChatBottom(), changed: () => updateJumpToBottom(),
-  toBottom: () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'}),
+  toBottom: () => showNewest(),
   replyArrived: () => void loadMessages(),
 });
 
@@ -694,7 +697,7 @@ function resetTimeline() {
   FerryLinkPreview.reset();
   exportManager.reset();
   resetTimelineFilter(); restoreChatPosition = null;
-  historyError = ""; initialNeedsBottom = false; touchY = null; pager.reset(supportsHistory);
+  historyError = ""; initialNeedsBottom = holdsNewest = gliding = false; touchY = null; pager.reset(supportsHistory);
   imageGallery?.close();
   favorites.reset(); messageTags.reset(); messageSearch.reset(); currentEdits.clear(); batches.reset();
   closeEditor();
@@ -776,7 +779,7 @@ function pastedImage(event) {
 function setAttachmentMenuOpen(open) {
   attachmentMenu.hidden = !open;
   attachButton.setAttribute("aria-expanded", String(open));
-  if (open) choosePhotosButton.focus();
+  if (open) Array.from(attachmentMenu.children).find(item => !item.disabled && item.getClientRects().length)?.focus();
 }
 
 // The toggle changes only the layout: the view, draft and selection stay as
@@ -979,7 +982,7 @@ function selectView(view) {
   conversationElement.hidden = !timelineActive;
   timelineVirtualizer.refresh();
   composerShell.hidden = !timelineActive || timelineFilter.active;
-  if (composerWasHidden && !composerShell.hidden) resizeComposer();
+  if (composerWasHidden && !composerShell.hidden) showComposer();
   devicesPage.hidden = !devicesActive;
   if (!devicesActive) stopDeviceReads();
   settingsPage.hidden = !settingsActive;
@@ -1190,6 +1193,7 @@ function updateComposer() {
   const count = attachmentQueue.childElementCount;
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
+  composer.classList.toggle("offers-send", count > 0 || !!textInput.value.trim());
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
   const typing = document.activeElement === textInput;
   textInput.disabled = (count > 0 && localAI.ordinary) || voice.busy;
@@ -1199,22 +1203,27 @@ function updateComposer() {
   updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
   expiryComposer.sync(selectingMessages || !localAI.ordinary);
   syncFilterDisabled();
-  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked);
+  // A reply takes no files, but on a narrow composer "+" also sets its expiry.
+  choosePhotosButton.disabled = chooseFilesButton.disabled = interactions.attachmentsLocked;
+  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked &&
+    (chooseExpiryButton.hidden || !composer.classList.contains('is-compact')));
   for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
   interactions.sync(); agentProgress.sync();
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
 }
 
+// Arrange it in the same task: a wide bar must not paint once as the narrow row.
+function showComposer() {
+  window.arrangeComposer?.(); // composer-layout.js loads after this file and arranges on its own then.
+  resizeComposer();
+}
+
 function resizeComposer(preserveEndZone = false) {
   textInput.style.height = "auto";
-  // The folded narrow composer uses the textarea's existing single row.
-  // Focus restores the same editor and its normal content-driven height.
-  if (!composer.classList.contains('is-collapsed')) {
-    textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
-  }
-  // Opening the resting narrow row must not turn the existing end zone into
-  // an older reading position solely by adding composer clearance.
+  textInput.style.height = `${Math.min(textInput.scrollHeight, 180)}px`;
+  // Rearranging the composer must not turn the existing end zone into an older
+  // reading position solely by changing its clearance.
   if (preserveEndZone === true) updateComposerClearance(true);
 }
 
@@ -1387,7 +1396,7 @@ function decorateMessageActions(row) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  // Reply is prepended when opened; keep the remaining actions in reading order.
+  // Reply is placed before Forward when the menu opens.
   if (message.kind === 'text') actions.append(copyControl(row));
   else if (message.kind === 'file') {
     if (imageClipboard && canPreviewImage(message.file.media_type, message.file.size, message.file.presentation)) actions.append(copyImageControl(row));
@@ -1543,7 +1552,7 @@ function editScrollPlace() {
 
 function restoreEditPlace(place, changed) {
   if (!changed || !place || activeView !== 'timeline') return;
-  if (place.follow) window.scrollTo({top: document.body.scrollHeight, behavior: 'auto'});
+  if (place.follow) showNewest();
   else if (place.anchor?.isConnected) window.scrollBy(0, place.anchor.getBoundingClientRect().top - place.top);
 }
 
@@ -2587,10 +2596,26 @@ function updateJumpToBottom() {
 let sendPlace = null, lastScroll = null;
 const scrollPlace = () => ({y: window.scrollY, extent: document.documentElement.scrollHeight, viewport: window.innerHeight});
 
-function followsNewest() {
+function canFollow() {
   return chatVisible() && !imageGallery && !selectingMessages && !editor &&
-    !document.activeElement?.closest("article.message, .file-batch, #history-paging") &&
-    (sendPlace ? sendPlace.atEnd : nearChatBottom());
+    !document.activeElement?.closest("article.message, .file-batch, #history-paging");
+}
+
+function followsNewest() {
+  return canFollow() && (sendPlace ? sendPlace.atEnd : nearChatBottom());
+}
+
+// Images and previews find their height after the chat was scrolled to its end.
+// Hold that end until the reader touches the chat or scrolls up.
+let holdsNewest = false, gliding = false;
+
+function showNewest(behavior = 'instant') {
+  holdsNewest = true; gliding = behavior === 'smooth';
+  window.scrollTo({top: document.documentElement.scrollHeight, behavior});
+}
+
+function keepNewest() {
+  if (holdsNewest && canFollow() && sendPlace?.atEnd !== false && !nearChatBottom(1)) showNewest(gliding ? 'smooth' : 'instant');
 }
 
 function releaseSendPlace() {
@@ -2602,6 +2627,10 @@ function releaseSendPlace() {
 
 function readerTravelled() {
   const old = lastScroll, now = lastScroll = scrollPlace();
+  if (chatVisible()) {
+    if (nearChatBottom(1)) { gliding = false; holdsNewest = sendPlace?.atEnd !== false; }
+    else if (old && now.viewport === old.viewport && now.y < old.y && now.extent >= old.extent) holdsNewest = false;
+  }
   if (!sendPlace || !old || now.viewport !== old.viewport) return;
   // A shorter page clamps upward, and a taller page can anchor downward.
   // Travel in the other direction belongs to the reader, who takes control.
@@ -2641,7 +2670,7 @@ function applyFeed(page, limit, more) {
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
   senderRuns.refresh();
-  if (follow && page.messages.length) window.scrollTo({top:document.body.scrollHeight, behavior:page.messages.length === 1 ? 'smooth':'instant'});
+  if (follow && page.messages.length) showNewest(page.messages.length === 1 ? 'smooth' : 'instant');
   if (!page.messages.length || !follow) restoreEditPlace(place, page.edited_messages?.length > 0);
   return messageTags.readPage(page, limit) || moreStars;
 }
@@ -3529,6 +3558,10 @@ chooseFilesButton.addEventListener("click", () => {
   attachButton.focus();
   fileInput.click();
 });
+chooseExpiryButton.addEventListener("click", () => {
+  setAttachmentMenuOpen(false);
+  expiryComposer.open();
+});
 for (const picker of [photoInput, fileInput]) {
   picker.addEventListener("change", () => {
     // Each selection appends to the queue; cancelling the picker changes nothing.
@@ -3580,11 +3613,12 @@ function updateComposerClearance(preserveEndZone = false) {
   const oldHeight = root.scrollHeight;
   const atEnd = preserveEndZone ? followsNewest() : nearChatBottom(1);
   conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
-  if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
+  if (atEnd && root.scrollHeight > oldHeight) showNewest();
 }
 const chatLayout = new ResizeObserver((entries) => {
   // Keep the last message above even a multiline draft or attachment preview.
   for (const entry of entries) if (entry.target === composerShell && !composerShell.hidden) updateComposerClearance();
+  keepNewest();
   lastScroll = scrollPlace(); // Layout changed, not the reader's intent.
   updateJumpToBottom();
 });
@@ -3594,7 +3628,7 @@ jumpToBottom.addEventListener("click", () => {
   if (jumpToBottom.hidden || composerShell.hidden || conversationElement.hidden) return;
   // Move keyboard navigation to the composer without opening a touch keyboard.
   composer.focus({ preventScroll: true });
-  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
+  showNewest();
   updateJumpToBottom();
 });
 
@@ -3697,6 +3731,7 @@ function focusTimelineMessage(id) {
   selectView('timeline');
   timelineVirtualizer.reveal(row);
   batches.reveal(row);
+  holdsNewest = gliding = false; // The reader went to this message.
   row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
   historyMotion.sync();
   row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);
@@ -3748,7 +3783,7 @@ function updateHistoryControls() {
   welcome.hidden = messagesElement.hidden || rendered.size !== 0 || hasPages;
   if (initialNeedsBottom && chatVisible()) {
     initialNeedsBottom = false;
-    window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'});
+    showNewest();
   }
   historyMotion.sync();
   syncFilterDisabled();
@@ -3780,6 +3815,7 @@ conversationElement.addEventListener('wheel', e => {
   const unit = e.deltaMode === 2 ? window.innerHeight : e.deltaMode === 1 ? 16 : 1;
   historyMotion.upward(-e.deltaY * unit);
 }, {passive: true});
+conversationElement.addEventListener('pointerdown', e => { if (scrollsChat(e.target)) holdsNewest = false; });
 conversationElement.addEventListener('touchstart', e => { touchY = e.touches[0]?.clientY; }, {passive: true});
 conversationElement.addEventListener('touchmove', e => {
   const y = e.touches[0]?.clientY;
@@ -3836,7 +3872,7 @@ function syncTimelineSurface() {
   messagesElement.hidden = timelineFilter.active;
   const wasHidden = composerShell.hidden;
   composerShell.hidden = !chatVisible();
-  if (wasHidden && !composerShell.hidden) resizeComposer();
+  if (wasHidden && !composerShell.hidden) showComposer();
   updateHistoryControls(); updateJumpToBottom(); renderRecallToolbar();
   for (const [figure,request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
   syncLinkPreviews();

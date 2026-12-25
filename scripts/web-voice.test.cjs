@@ -118,7 +118,8 @@ async function seek(page, audio, key) {
 
 test('Stop stages a local recording; only Send publishes one playable audio attachment', async t => {
   const {page, peer, errors, writes} = await fixture(t);
-  for (const size of [narrow, desktop]) await geometry(page, size, ['#attach', '#text', '#voice-record', '#send']);
+  await geometry(page, narrow, ['#attach', '#text', '#voice-record']); // Send replaces the microphone only when there is something to send.
+  await geometry(page, desktop, ['#attach', '#text', '#voice-record', '#send']);
   await page.locator('#voice-record').click();
   await page.locator('#voice-state').filter({hasText:'Recording'}).waitFor();
   await checkTracks(page, 'audio:live');

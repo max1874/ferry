@@ -1,6 +1,5 @@
 package com.max1874.ferry
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -46,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -65,6 +63,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.time.Instant
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.background
 
 internal val timerIconPaths = listOf("M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0", "M12 9v4l2 2", "M10 3h4")
 
@@ -123,41 +124,31 @@ internal fun ExpiryBadge(expiresAt: String?) {
 
 // ---- Composer --------------------------------------------------------------------------------
 
-/** The composer's timer, right after "+". Accent color and the compact duration while the next send expires. */
+/** The next send's expiry, on the corner of "+". */
 @Composable
-internal fun ExpiryButton(state: FerryUiState, model: FerryViewModel) {
-    var menu by remember { mutableStateOf(false) }
+internal fun ExpiryCorner(seconds: Long, modifier: Modifier = Modifier) {
+    Text(Durations.compact(seconds), modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
+        .padding(horizontal = 5.dp, vertical = 1.dp).clearAndSetSemantics {},
+        color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+}
+
+/** The next send's expiry choices, opened from the composer's "+" menu, and the dialogs they lead to. */
+@Composable
+internal fun ExpiryMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, onClose: () -> Unit) {
     var custom by remember { mutableStateOf(false) }
     var changeDefault by remember { mutableStateOf(false) }
     val choice = state.expiryChoice
-    val enabled = !state.isSending
-    val tint = when {
-        !enabled -> LocalContentColor.current.copy(alpha = 0.38f)
-        choice > 0 -> MaterialTheme.colorScheme.primary
-        else -> LocalContentColor.current
-    }
-    Box {
-        Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button) { menu = true }
-            .semantics { contentDescription = "Message expiry"; if (choice > 0) stateDescription = Durations.label(choice) }
-            .padding(horizontal = if (choice > 0) 8.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            StrokeIcon(timerIconPaths, tint, size = 22.dp)
-            if (choice > 0) Text(Durations.compact(choice), Modifier.padding(start = 2.dp).clearAndSetSemantics {}, color = tint,
-                style = MaterialTheme.typography.labelLarge)
-        }
-        DropdownMenu(menu && enabled, { menu = false }) {
-            Text("Message expiry", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleSmall)
-            CheckedItem("Don't expire", choice == 0L) { menu = false; model.chooseExpiry(0) }
-            for (seconds in Durations.presets) CheckedItem(Durations.label(seconds), choice == seconds) { menu = false; model.chooseExpiry(seconds) }
-            CheckedItem("Custom…", choice > 0 && !Durations.isPreset(choice)) { menu = false; custom = true }
-            HorizontalDivider()
-            DropdownMenuItem({ Text("Change default…") }, { menu = false; changeDefault = true })
-            Text("Applies to your next send. Default: ${Durations.expiryLabel(state.display.defaultExpiry)}.",
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    DropdownMenu(open && !state.isSending, onClose) {
+        Text("Message expiry", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall)
+        CheckedItem("Don't expire", choice == 0L) { onClose(); model.chooseExpiry(0) }
+        for (seconds in Durations.presets) CheckedItem(Durations.label(seconds), choice == seconds) { onClose(); model.chooseExpiry(seconds) }
+        CheckedItem("Custom…", choice > 0 && !Durations.isPreset(choice)) { onClose(); custom = true }
+        HorizontalDivider()
+        DropdownMenuItem({ Text("Change default…") }, { onClose(); changeDefault = true })
+        Text("Applies to your next send. Default: ${Durations.expiryLabel(state.display.defaultExpiry)}.",
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (custom) {
         val draft = remember { DurationChoice(choice, startCustom = true) }
