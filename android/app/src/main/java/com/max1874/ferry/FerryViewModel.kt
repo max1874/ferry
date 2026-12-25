@@ -4306,6 +4306,7 @@ class FerryViewModel(
                             features = session.features, statusMessage = null) }
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
+                        if (state.value.timelines.isEmpty()) loadTimelines() // The menu's Auto-cleanup needs it.
                         shareProfile()
                         refresh(current)
                         startPolling()

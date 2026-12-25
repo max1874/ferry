@@ -359,6 +359,18 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun aRestoredStartReadsTheTimelineListForDefault() = runTest {
+        val rows = listOf(TimelineInfo("default", "Default"), TimelineInfo("a".repeat(32), "Work"))
+        val service = FakeService().apply { timelinesResult = { rows } }
+        val credentials = MemoryCredentials().apply { values["http://10.0.0.2:42817"] = "token" }
+        val model = FerryViewModel(service, credentials, MemorySettings("http://10.0.0.2:42817", "Pixel"), MemoryContentStore(),
+            "Android", this, StandardTestDispatcher(testScheduler))
+        model.start()
+        runCurrent()
+        assertEquals(rows, model.state.value.timelines)
+        model.disconnect()
+    }
+
     @Test fun returningToTheAppReadsLimitsChangedOnAnotherDevice() = runTest {
         var limit = 1024L
         val service = FakeService().apply { sessionInfoResult = { SessionInfo(device(), maxFileBytes = limit) } }
