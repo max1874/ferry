@@ -3333,8 +3333,10 @@ class FerryViewModel(
         }
     }
 
-    private fun readSessionInfo(current: Long) {
-        if (!active || mutableState.value.locked || mutableState.value.sessionInfoLoaded || sessionInfoJob?.isActive == true) return
+    /** Coming back to the app reads again: another device may have changed the server's limits or link previews. */
+    private fun readSessionInfo(current: Long, again: Boolean = false) {
+        val loaded = mutableState.value.sessionInfoLoaded
+        if (!active || mutableState.value.locked || loaded && !again || sessionInfoJob?.isActive == true) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         val revision = fileLimitRevision
@@ -3351,14 +3353,14 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
-                        loadTimelines()
-                        shareProfile()
+                        if (!loaded) { loadTimelines(); shareProfile() }
                         return@launch
                     } catch (_: CancellationException) {
                         return@launch
                     } catch (error: Exception) {
                         if (current != generation) return@launch
                         if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                        if (loaded) return@launch // The last reading stands until the next return.
                         // The join is already confirmed. Retry only this read; keep the legacy file limit until then.
                         delay(2_000)
                     }
@@ -4085,7 +4087,7 @@ class FerryViewModel(
             finishCameraIfReady()
             if (mutableState.value.devices != null) refreshDevices()
             if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews() }
-            if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation)
+            if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation, again = true)
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {

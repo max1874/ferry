@@ -359,6 +359,19 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun returningToTheAppReadsLimitsChangedOnAnotherDevice() = runTest {
+        var limit = 1024L
+        val service = FakeService().apply { sessionInfoResult = { SessionInfo(device(), maxFileBytes = limit) } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        assertEquals(1024L, model.state.value.maxFileBytes)
+        limit = 4096
+        model.setActive(false)
+        model.setActive(true)
+        runCurrent()
+        assertEquals(4096L, model.state.value.maxFileBytes)
+        model.disconnect()
+    }
+
     @Test fun earlierRowsFollowASendersLatestProfile() = runTest {
         val other = "fedcba9876543210fedcba9876543210"
         fun row(sequence: Long, profile: SenderProfile) = FerryMessage.Text(
