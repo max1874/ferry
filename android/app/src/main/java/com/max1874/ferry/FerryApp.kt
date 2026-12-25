@@ -371,7 +371,11 @@ private fun TimelineScreen(
     LaunchedEffect(state.reveal?.request) {
         val reveal = state.reveal ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
-        if (index >= 0) { atBottom = false; listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0) }
+        if (index >= 0) {
+            atBottom = false
+            listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0)
+            atBottom = !listState.canScrollForward // The message may be among the newest.
+        }
     }
     val historyHead = if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0
     val working = if (filtered == null && state.timelineProtected) state.agent.progress.working else emptyList()
@@ -380,7 +384,7 @@ private fun TimelineScreen(
         JumpToLatest.follows(previousCount, displayed.size, atBottom) // Messages, not rows: a file can join the last group.
     SideEffect {
         previousCount = displayed.size
-        if (follow) listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END)
+        if (follow) { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) } // Also a first load.
     }
     LaunchedEffect(working) {
         if (working.isNotEmpty() && batch == null && atBottom && !listState.isScrollInProgress && state.reveal == null)

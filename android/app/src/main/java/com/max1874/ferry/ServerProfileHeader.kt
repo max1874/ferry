@@ -64,15 +64,11 @@ internal fun ServerProfileHeader(state: FerryUiState, model: FerryViewModel, vis
                 StorageStyle.Ring -> Unit
             }
             if (style != StorageStyle.Ring) Spacer(Modifier.height(6.dp))
-            if (sample == null) Text("Server storage unavailable", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else {
-                val free = Formatter.formatShortFileSize(context, sample.availableBytes)
-                val total = Formatter.formatShortFileSize(context, sample.totalBytes)
-                Text("$free free of $total", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Text("Server storage · ${sample.usedPercent.roundToInt()}% used", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            // Always two lines, so the menu below does not move under a finger when the reading arrives.
+            Text(sample?.let { "${Formatter.formatShortFileSize(context, it.availableBytes)} free of ${Formatter.formatShortFileSize(context, it.totalBytes)}" }
+                ?: "Storage unavailable", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text("Server storage" + sample?.let { " · ${it.usedPercent.roundToInt()}% used" }.orEmpty(),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -76,6 +76,8 @@ data class FerryUiState(
     val currentDevice: FerryDevice? = null,
     val timeline: TimelineInfo = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"),
     val timelines: List<TimelineInfo> = emptyList(),
+    /** The server has no timeline list; an empty [timelines] alone may only mean not read yet. */
+    val timelinesMissing: Boolean = false,
     val timelineError: String? = null,
     val pendingTimeline: TimelineInfo? = null,
     val timelineEditor: TimelineEditor? = null,
@@ -2162,14 +2164,14 @@ class FerryViewModel(
             try {
                 val rows = service.timelines(server, credential)
                 if (current != generation) return@launch
-                mutableState.update { it.copy(timelines = rows, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
+                mutableState.update { it.copy(timelines = rows, timelinesMissing = false, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
                     timelineError = if (rows.none { row -> row.id == it.timelineId }) "This timeline no longer exists. Choose another timeline." else null) }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation) return@launch
                 if (isUnauthorized(error)) handle(error, current, authenticated = true)
                 else if (error is FerryApiException && error.status == 404 && state.value.timeline.isDefault)
-                    mutableState.update { it.copy(timelines = emptyList(), timelineError = null) }
+                    mutableState.update { it.copy(timelines = emptyList(), timelinesMissing = true, timelineError = null) }
                 else mutableState.update { it.copy(timelineError = readable(error)) }
             }
         }
@@ -4128,7 +4130,7 @@ class FerryViewModel(
         mutableState.update {
             it.copy(
                 currentDevice = null,
-                timeline = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"), timelines = emptyList(), timelineError = null,
+                timeline = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"), timelines = emptyList(), timelinesMissing = false, timelineError = null,
                 maxFileBytes = FerryJson.LEGACY_MAX_FILE_BYTES,
                 maxImageBytes = FerryImageLimit.DEFAULT_BYTES, imageLimit = FileLimitPanel(),
                 features = ServerFeatures(),
@@ -4231,12 +4233,8 @@ class FerryViewModel(
 
     internal fun setStorageHeaderVisible(visible: Boolean) {
         storageHeaderVisible = visible
-        if (visible) {
-            if (mutableState.value.serverStorage != null && elapsedMillis() >= nextStorageRead) {
-                mutableState.update { it.copy(serverStorage = null) }
-            }
-            readStorageIfDue()
-        } else stopStorageRead(clear = false)
+        // A read that is due starts now and replaces the old reading, or drops it on failure, within its deadline.
+        if (visible) readStorageIfDue() else stopStorageRead(clear = false)
     }
 
     private fun stopStorageRead(clear: Boolean) {
