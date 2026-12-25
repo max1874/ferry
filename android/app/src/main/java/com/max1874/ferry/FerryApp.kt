@@ -380,10 +380,19 @@ private fun TimelineScreen(
     val historyHead = if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0
     val working = if (filtered == null && state.timelineProtected) state.agent.progress.working else emptyList()
     val count = rows.size + historyHead
-    val follow = batch == null &&
+    // Only the chat runs oldest first; a filter's newest match is its first row.
+    val follow = batch == null && filtered == null &&
         JumpToLatest.follows(previousCount, displayed.size, atBottom) // Messages, not rows: a file can join the last group.
+    var firstRow by remember { mutableStateOf<String?>(null) }
     SideEffect {
+        if (filtered != null) return@SideEffect
         previousCount = displayed.size
+        // The list holds its place by the first row in view, and "Load older messages" stays first while rows
+        // arrive under it. Hold the oldest message that was already here instead.
+        val older = if (listState.firstVisibleItemIndex == 0) rows.indexOfFirst { it.key == firstRow } else 0
+        if (older > 0) listState.layoutInfo.visibleItemsInfo.find { it.key == firstRow }
+            ?.let { listState.requestScrollToItem(older + historyHead, -it.offset) }
+        firstRow = rows.firstOrNull()?.key
         if (follow) { atBottom = true; listState.requestScrollToItem(count + working.size - 1, JumpToLatest.END) } // Also a first load.
     }
     LaunchedEffect(working) {
