@@ -1,5 +1,7 @@
 import AVFoundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import XCTest
 @testable import Ferry
 
@@ -1086,6 +1088,64 @@ final class FerryTests: XCTestCase {
         XCTAssertNotNil(model.images["active"] ?? nil)
     }
 
+    func testCopyingAGroupWritesOneImagePerPhotoAndSkipsItsOtherFiles() async throws {
+        let model = makeModel(client: QueuedImageService(data: Self.onePixelPNG), credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let members = [try decodeImageMessage(id: "a"), try decodeImageMessage(id: "b", type: "application/pdf"), try decodeImageMessage(id: "c")]
+        let images = ImageCopy.images(in: members), pasteboard = UIPasteboard.withUniqueName()
+        XCTAssertEqual(images.map(\.id), ["a", "c"])
+        XCTAssertTrue(ImageCopy.images(in: Array(repeating: members[0], count: ImageCopy.maxImages + 1)).isEmpty)
+        model.imageCopy.start(images, key: "batch:g", model: model, pasteboard: pasteboard)
+        XCTAssertEqual(model.imageCopy.note, .init(key: "batch:g", text: "Copying 2 images…"))
+        await waitUntil { model.imageCopy.note?.text == "Copied" }
+        XCTAssertEqual(pasteboard.numberOfItems, 2)
+        XCTAssertEqual(pasteboard.data(forPasteboardType: UTType.png.identifier), Self.onePixelPNG)
+    }
+
+    func testLeavingDuringAnImageCopyLeavesThePasteboardAlone() async throws {
+        let service = SuspendingAttachmentService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        let pasteboard = UIPasteboard.withUniqueName()
+        pasteboard.string = "before"
+        model.imageCopy.start([try decodeImageMessage()], key: "m1", model: model, pasteboard: pasteboard)
+        await waitUntil { service.isLoading }
+        model.setActive(false); service.release()
+        await waitUntil { model.imageCopy.note?.failed == true }
+        XCTAssertEqual(pasteboard.string, "before")
+        XCTAssertFalse(pasteboard.hasImages)
+    }
+
+    func testTextCopiedWhileAnImageLoadsIsNotReplaced() async throws {
+        let service = SuspendingAttachmentService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let pasteboard = UIPasteboard.withUniqueName()
+        model.imageCopy.start([try decodeImageMessage()], key: "m1", model: model, pasteboard: pasteboard)
+        await waitUntil { service.isLoading }
+        pasteboard.string = "newer"; service.release()
+        await waitUntil { model.imageCopy.note?.failed == true }
+        XCTAssertEqual(model.imageCopy.note?.text, "Something else was copied meanwhile. Copy again.")
+        XCTAssertEqual(pasteboard.string, "newer")
+    }
+
+    func testAnImageFewAppsCanPasteIsCopiedAsJPEG() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1; format.opaque = true
+        let square = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 4), format: format).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 4)) }
+        let tiff = NSMutableData()
+        let output = try XCTUnwrap(CGImageDestinationCreateWithData(tiff, UTType.tiff.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(output, try XCTUnwrap(square.cgImage), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
+        let item = try await PasteboardImage.item(tiff as Data)
+        XCTAssertEqual(item.type, UTType.jpeg.identifier)
+        XCTAssertEqual(UIImage(data: item.data)?.size, CGSize(width: 8, height: 4))
+        let kept = try await PasteboardImage.item(Self.onePixelPNG)
+        XCTAssertEqual(kept.data, Self.onePixelPNG)
+    }
+
     func testAFailedAttachmentIsRecordedSoTheRowFallsBackInsteadOfRetrying() async throws {
         let service = AttachmentService(data: nil)
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1465,10 +1525,10 @@ final class FerryTests: XCTestCase {
 
     /// A file message carries no text at all; the decoder rejects a payload
     /// that has both, so this cannot go through `decodeMessage`.
-    private func decodeImageMessage() throws -> MessagePayload {
+    private func decodeImageMessage(id: String = "m1", type: String = "image/png") throws -> MessagePayload {
         let data = Data("""
-        {"id":"m1","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
-         "file":{"name":"shot.png","media_type":"image/png","size":70,"download_url":"/api/v1/files/f1"}}
+        {"id":"\(id)","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
+         "file":{"name":"shot.png","media_type":"\(type)","size":70,"download_url":"/api/v1/files/f1"}}
         """.utf8)
         return try JSONDecoder().decode(MessagePayload.self, from: data)
     }

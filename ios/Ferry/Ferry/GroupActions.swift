@@ -212,6 +212,14 @@ struct GroupMenuItems: View {
         let model = context.model, groups = model.groups
         let files = members.filter { $0.file != nil }
         let idle = !groups.busy
+        let images = ImageCopy.images(in: files)
+        if !images.isEmpty {
+            Button("Copy \(ImageCopy.scope(images.count))", systemImage: "square.on.square") {
+                let shown = Set(context.liveRows.map(\.id))
+                guard images.allSatisfy({ shown.contains($0.id) }) else { return }
+                model.imageCopy.start(images, key: "batch:" + (files.first?.batchID ?? ""), model: model)
+            }.accessibilityIdentifier("copy-group-images")
+        }
         Button("Save group", systemImage: "square.and.arrow.down") {
             groups.save(members: files, surface: context.surface, shown: { context.liveRows }, model: model)
         }.disabled(!idle || model.isDownloading || groups.document != nil)
@@ -245,7 +253,12 @@ struct GroupMenuModifier: ViewModifier {
     let context: GroupMenuContext?
 
     @ViewBuilder func body(content: Content) -> some View {
-        if let context { content.contextMenu { GroupMenuItems(members: members, context: context) } }
+        if let context {
+            // The default preview lifts the bare background: a blank card over the photos.
+            content.contextMenu { GroupMenuItems(members: members, context: context) } preview: {
+                Label("\(members.count) files", systemImage: "photo.on.rectangle").font(.headline).padding(20)
+            }
+        }
         else { content }
     }
 }

@@ -142,6 +142,7 @@ final class AppModel {
     let voice: VoiceRecording
     let camera: CameraCapture
     let groups = GroupActions()
+    let imageCopy = ImageCopy()
     let tags = TagStore()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -1744,7 +1745,7 @@ final class AppModel {
         earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel()
         voice.cancel(); camera.cancel(); playback.stop()
         previewMemory = LinkPreviewMemory()
-        groups.reset()
+        groups.reset(); imageCopy.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
         sendTask?.cancel(); prepareTask?.cancel()
@@ -2152,7 +2153,7 @@ final class AppModel {
         exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
         voice.cancel(); camera.cancel(); playback.stop()
         previewMemory = LinkPreviewMemory()
-        groups.reset()
+        groups.reset(); imageCopy.reset()
         cancelServerChange()
         pollTask?.cancel()
         pollTask = nil
@@ -2656,6 +2657,13 @@ final class AppModel {
             throw TransferIssue("The group changed. Review the files again.")
         }
         return try await foreground { try await $0.groupZip(endpoint: $1, token: $2, batch: batch, ids: members.map(\.id)) }
+    }
+
+    /// Converted inside the session guard, so an image never leaves for the pasteboard after a lock or disconnect.
+    func pasteboardItem(for message: MessagePayload) async throws -> [String: Any] {
+        guard let file = message.file, !isRecalled(message.id) else { throw TransferIssue("The image was deleted.") }
+        let item = try await foreground { try await PasteboardImage.item($0.attachment(endpoint: $1, token: $2, file: file)) }
+        return [item.type: item.data]
     }
 
     func editText(_ original: MessagePayload, text: String, dismissedPreviews: [String] = [],

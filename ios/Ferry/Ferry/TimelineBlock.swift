@@ -69,6 +69,11 @@ struct TimelineBlockView<Member: View>: View {
             }
             if prefs.tags && grouped, block.members.contains(where: { model.tags.pending.contains($0.id) }) { Text("Updating tags…").font(.caption) }
             if prefs.tags && grouped, let failure = model.tags.failures[block.id] { Text(failure).font(.caption).foregroundStyle(.red) }
+            if grouped {
+                ImageCopyNote(note: model.imageCopy.note.flatMap { note in
+                    note.key == block.id || block.members.contains { $0.id == note.key } ? note : nil
+                })
+            }
             if !grouped || open {
                 BatchLayout { ForEach(block.members) { message in row(message, grouped).id(message.id) } }
             }
