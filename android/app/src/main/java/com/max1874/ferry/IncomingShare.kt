@@ -2,38 +2,73 @@ package com.max1874.ferry
 
 import android.content.Intent
 import android.net.Uri
-import androidx.core.content.IntentCompat
+import android.text.Html
 
-/** Only content handed to us by the sender. A share never supplies an origin or destination. */
-internal data class IncomingShare(val files: List<String> = emptyList(), val text: String? = null)
+internal sealed interface ShareInput
+internal data class IncomingShare(val files: List<String> = emptyList(), val text: String? = null) : ShareInput
+internal data class RejectedShare(val reason: String) : ShareInput
 
-internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): IncomingShare? {
-    // Some providers supply the same URIs twice. Prefer EXTRA_STREAM, using ClipData only as a fallback.
+// Android senders use the same key for a Uri, a list, or an array, regardless of the action.
+// Inspect the actual value. A bad optional extra should not hide a valid ClipData item.
+@Suppress("DEPRECATION")
+private fun Intent.values(key: String): List<*> {
+    val value = try { extras?.get(key) } catch (_: RuntimeException) { null }
+    return when (value) {
+        null -> emptyList<Any>()
+        is List<*> -> value
+        is Array<*> -> value.asList()
+        else -> listOf(value)
+    }
+}
+
+private fun Intent.sharedText(key: String) = values(key).filterIsInstance<CharSequence>()
+    .filterNot { it.isBlank() }.joinToString("\n").takeUnless { it.isBlank() }
+
+private fun Uri.isWebLink() = (scheme.equals("https", true) || scheme.equals("http", true)) && !host.isNullOrEmpty()
+
+/** The sender describes the content only. Never accept a server, timeline or nested intent. */
+internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): ShareInput {
+    val unsupported = RejectedShare("No readable file, text or link was shared. Try sharing from the source app again.")
+    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return unsupported
     try {
-        val multiple = intent.action == Intent.ACTION_SEND_MULTIPLE
-        if (!multiple && intent.action != Intent.ACTION_SEND) return null
-        val clip = intent.clipData
-        val streams = when {
-            intent.hasExtra(Intent.EXTRA_STREAM) -> if (multiple) {
-                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
-            } else listOf(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null)
-            clip != null && clip.itemCount in 1..MAX_QUEUED_FILES && clip.getItemAt(0).uri != null ->
-                List(clip.itemCount) { clip.getItemAt(it).uri ?: return null }
-            else -> {
-                if (multiple || clip != null && clip.itemCount != 1) return null
-                val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: clip?.getItemAt(0)?.text)?.toString()
-                return if (text.isNullOrBlank() || exceedsMessageLimit(text)) null else IncomingShare(text = text)
+        val raw = intent.values(Intent.EXTRA_STREAM)
+        val streams = raw.mapNotNull {
+            when (it) {
+                is Uri -> it
+                is String -> Uri.parse(it).takeIf { uri -> uri.scheme != null }
+                else -> null
             }
         }
-        if (streams.size !in 1..MAX_QUEUED_FILES || !multiple && streams.size != 1) return null
-        if (clip != null && (clip.itemCount != streams.size ||
-                streams.indices.any { clip.getItemAt(it).uri != streams[it] })) return null
-        return IncomingShare(files = streams.map { uri ->
-            if (uri.scheme != "content" || uri.authority.isNullOrBlank() || !canRead(uri)) return null
-            uri.toString()
-        })
+        if (streams.isNotEmpty() && streams.size != raw.size) return unsupported
+        val clip = intent.clipData
+        val items = if (clip == null) emptyList() else List(clip.itemCount) { clip.getItemAt(it) }
+        val text = intent.sharedText(Intent.EXTRA_TEXT)
+            ?: intent.sharedText(Intent.EXTRA_HTML_TEXT)?.let {
+                Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString().takeUnless(String::isBlank)
+            }
+        // ClipData can carry permission grants, captions or a link preview. It is not a
+        // second attachment list to append to, or an exact copy of EXTRA_STREAM.
+        if (streams.isEmpty() && text != null && intent.type?.startsWith("text/") == true) {
+            return IncomingShare(text = text)
+        }
+        val uris = streams.ifEmpty { items.mapNotNull { it.uri } }.ifEmpty { listOfNotNull(intent.data) }
+        if (uris.isNotEmpty()) {
+            if (uris.all { it.isWebLink() }) return IncomingShare(text = text ?: uris.joinToString("\n"))
+            if (uris.size > TimelineJson.MAX_GROUP_FILES) {
+                return RejectedShare("Share up to ${TimelineJson.MAX_GROUP_FILES} files in one group.")
+            }
+            if (uris.any { it.scheme != "content" || it.authority.isNullOrBlank() || !canRead(it) }) {
+                return RejectedShare("FerryDrop can’t access a shared file. Try sharing it from Files or the source app.")
+            }
+            return IncomingShare(files = uris.map(Uri::toString))
+        }
+        val message = text ?: items.mapNotNull { it.text?.toString()?.takeUnless(String::isBlank) }
+            .joinToString("\n").takeUnless(String::isBlank)
+            ?: intent.sharedText(Intent.EXTRA_SUBJECT)
+            ?: return unsupported
+        return IncomingShare(text = message)
     } catch (_: RuntimeException) {
-        // An exported activity can receive malformed extras, including a list of the wrong type.
-        return null
+        // The activity is exported. Malformed parcelables must never crash it.
+        return unsupported
     }
 }

@@ -79,6 +79,27 @@ class ShareViewModelTest {
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
+    @Test fun longShareBecomesOneReviewedUtf8FileWithTheOriginalBytes() = runTest {
+        val text = "é".repeat(32_769)
+        val model = model(IncomingShare(text = text)); runCurrent()
+        val review = model.state.value as ShareState.Review
+        assertNull(review.text)
+        assertNull(review.target)
+        assertTrue(review.files.single().startsWith("Shared text.txt"))
+        assertTrue(writes.isEmpty())
+        model.choose(work.id); model.send(); runCurrent()
+        assertTrue((model.state.value as ShareState.Result).sent)
+        assertEquals("text/plain", writes.single().mediaType)
+        assertArrayEquals(text.toByteArray(), writes.single().open(store).use { it.readBytes() })
+    }
+
+    @Test fun generatedTextFileStillHonorsTheServerLimit() = runTest {
+        peer.sessionInfoResult = { SessionInfo(peer.sessionResult(), maxFileBytes = 1024) }
+        val model = model(IncomingShare(text = "x".repeat(65_537))); runCurrent()
+        assertTrue((model.state.value as ShareState.Result).message.contains("limit"))
+        assertTrue(writes.isEmpty())
+    }
+
     @Test fun textShareDoesNotSendUntilConfirmed() = runTest {
         val sent = mutableListOf<String>()
         peer.sendTextResult = { text ->

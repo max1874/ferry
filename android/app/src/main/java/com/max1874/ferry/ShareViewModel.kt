@@ -55,12 +55,15 @@ internal class ShareViewModel(
     var protectScreen = true
         private set
 
-    fun start(share: IncomingShare?) {
+    fun start(request: ShareInput) {
         if (closed || started) return
         started = true
-        if (share == null) {
-            mutable.value = ShareState.Result("Share up to $MAX_QUEUED_FILES readable files or one text up to 64 KiB.")
-            return
+        val share = when (request) {
+            is IncomingShare -> request
+            is RejectedShare -> {
+                mutable.value = ShareState.Result(request.reason)
+                return
+            }
         }
         input = share
         try {
@@ -102,8 +105,16 @@ internal class ShareViewModel(
                 check(catalog.isNotEmpty())
                 failure = "Could not read the shared files. Share them again from the source app."
                 // The caller's grant may expire. Snapshot exactly what will be sent before showing review.
-                withContext(io) {
+                val message = withContext(io) {
                     for (uri in share.files) pending.add(content.snapshot(uri, cache, session.maxFileBytes))
+                    val text = share.text
+                    if (text != null && exceedsMessageLimit(text)) {
+                        val bytes = text.toByteArray(Charsets.UTF_8)
+                        val size = bytes.size.toLong()
+                        checkUploadSize(size, session.maxFileBytes, "Shared text.txt")
+                        pending.add(SelectedContent("", "Shared text.txt", "text/plain", size, bytes))
+                        null
+                    } else text
                 }
                 ensureActive()
                 failure = "Your connection or local lock changed. Share again."
@@ -114,12 +125,16 @@ internal class ShareViewModel(
                 token = credential
                 mutable.value = ShareState.Review(server.origin, files.map {
                     it.name + " · " + FileLimitFormat.formatLimit(checkNotNull(it.size))
-                }, share.text, catalog, expiresIn = expiry())
+                }, message, catalog, expiresIn = expiry())
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 ensureActive()
-                mutable.value = ShareState.Result(if (e is FerryApiException && e.status == 413)
-                    "A shared file exceeds the server's file size limit." else failure)
+                mutable.value = ShareState.Result(when {
+                    e is FerryApiException && e.status == 413 -> "A shared file exceeds the server's file size limit."
+                    e is SecurityException && share.files.isNotEmpty() ->
+                        "FerryDrop can’t access a shared file. Try sharing it from Files or the source app."
+                    else -> failure
+                })
             } finally {
                 pending.forEach { it.droppedFile?.close() }
             }

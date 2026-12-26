@@ -1,10 +1,14 @@
 package com.max1874.ferry
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.provider.DocumentsContract
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -47,6 +51,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 
+internal fun ProviderInfo.allowsPublicRead(uri: Uri): Boolean =
+    exported && readPermission.isNullOrEmpty() && (Build.VERSION.SDK_INT < 29 || !forceUriPermissions) &&
+        pathPermissions.orEmpty().none { it.readPermission != null && it.match(uri.path.orEmpty()) }
+
+/** A sender can grant access separately, without a flag on the delivered intent. The launch
+ * caller can be a chooser. Android still enforces access when we open the actual stream. */
+internal fun Context.canReadSharedUri(uri: Uri, callerCanRead: () -> Boolean): Boolean {
+    val authority = uri.authority?.substringAfterLast('@') ?: return false
+    if (uri.scheme != "content" || authority.isBlank() || authority.equals("$packageName.camera", ignoreCase = true)) return false
+    val provider = packageManager.resolveContentProvider(authority, 0)
+    if (provider?.applicationInfo?.uid == Process.myUid()) return false
+    // A folder selected earlier for exports is not a grant from this share.
+    if (DocumentsContract.isTreeUri(uri) && contentResolver.persistedUriPermissions.any {
+            it.isReadPermission && it.uri.authority == authority && DocumentsContract.isTreeUri(it.uri) &&
+                DocumentsContract.getTreeDocumentId(it.uri) == DocumentsContract.getTreeDocumentId(uri)
+        }) return callerCanRead()
+    val grant = checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return grant == PackageManager.PERMISSION_GRANTED || provider?.allowsPublicRead(uri) == true || callerCanRead()
+}
+
 /** One sharesheet invocation. A configuration change keeps its model, process recreation cannot replay it. */
 class ShareActivity : ComponentActivity() {
     private val settings by lazy { AndroidSettingsStore(applicationContext) }
@@ -70,13 +94,9 @@ class ShareActivity : ComponentActivity() {
         }
         if (!model.started) {
             model.start(incomingShare(intent) { uri ->
-                if (uri.authority?.substringAfterLast('@') == "$packageName.camera") return@incomingShare false
-                val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                if (Build.VERSION.SDK_INT >= 35) {
-                    initialCaller.checkContentUriPermission(uri, read) == PackageManager.PERMISSION_GRANTED
-                } else {
-                    intent.flags and read != 0 &&
-                        checkUriPermission(uri, Process.myPid(), Process.myUid(), read) == PackageManager.PERMISSION_GRANTED
+                canReadSharedUri(uri) {
+                    val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    Build.VERSION.SDK_INT >= 35 && initialCaller.checkContentUriPermission(uri, read) == PackageManager.PERMISSION_GRANTED
                 }
             })
             setIntent(Intent())
