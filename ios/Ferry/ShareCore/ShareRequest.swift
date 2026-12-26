@@ -44,6 +44,11 @@ enum ShareRequest {
         // storage before it can hand us a file URL, even before our own copy starts.
         let fm = FileManager.default
         try fm.createDirectory(at: fm.temporaryDirectory, withIntermediateDirectories: true)
+        // Foundation stages incoming files using a replacement directory on the
+        // target volume. Initialize that area before asking for a remote PDF.
+        let staging = type.conforms(to: .pdf) ? (try? fm.url(for: .itemReplacementDirectory,
+            in: .userDomainMask, appropriateFor: fm.temporaryDirectory, create: true)) : nil
+        defer { if let staging { try? fm.removeItem(at: staging) } }
         do {
             return try await DropIntake.load(provider, limit: limit, preferredType: type)
         } catch let error as NSError where error.domain == NSItemProvider.errorDomain &&
@@ -52,47 +57,71 @@ enum ShareRequest {
             // A remote PDF provider can supply the original bytes even when Foundation
             // cannot make its temporary file. Never follow paths embedded in the error.
             guard type.conforms(to: .pdf) else { throw unavailableFile }
+            if let item = try await originalPDF(provider, type: type, limit: limit) { return item }
             return try await pdfData(provider, type: type, limit: limit)
         }
     }
 
     private static let unavailableFile = TransferIssue("Couldn’t read the file from the source app. Save it to Files and share it from there.")
 
+    // Some share extensions receive the original item instead of a temporary
+    // representation. A granted URL is only valid during this callback.
+    private static func originalPDF(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile? {
+        let job = ProviderLoad<SelectedFile?>()
+        let name = provider.suggestedName
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard job.install(continuation) else { return }
+                provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { @Sendable item, error in
+                    job.complete(Result {
+                        try job.check()
+                        guard error == nil else { return nil }
+                        if let data = item as? Data, !data.isEmpty {
+                            return try snapshotPDF(data, name: name, limit: limit, check: job.check)
+                        }
+                        guard let url = item as? URL, url.isFileURL, url.startAccessingSecurityScopedResource() else { return nil }
+                        defer { url.stopAccessingSecurityScopedResource() }
+                        let file = try DroppedFile(copying: url, name: name, limit: limit, check: job.check)
+                        return try DropIntake.queued(file, mediaType: "application/pdf")
+                    })
+                }
+            }
+        } onCancel: { job.cancel() }
+    }
+
     private static func pdfData(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile {
-        let job = ProviderLoad<Data>()
-        let missing = unavailableFile
-        let data: Data = try await withTaskCancellationHandler {
+        let job = ProviderLoad<SelectedFile>()
+        let missing = unavailableFile, name = provider.suggestedName
+        return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
                 job.watch(provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { @Sendable data, error in
                     job.complete(Result {
                         try job.check()
                         guard error == nil, let data, !data.isEmpty else { throw missing }
-                        return data
+                        return try snapshotPDF(data, name: name, limit: limit, check: job.check)
                     })
                 })
             }
         } onCancel: { job.cancel() }
-        try Task.checkCancellation()
-        return try await snapshotPDF(data, name: provider.suggestedName, limit: limit)
     }
 
-    @concurrent private static func snapshotPDF(_ data: Data, name: String?, limit: Int64) async throws -> SelectedFile {
+    nonisolated private static func snapshotPDF(_ data: Data, name: String?, limit: Int64, check: () throws -> Void) throws -> SelectedFile {
         var leaf = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if leaf.isEmpty { leaf = "Document" }
         if (leaf as NSString).pathExtension.isEmpty { leaf += ".pdf" }
         let size = Int64(data.count)
         guard size <= limit else { throw TransferIO.overLimit(leaf, limit: limit) }
-        try Task.checkCancellation()
+        try check()
         let owner = try TransferFile(name: leaf), output = try owner.create()
         defer { try? output.close() }
         for start in stride(from: data.startIndex, to: data.endIndex, by: 256 << 10) {
-            try Task.checkCancellation()
+            try check()
             let end = min(start + (256 << 10), data.endIndex)
             try output.write(contentsOf: data[start..<end])
         }
         try output.close()
-        try Task.checkCancellation()
+        try check()
         return SelectedFile(snapshot: owner, size: size, mediaType: "application/pdf")
     }
 
