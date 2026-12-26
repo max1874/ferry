@@ -11,7 +11,6 @@ nonisolated struct TimelineDetail: Equatable, Sendable {
 
 extension TimelineJSON {
     static let clearPhrase = "Delete all"
-    static let maxGroupFiles = 200
 
     static func detail(_ data: Data, expected: String) throws -> TimelineDetail {
         struct Detail: Decodable { let revision: String; let message_count: Int64 }

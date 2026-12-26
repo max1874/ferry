@@ -34,6 +34,8 @@ nonisolated struct TimelineInfo: Decodable, Equatable, Identifiable, Hashable, S
 }
 
 nonisolated enum TimelineJSON {
+    static let maxGroupFiles = 200
+
     static func hex(_ value: String) -> Bool { value.wholeMatch(of: /[0-9a-f]{32}/) != nil }
 
     static func catalog(_ data: Data) throws -> [TimelineInfo] {

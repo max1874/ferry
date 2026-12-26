@@ -173,17 +173,52 @@ import XCTest
         XCTAssertTrue(ShareProtocol.posts.isEmpty)
     }
 
-    func testBatchLimitsAndTextBoundaries() async throws {
-        let item = try provider("receipt.pdf", .pdf, bytes: [1, 2])
-        for providers in [[], Array(repeating: item, count: 17), [item]] {
-            do { _ = try await ShareRequest.load(providers, limit: 1); XCTFail("Count or file size must reject intake") }
+    func testSharesMoreThanSixteenFilesAndIgnoresTheCaption() async throws {
+        let caption = NSItemProvider(object: "This is a caption" as NSString)
+        let items = try (0..<17).map { try provider("receipt-\($0).pdf", .pdf, bytes: [1, 2]) }
+        let request = try await ShareRequest.load([caption] + items, limit: 2)
+        guard case .files(let files) = request else { return XCTFail() }
+        XCTAssertEqual(files.map(\.name), items.compactMap(\.suggestedName))
+        for providers in [[NSItemProvider](), [items[0]]] {
+            do { _ = try await ShareRequest.load(providers, limit: 1); XCTFail("Empty or oversized selection") }
             catch { XCTAssertTrue(error is TransferIssue) }
         }
-        XCTAssertThrowsError(try ShareRequest.textMessage("  \n"))
-        XCTAssertThrowsError(try ShareRequest.textMessage(String(repeating: "é", count: 32_769)))
-        let source = "  https://example.test/receipt  "
-        guard case .text(let text) = try ShareRequest.textMessage(source) else { return XCTFail() }
-        XCTAssertEqual(text, source)
+    }
+
+    func testMultipleTextsAndLinksKeepOrderAndWhitespace() async throws {
+        let source = "  receipt  "
+        let link = try XCTUnwrap(URL(string: "https://example.test/receipt"))
+        let providers = [NSItemProvider(object: source as NSString), NSItemProvider(object: link as NSURL)]
+        let request = try await ShareRequest.load(providers, limit: 1)
+        guard case .text(let text) = request else { return XCTFail() }
+        XCTAssertEqual(text, source + "\n" + link.absoluteString)
+    }
+
+    func testTextBoundariesAndConvertedFileLimit() throws {
+        XCTAssertThrowsError(try ShareRequest.textMessage("  \n", limit: 1))
+        let boundary = String(repeating: "é", count: 32_768)
+        guard case .text(let text) = try ShareRequest.textMessage(boundary, limit: 1) else { return XCTFail() }
+        XCTAssertEqual(text, boundary)
+        let long = boundary + "!"
+        XCTAssertThrowsError(try ShareRequest.textMessage(long, limit: 65_536))
+        guard case .files(let files) = try ShareRequest.textMessage(long, limit: 65_537) else { return XCTFail() }
+        XCTAssertEqual(files.count, 1)
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(file.name, "Shared text.txt")
+        XCTAssertEqual(file.mediaType, "text/plain")
+        XCTAssertEqual(file.contents, .pasted(Data(long.utf8)))
+    }
+
+    func testLargeSelectionSplitsIntoDownloadableGroups() throws {
+        let selection = (0..<401).map { SelectedFile(pasted: Data([1]), name: "\($0).txt", mediaType: "text/plain") }
+        let queue = ShareQueue(.files(selection), expiresIn: 300)
+        let first = try XCTUnwrap(queue.files[0].batchID)
+        let second = try XCTUnwrap(queue.files[200].batchID)
+        XCTAssertNotEqual(first, second)
+        XCTAssertTrue(queue.files[..<200].allSatisfy { $0.batchID == first })
+        XCTAssertTrue(queue.files[200..<400].allSatisfy { $0.batchID == second })
+        XCTAssertNil(queue.files[400].batchID)
+        XCTAssertTrue(queue.files.allSatisfy { $0.expiresIn == 300 })
     }
 
     private func provider(_ name: String, _ type: UTType, bytes: [UInt8]) throws -> NSItemProvider {

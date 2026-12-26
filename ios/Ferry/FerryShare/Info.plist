@@ -32,12 +32,11 @@
 		<key>NSExtensionAttributes</key>
 		<dict>
 			<key>NSExtensionActivationRule</key>
-			<!-- A sender can offer the document type directly without a file URL.
-			     ShareRequest enforces the total limit across all extension items. -->
+			<!-- A sender can offer the document type directly without a file URL. -->
 			<string>
 				extensionItems.@count &gt; 0 AND
 				SUBQUERY(extensionItems, $item,
-					$item.attachments.@count &gt; 0 AND $item.attachments.@count &lt;= 16 AND
+					$item.attachments.@count &gt; 0 AND
 					SUBQUERY($item.attachments, $attachment,
 						ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data"
 					).@count == $item.attachments.@count

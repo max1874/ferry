@@ -7,9 +7,8 @@ enum ShareRequest {
     case text(String)
 
     static func load(_ providers: [NSItemProvider], limit: Int64) async throws -> Self {
-        guard (1...TransferIO.queueLimit).contains(providers.count) else {
-            throw TransferIssue("Share 1–\(TransferIO.queueLimit) files or a single text or link.")
-        }
+        guard !providers.isEmpty else { throw TransferIssue("Share a file, photo, text or link.") }
+        var messages: [(provider: NSItemProvider, link: Bool)] = []
         var files: [SelectedFile] = []
         for provider in providers {
             try Task.checkCancellation()
@@ -20,18 +19,24 @@ enum ShareRequest {
             } else if fileURL {
                 files.append(try await DropIntake.load(provider, limit: limit))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                guard providers.count == 1 else { throw TransferIssue("Share one link at a time.") }
-                return try textMessage(try await readText(provider, link: true))
+                messages.append((provider, true))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), provider.suggestedName == nil {
-                guard providers.count == 1 else { throw TransferIssue("Share one text at a time.") }
-                return try textMessage(try await readText(provider, link: false))
+                messages.append((provider, false))
             } else if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) {
                 files.append(try await document(provider, type: type, limit: limit))
             } else {
                 throw TransferIssue("This item can’t be shared. Choose a file, photo, text or link.")
             }
         }
-        return .files(files)
+        // Ignore captions without loading them when the source also offers attachments.
+        if !files.isEmpty { return .files(files) }
+        var parts: [String] = []
+        for message in messages {
+            try Task.checkCancellation()
+            let text = try await readText(message.provider, link: message.link)
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(text) }
+        }
+        return try textMessage(parts.joined(separator: "\n"), limit: limit)
     }
 
     private static func document(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile {
@@ -48,11 +53,15 @@ enum ShareRequest {
         }
     }
 
-    static func textMessage(_ text: String) throws -> Self {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else {
-            throw TransferIssue("Share nonempty text up to 64 KiB.")
+    static func textMessage(_ text: String, limit: Int64) throws -> Self {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TransferIssue("Share nonempty text.")
         }
-        return .text(text)
+        let size = Int64(text.utf8.count)
+        if size <= 65_536 { return .text(text) }
+        let name = "Shared text.txt"
+        guard size <= limit else { throw TransferIO.overLimit(name, limit: limit) }
+        return .files([SelectedFile(pasted: Data(text.utf8), name: name, mediaType: "text/plain")])
     }
 
     private static func readText(_ provider: NSItemProvider, link: Bool) async throws -> String {
@@ -110,8 +119,12 @@ struct ShareQueue {
         switch request {
         case .text(let value): text = value
         case .files(let selection):
-            let batch = selection.count > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
-            files = selection.map { file in
+            var batch: String? = nil
+            files = selection.enumerated().map { index, file in
+                // Each group must fit in a downloadable ZIP. A trailing singleton stands alone.
+                if index.isMultiple(of: TimelineJSON.maxGroupFiles) {
+                    batch = selection.count - index > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
+                }
                 var entry = file
                 entry.batchID = batch
                 entry.expiresIn = expiresIn
