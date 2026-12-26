@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
                     downloads = AndroidDownloadHost(applicationContext, settings),
                     draftStore = FileComposerDraftStore(applicationContext.noBackupFilesDir),
                     pasteCacheDir = applicationContext.cacheDir,
+                    copiedImages = CopiedImages(applicationContext.cacheDir, applicationContext::putImagesOnClipboard),
                 ).apply { attachNotifications(AndroidNotificationHost(applicationContext)) } as T
             }
         }

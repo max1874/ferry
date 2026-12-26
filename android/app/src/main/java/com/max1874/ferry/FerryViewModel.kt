@@ -142,6 +142,7 @@ data class FerryUiState(
     val savedDownloads: Map<String, SavedDownload> = emptyMap(),
     val downloadError: String? = null,
     val downloadAsk: DownloadAsk? = null,
+    val imageCopy: ImageCopyNote? = null,
     val statusMessage: String? = null,
     val sendError: String? = null,
     val photoFallbackIds: Set<Long> = emptySet(),
@@ -199,6 +200,7 @@ class FerryViewModel(
     private val downloads: DownloadHost? = null,
     private val draftStore: ComposerDraftStore = MemoryComposerDraftStore(),
     private val pasteCacheDir: File = File(System.getProperty("java.io.tmpdir")),
+    private val copiedImages: CopiedImages? = null,
 ) : ViewModel() {
     private fun hasOpeningLock(): Boolean = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -299,6 +301,7 @@ class FerryViewModel(
     private var editorJob: Job? = null
     private var downloadJob: Job? = null
     private var downloadTicket = 0L
+    private var imageCopyJob: Job? = null
     private var downloadAskGeneration = -1L
     private var exportJob: Job? = null
     private var playbackJob: Job? = null
@@ -3418,6 +3421,7 @@ class FerryViewModel(
         pollJob?.cancel(); pollJob = null
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
+        stopImageCopy()
         bulkRecallJob?.cancel(); bulkRecallJob = null
         sessionInfoJob?.cancel(); sessionInfoJob = null; mutableState.update { it.copy(sessionInfoLoaded = false) }
         imageJobs.values.toList().forEach { it.cancel() }; imageJobs.clear()
@@ -4020,7 +4024,10 @@ class FerryViewModel(
     }
 
     private fun retireImagePreviews() =
-        endpoint?.let { server -> token?.let { credential -> service.retireImagePreviews(server, credential) } }
+        endpoint?.let { server -> token?.let { credential ->
+            stopImageCopy(); copiedImages?.clear()
+            service.retireImagePreviews(server, credential)
+        } }
 
     private fun reportPreviewRetirement(removal: Deferred<Exception?>?, disconnected: Boolean = false) {
         if (removal == null) return
@@ -4068,7 +4075,7 @@ class FerryViewModel(
             imageJobs.clear(); loadingImages.clear()
             mutableState.update { it.copy(fullImages = emptyMap()) }
         }
-        if (!value) persistComposerDraft()
+        if (!value) { persistComposerDraft(); leaveImageCopy() }
         if (!value) { stopTagWork(); closeTags(); updateTags { it.copy(pending = emptySet()) }; closeAutoCleanup(); cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
         if (!value) { stopNotificationWatch(); interruptAgent() }
@@ -4225,6 +4232,7 @@ class FerryViewModel(
         pollJob?.cancel(); pollJob = null
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
+        stopImageCopy()
         bulkRecallJob?.cancel(); bulkRecallJob = null
         discardSelection()
         endpoint = null
@@ -4586,6 +4594,55 @@ class FerryViewModel(
     fun messageTextToCopy(message: FerryMessage.Text, context: MessageActionContext): String? {
         val s = state.value
         return message.text.takeIf { active && !s.locked && s.bulkRecall == null && s.admitsMessageAction(message, context) }
+    }
+
+    /** One clip with every image, as other apps copy a selection of photos. All are read before the clipboard changes. */
+    fun copyImages(images: List<FerryMessage.File>, key: String, context: MessageActionContext) {
+        val s = state.value
+        val clipboard = copiedImages ?: return
+        val server = endpoint ?: return; val credential = token ?: return
+        if (!active || s.locked || s.bulkRecall != null || images.isEmpty() || images.any { !s.admitsMessageAction(it, context) }) return
+        stopImageCopy()
+        val what = imageScope(images.size)
+        fun note(text: String, busy: Boolean = false, failed: Boolean = false) =
+            mutableState.update { it.copy(imageCopy = ImageCopyNote(key, text, busy, failed)) }
+        note("Copying $what…", busy = true)
+        val current = generation
+        imageCopyJob = scope.launch {
+            val draft = clipboard.Draft()
+            var copied = false
+            try {
+                for (image in images) {
+                    val bytes = service.attachment(server, credential, image.file)
+                    withContext(ioDispatcher) { draft.add(bytes) }
+                }
+                check(images.none { it.id in retracted }) { "An image was deleted." }
+                draft.commit()
+                copied = true
+                note("Copied")
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                currentCoroutineContext().ensureActive() // A stopped read may end with an ordinary IO error.
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                note("Could not copy the $what. Try again, or save instead.", failed = true)
+            } catch (_: OutOfMemoryError) {
+                note("Not enough memory to copy the $what. Save instead.", failed = true)
+            } finally { if (!copied) draft.discard() }
+            delay(if (copied) 1_600 else 6_000)
+            mutableState.update { it.copy(imageCopy = null) }
+        }
+    }
+
+    /** A copy finishing later could replace what another app has put on the clipboard since. */
+    private fun leaveImageCopy() {
+        val note = state.value.imageCopy?.takeIf { it.busy } ?: return
+        stopImageCopy()
+        mutableState.update { it.copy(imageCopy = ImageCopyNote(note.key, "Copying stopped when you left Ferry. Copy again.", failed = true)) }
+    }
+
+    private fun stopImageCopy() {
+        imageCopyJob?.cancel(); imageCopyJob = null
+        mutableState.update { it.copy(imageCopy = null) }
     }
 
     fun beginSelectText(id: String, context: MessageActionContext = state.value.messageActionContext) {

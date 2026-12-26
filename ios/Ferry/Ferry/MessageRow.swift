@@ -141,6 +141,8 @@ struct MessageRow: View {
             if prefs.tags && model.tags.pending.contains(message.id) { Text("Updating tags…").font(.caption) }
             if prefs.tags, let issue = model.tags.failures[message.id] { Text(issue).font(.caption).foregroundStyle(FerryTheme.errorText) }
             if copied { Text("Copied").font(.caption) }
+            // In a group the group shows it: a line under one tile would move the others.
+            if !inBatch { ImageCopyNote(note: model.imageCopy.note.flatMap { $0.key == message.id ? $0 : nil }) }
             if prefs.favorites && model.isFavorite(message.id) { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
         }
         .overlay(alignment: .topTrailing) {
@@ -265,6 +267,11 @@ struct MessageRow: View {
                 Button("Select text", systemImage: "text.cursor") { if canAct { selectText.open(message.id) } }
             }
         }
+        if !ImageCopy.images(in: [message]).isEmpty {
+            Button("Copy image", systemImage: "square.on.square") {
+                if canAct { model.imageCopy.start([message], key: message.id, model: model) }
+            }.accessibilityIdentifier("copy-image")
+        }
         if let file = message.file {
             Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") {
                 if saving.busy || canAct {
@@ -316,7 +323,7 @@ struct MessageRow: View {
             .disabled(recalling).accessibilityIdentifier("recall-message")
     }
 
-    /// The only place Ferry writes the pasteboard. Nothing here runs without a
+    /// Like `ImageCopy`, this runs only from its Copy control. Nothing here runs without a
     /// tap, so there is no foreground check, no permission prompt and no state
     /// to keep in sync with the timeline.
     private func copy(_ text: String) {

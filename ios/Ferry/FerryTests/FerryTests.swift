@@ -1,5 +1,7 @@
 import AVFoundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import XCTest
 @testable import Ferry
 
@@ -1084,6 +1086,54 @@ final class FerryTests: XCTestCase {
         service.release()
         await grouped.value
         XCTAssertNotNil(model.images["active"] ?? nil)
+    }
+
+    func testCopyingAGroupWritesOneImagePerPhotoAndSkipsItsOtherFiles() async throws {
+        let model = makeModel(client: QueuedImageService(data: Self.onePixelPNG), credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let photo = #"{"name":"shot.png","media_type":"image/png","size":70,"download_url":"/api/v1/files/f1"}"#
+        let notes = #"{"name":"notes.pdf","media_type":"application/pdf","size":70,"download_url":"/api/v1/files/f2"}"#
+        let members = [try decodeMessage(kind: "file", text: "", file: photo, id: "a"),
+                       try decodeMessage(kind: "file", text: "", file: notes, id: "b"),
+                       try decodeMessage(kind: "file", text: "", file: photo, id: "c")]
+        let images = ImageCopy.images(in: members), pasteboard = UIPasteboard.withUniqueName()
+        XCTAssertEqual(images.map(\.id), ["a", "c"])
+        XCTAssertTrue(ImageCopy.images(in: Array(repeating: members[0], count: ImageCopy.maxImages + 1)).isEmpty)
+        model.imageCopy.start(images, key: "batch:g", model: model, pasteboard: pasteboard)
+        XCTAssertEqual(model.imageCopy.note, .init(key: "batch:g", text: "Copying 2 images…"))
+        await waitUntil { model.imageCopy.note?.text == "Copied" }
+        XCTAssertEqual(pasteboard.numberOfItems, 2)
+        XCTAssertEqual(pasteboard.data(forPasteboardType: UTType.png.identifier), Self.onePixelPNG)
+    }
+
+    func testLeavingDuringAnImageCopyLeavesThePasteboardAlone() async throws {
+        let service = SuspendingAttachmentService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        let pasteboard = UIPasteboard.withUniqueName()
+        pasteboard.string = "before"
+        model.imageCopy.start([try decodeImageMessage()], key: "m1", model: model, pasteboard: pasteboard)
+        await waitUntil { service.isLoading }
+        model.setActive(false); service.release()
+        await waitUntil { model.imageCopy.note?.failed == true }
+        XCTAssertEqual(pasteboard.string, "before")
+        XCTAssertFalse(pasteboard.hasImages)
+    }
+
+    func testAnImageFewAppsCanPasteIsCopiedAsJPEG() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1; format.opaque = true
+        let square = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 4), format: format).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 4)) }
+        let tiff = NSMutableData()
+        let output = try XCTUnwrap(CGImageDestinationCreateWithData(tiff, UTType.tiff.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(output, try XCTUnwrap(square.cgImage), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
+        let item = try await PasteboardImage.item(tiff as Data)
+        XCTAssertEqual(item.type, UTType.jpeg.identifier)
+        XCTAssertEqual(UIImage(data: item.data)?.size, CGSize(width: 8, height: 4))
+        let kept = try await PasteboardImage.item(Self.onePixelPNG)
+        XCTAssertEqual(kept.data, Self.onePixelPNG)
     }
 
     func testAFailedAttachmentIsRecordedSoTheRowFallsBackInsteadOfRetrying() async throws {
