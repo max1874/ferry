@@ -79,6 +79,17 @@ class ShareViewModelTest {
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
+    @Test fun largeSelectionUsesMultipleDownloadableGroupsWithOneConfirmation() = runTest {
+        val limit = TimelineJson.MAX_GROUP_FILES
+        val model = model(IncomingShare(List(limit + 2) { pdf })); runCurrent()
+        assertEquals(limit + 2, (model.state.value as ShareState.Review).files.size)
+        assertTrue(writes.isEmpty())
+        model.choose(work.id); model.send(); runCurrent()
+        assertTrue((model.state.value as ShareState.Result).sent)
+        assertEquals(listOf(limit, 2), batches.groupingBy { it }.eachCount().values.toList())
+        assertFalse(batches.contains(null))
+    }
+
     @Test fun longShareBecomesOneReviewedUtf8FileWithTheOriginalBytes() = runTest {
         val text = "é".repeat(32_769)
         val model = model(IncomingShare(text = text)); runCurrent()

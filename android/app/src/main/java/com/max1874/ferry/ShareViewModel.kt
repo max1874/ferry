@@ -173,12 +173,16 @@ internal class ShareViewModel(
                     check(message is FerryMessage.Text && message.text == review.text)
                     if (!confirm(message, review)) return@launch
                 } else {
-                    val batch = if (files.size > 1) UUID.randomUUID().toString().replace("-", "") else null
+                    var batch: String? = null
                     val total = files.sumOf { checkNotNull(it.size) }
                     var done = 0L
                     for ((index, file) in files.withIndex()) {
                         ensureActive()
                         check(unchanged(destination, credential) && expiry() == review.expiresIn)
+                        // Keep each group downloadable as a ZIP, even for one large selection.
+                        if (index % TimelineJson.MAX_GROUP_FILES == 0) {
+                            batch = if (files.size - index > 1) UUID.randomUUID().toString().replace("-", "") else null
+                        }
                         val progress = UploadProgress(1, index + 1, files.size, file.name, done, 0, file.size, total)
                         mutable.value = ShareState.Sending(target, progress)
                         attempted = true

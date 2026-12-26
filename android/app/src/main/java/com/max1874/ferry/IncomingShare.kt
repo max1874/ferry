@@ -42,29 +42,35 @@ internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): ShareInpu
         if (streams.isNotEmpty() && streams.size != raw.size) return unsupported
         val clip = intent.clipData
         val items = if (clip == null) emptyList() else List(clip.itemCount) { clip.getItemAt(it) }
+        val clipText by lazy {
+            items.mapNotNull { it.text?.toString()?.takeUnless(String::isBlank) }
+                .joinToString("\n").takeUnless(String::isBlank)
+        }
         val text = intent.sharedText(Intent.EXTRA_TEXT)
             ?: intent.sharedText(Intent.EXTRA_HTML_TEXT)?.let {
                 Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString().takeUnless(String::isBlank)
             }
         // ClipData can carry permission grants, captions or a link preview. It is not a
         // second attachment list to append to, or an exact copy of EXTRA_STREAM.
-        if (streams.isEmpty() && text != null && intent.type?.startsWith("text/") == true) {
-            return IncomingShare(text = text)
+        if (streams.isEmpty() && intent.type?.startsWith("text/", ignoreCase = true) == true) {
+            (text ?: clipText)?.let { return IncomingShare(text = it) }
         }
         val uris = streams.ifEmpty { items.mapNotNull { it.uri } }.ifEmpty { listOfNotNull(intent.data) }
         if (uris.isNotEmpty()) {
             if (uris.all { it.isWebLink() }) return IncomingShare(text = text ?: uris.joinToString("\n"))
-            if (uris.size > TimelineJson.MAX_GROUP_FILES) {
-                return RejectedShare("Share up to ${TimelineJson.MAX_GROUP_FILES} files in one group.")
+            val readable = try {
+                uris.all { it.scheme == "content" && !it.authority.isNullOrBlank() && canRead(it) }
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
             }
-            if (uris.any { it.scheme != "content" || it.authority.isNullOrBlank() || !canRead(it) }) {
+            if (!readable) {
                 return RejectedShare("FerryDrop can’t access a shared file. Try sharing it from Files or the source app.")
             }
             return IncomingShare(files = uris.map(Uri::toString))
         }
-        val message = text ?: items.mapNotNull { it.text?.toString()?.takeUnless(String::isBlank) }
-            .joinToString("\n").takeUnless(String::isBlank)
-            ?: intent.sharedText(Intent.EXTRA_SUBJECT)
+        val message = text ?: clipText ?: intent.sharedText(Intent.EXTRA_SUBJECT)
             ?: return unsupported
         return IncomingShare(text = message)
     } catch (_: RuntimeException) {

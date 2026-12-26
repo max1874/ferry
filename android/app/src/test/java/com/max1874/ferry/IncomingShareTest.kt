@@ -73,13 +73,18 @@ class IncomingShareTest {
         assertTrue(incomingShare(data) { false } is RejectedShare)
     }
 
-    @Test fun rejectsUnsafeMissingOrExcessStreamsAsAUnit() {
+    @Test fun rejectsUnsafeOrMissingStreamsAsAUnit() {
         for (uri in listOf("file:///private", "https://example.org", "content:///no-provider")) {
             assertTrue(incomingShare(many(listOf(picture, Uri.parse(uri)))) { true } is RejectedShare)
         }
         val large = many(List(TimelineJson.MAX_GROUP_FILES) { Uri.parse("content://gallery/$it") })
         assertEquals(200, (incomingShare(large) { true } as IncomingShare).files.size)
-        assertTrue(incomingShare(many(List(TimelineJson.MAX_GROUP_FILES + 1) { receipt })) { true } is RejectedShare)
+        val larger = many(List(TimelineJson.MAX_GROUP_FILES + 1) { receipt })
+        assertEquals(201, (incomingShare(larger) { true } as IncomingShare).files.size)
+        for (error in listOf(SecurityException(), IllegalArgumentException())) {
+            val denied = incomingShare(one(receipt)) { throw error } as RejectedShare
+            assertTrue(denied.reason.contains("access"))
+        }
         assertTrue(incomingShare(many(emptyList())) { true } is RejectedShare)
         assertTrue(incomingShare(many(listOf(picture, receipt))) { it == picture } is RejectedShare)
         assertTrue(incomingShare(one(receipt).setAction(Intent.ACTION_VIEW)) { true } is RejectedShare)
@@ -93,6 +98,9 @@ class IncomingShareTest {
             putExtra(Intent.EXTRA_TEXT, link)
             clipData = ClipData.newRawUri("preview", picture)
         }
+        assertEquals(IncomingShare(text = link), incomingShare(preview) { false })
+        preview.removeExtra(Intent.EXTRA_TEXT)
+        preview.clipData = ClipData("link", arrayOf("text/plain"), ClipData.Item(link, null, null, picture))
         assertEquals(IncomingShare(text = link), incomingShare(preview) { false })
         assertEquals(IncomingShare(text = link), incomingShare(Intent(Intent.ACTION_SEND, Uri.parse(link))) { false })
         val rich = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_HTML_TEXT, "<b>Bold</b> text")
