@@ -44,11 +44,13 @@ enum ShareRequest {
         // storage before it can hand us a file URL, even before our own copy starts.
         let fm = FileManager.default
         try fm.createDirectory(at: fm.temporaryDirectory, withIntermediateDirectories: true)
-        // Foundation stages incoming files using a replacement directory on the
-        // target volume. Initialize that area before asking for a remote PDF.
-        let staging = type.conforms(to: .pdf) ? (try? fm.url(for: .itemReplacementDirectory,
-            in: .userDomainMask, appropriateFor: fm.temporaryDirectory, create: true)) : nil
-        defer { if let staging { try? fm.removeItem(at: staging) } }
+        // A document-only provider may grant a short-lived original URL. Request
+        // it before asking Foundation to export a second temporary copy.
+        if type.conforms(to: .pdf), !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
+           let item = try await originalPDF(provider, type: type, limit: limit) {
+            return item
+        }
+        try Task.checkCancellation()
         do {
             return try await DropIntake.load(provider, limit: limit, preferredType: type)
         } catch let error as NSError where error.domain == NSItemProvider.errorDomain &&
@@ -57,7 +59,6 @@ enum ShareRequest {
             // A remote PDF provider can supply the original bytes even when Foundation
             // cannot make its temporary file. Never follow paths embedded in the error.
             guard type.conforms(to: .pdf) else { throw unavailableFile }
-            if let item = try await originalPDF(provider, type: type, limit: limit) { return item }
             return try await pdfData(provider, type: type, limit: limit)
         }
     }
@@ -81,8 +82,13 @@ enum ShareRequest {
                         }
                         guard let url = item as? URL, url.isFileURL, url.startAccessingSecurityScopedResource() else { return nil }
                         defer { url.stopAccessingSecurityScopedResource() }
-                        let file = try DroppedFile(copying: url, name: name, limit: limit, check: job.check)
-                        return try DropIntake.queued(file, mediaType: "application/pdf")
+                        do {
+                            let file = try DroppedFile(copying: url, name: name, limit: limit, check: job.check)
+                            return try DropIntake.queued(file, mediaType: "application/pdf")
+                        } catch let issue as CocoaError where issue.code == .fileReadNoSuchFile || issue.code == .fileNoSuchFile {
+                            // An expired grant can still have an exportable representation.
+                            return nil
+                        }
                     })
                 }
             }

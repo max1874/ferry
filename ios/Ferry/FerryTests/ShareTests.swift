@@ -173,12 +173,42 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         }
     }
 
+    func testFileOnlyPDFSurvivesRemovalOfTheOriginal() async throws {
+        let original = try TransferFile(name: "Receipt.pdf")
+        let bytes = Data("%PDF-1.7\noriginal".utf8)
+        try bytes.write(to: original.url)
+        let source = NSItemProvider()
+        source.suggestedName = original.url.lastPathComponent
+        source.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { reply in
+            reply(original.url, false, nil)
+            return nil
+        }
+        let request = try await ShareRequest.load([source], limit: Int64(bytes.count))
+        guard case .files(let files) = request, files.count == 1, let pdf = files.first else {
+            return XCTFail("Expected one PDF")
+        }
+        try FileManager.default.removeItem(at: original.url)
+        XCTAssertEqual(pdf.name, "Receipt.pdf")
+        XCTAssertEqual(pdf.mediaType, "application/pdf")
+        switch pdf.contents {
+        case .dropped(let copy): XCTAssertEqual(try Data(contentsOf: copy.url), bytes)
+        case .snapshot(let copy, false): XCTAssertEqual(try Data(contentsOf: copy.url), bytes)
+        default: XCTFail("Expected a private PDF copy")
+        }
+    }
+
     func testFailedPDFCopyUsesOriginalBytesAndStillEnforcesFileLimit() async throws {
         let source = CopyFailureProvider()
         source.suggestedName = "Receipt.pdf"
         let bytes = Data("%PDF-1.7\noriginal".utf8)
         source.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { reply in
             reply(bytes, nil)
+            return nil
+        }
+        // A second advertised representation selects the normal file export path.
+        source.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { reply in
+            XCTFail("Unexpected raw file URL request")
+            reply(nil, CocoaError(.fileNoSuchFile))
             return nil
         }
         let size = Int64(bytes.count)
