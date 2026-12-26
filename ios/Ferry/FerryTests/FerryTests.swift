@@ -1092,11 +1092,7 @@ final class FerryTests: XCTestCase {
         let model = makeModel(client: QueuedImageService(data: Self.onePixelPNG), credentials: MemoryCredentials())
         await model.connect()
         defer { model.setActive(false) }
-        let photo = #"{"name":"shot.png","media_type":"image/png","size":70,"download_url":"/api/v1/files/f1"}"#
-        let notes = #"{"name":"notes.pdf","media_type":"application/pdf","size":70,"download_url":"/api/v1/files/f2"}"#
-        let members = [try decodeMessage(kind: "file", text: "", file: photo, id: "a"),
-                       try decodeMessage(kind: "file", text: "", file: notes, id: "b"),
-                       try decodeMessage(kind: "file", text: "", file: photo, id: "c")]
+        let members = [try decodeImageMessage(id: "a"), try decodeImageMessage(id: "b", type: "application/pdf"), try decodeImageMessage(id: "c")]
         let images = ImageCopy.images(in: members), pasteboard = UIPasteboard.withUniqueName()
         XCTAssertEqual(images.map(\.id), ["a", "c"])
         XCTAssertTrue(ImageCopy.images(in: Array(repeating: members[0], count: ImageCopy.maxImages + 1)).isEmpty)
@@ -1529,10 +1525,10 @@ final class FerryTests: XCTestCase {
 
     /// A file message carries no text at all; the decoder rejects a payload
     /// that has both, so this cannot go through `decodeMessage`.
-    private func decodeImageMessage() throws -> MessagePayload {
+    private func decodeImageMessage(id: String = "m1", type: String = "image/png") throws -> MessagePayload {
         let data = Data("""
-        {"id":"m1","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
-         "file":{"name":"shot.png","media_type":"image/png","size":70,"download_url":"/api/v1/files/f1"}}
+        {"id":"\(id)","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
+         "file":{"name":"shot.png","media_type":"\(type)","size":70,"download_url":"/api/v1/files/f1"}}
         """.utf8)
         return try JSONDecoder().decode(MessagePayload.self, from: data)
     }
