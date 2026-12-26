@@ -4,7 +4,7 @@ import XCTest
 
 // Keep Foundation's PDF data registration, but force the first, file-based
 // request to return the same nested copy failure observed in the simulator.
-nonisolated private final class CopyFailureProvider: NSItemProvider, @unchecked Sendable {
+nonisolated private final class CopyFailureProvider: NSItemProvider {
     override func loadFileRepresentation(forTypeIdentifier typeIdentifier: String,
         completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void) -> Progress {
         precondition(typeIdentifier == UTType.pdf.identifier)
