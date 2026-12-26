@@ -2,6 +2,23 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import Ferry
 
+// Keep Foundation's PDF data registration, but force the first, file-based
+// request to return the same nested copy failure observed in the simulator.
+nonisolated private final class CopyFailureProvider: NSItemProvider, @unchecked Sendable {
+    override func loadFileRepresentation(forTypeIdentifier typeIdentifier: String,
+        completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void) -> Progress {
+        precondition(typeIdentifier == UTType.pdf.identifier)
+        let missing = NSError(domain: NSItemProvider.errorDomain, code: -1)
+        let copy = NSError(domain: NSItemProvider.errorDomain, code: -1,
+                           userInfo: [NSUnderlyingErrorKey: missing])
+        let failure = NSError(domain: NSItemProvider.errorDomain,
+                              code: NSItemProvider.ErrorCode.itemUnavailableError.rawValue,
+                              userInfo: [NSUnderlyingErrorKey: copy])
+        completionHandler(nil, failure)
+        return Progress(totalUnitCount: 1)
+    }
+}
+
 @MainActor final class ShareTests: XCTestCase {
     func testReceiptAndPhotoRequireDestinationAndSendAndResumeAtFailure() async throws {
         let settings = try TransferFile()
@@ -153,6 +170,30 @@ import XCTest
             XCTFail("Only HTTP(S) links can become messages")
         } catch {
             XCTAssertTrue(error is TransferIssue)
+        }
+    }
+
+    func testFailedPDFCopyUsesOriginalBytesAndStillEnforcesFileLimit() async throws {
+        let source = CopyFailureProvider()
+        source.suggestedName = "Receipt.pdf"
+        let bytes = Data("%PDF-1.7\noriginal".utf8)
+        source.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { reply in
+            reply(bytes, nil)
+            return nil
+        }
+        let size = Int64(bytes.count)
+        let request = try await ShareRequest.load([source], limit: size)
+        guard case .files(let selection) = request, selection.count == 1, let pdf = selection.first,
+              case .snapshot(let owner, false) = pdf.contents else { return XCTFail("Missing private PDF snapshot") }
+        XCTAssertEqual(pdf.name, "Receipt.pdf")
+        XCTAssertEqual(pdf.mediaType, "application/pdf")
+        XCTAssertEqual(pdf.size, size)
+        XCTAssertEqual(try Data(contentsOf: owner.url), bytes)
+        do {
+            _ = try await ShareRequest.load([source], limit: size - 1)
+            XCTFail("An oversized PDF must not reach review")
+        } catch let failure as TransferIssue {
+            XCTAssertTrue(failure.message.contains("too large"))
         }
     }
 

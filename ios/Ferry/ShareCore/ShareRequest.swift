@@ -49,8 +49,51 @@ enum ShareRequest {
         } catch let error as NSError where error.domain == NSItemProvider.errorDomain &&
             error.code == NSItemProvider.ErrorCode.itemUnavailableError.rawValue {
             try Task.checkCancellation()
-            throw TransferIssue("Couldn’t read the file from the source app. Save it to Files and share it from there.")
+            // A remote PDF provider can supply the original bytes even when Foundation
+            // cannot make its temporary file. Never follow paths embedded in the error.
+            guard type.conforms(to: .pdf) else { throw unavailableFile }
+            return try await pdfData(provider, type: type, limit: limit)
         }
+    }
+
+    private static let unavailableFile = TransferIssue("Couldn’t read the file from the source app. Save it to Files and share it from there.")
+
+    private static func pdfData(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile {
+        let job = ProviderLoad<Data>()
+        let missing = unavailableFile
+        let data: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard job.install(continuation) else { return }
+                job.watch(provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { @Sendable data, error in
+                    job.complete(Result {
+                        try job.check()
+                        guard error == nil, let data, !data.isEmpty else { throw missing }
+                        return data
+                    })
+                })
+            }
+        } onCancel: { job.cancel() }
+        try Task.checkCancellation()
+        return try await snapshotPDF(data, name: provider.suggestedName, limit: limit)
+    }
+
+    @concurrent private static func snapshotPDF(_ data: Data, name: String?, limit: Int64) async throws -> SelectedFile {
+        var leaf = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if leaf.isEmpty { leaf = "Document" }
+        if (leaf as NSString).pathExtension.isEmpty { leaf += ".pdf" }
+        let size = Int64(data.count)
+        guard size <= limit else { throw TransferIO.overLimit(leaf, limit: limit) }
+        try Task.checkCancellation()
+        let owner = try TransferFile(name: leaf), output = try owner.create()
+        defer { try? output.close() }
+        for start in stride(from: data.startIndex, to: data.endIndex, by: 256 << 10) {
+            try Task.checkCancellation()
+            let end = min(start + (256 << 10), data.endIndex)
+            try output.write(contentsOf: data[start..<end])
+        }
+        try output.close()
+        try Task.checkCancellation()
+        return SelectedFile(snapshot: owner, size: size, mediaType: "application/pdf")
     }
 
     static func textMessage(_ text: String, limit: Int64) async throws -> Self {
