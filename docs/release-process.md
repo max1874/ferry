@@ -134,6 +134,13 @@ Browser acceptance is not native-app acceptance, and CI container runs are not r
 - **Observed (2026-12-26)**: FerryDrop iOS 1.0.7 (9) was built from the release commit and is in internal TestFlight. 1.0.6 (8) is still waiting for review, so 1.0.7 has not been submitted to the App Store. Not tried on a physical iPhone.
 - **Observed (2026-12-26)**: the maintainer's own deployment moved from 1.0.11 to `ghcr.io/max1874/ferry:1.0.12` on the same volume after a backup; the container reports revision `f6a05d11`, 100 messages, 16 devices and 88 files were the same before and after, and every file matched the backup byte for byte.
 
+## 1.0.13 record
+
+- **Observed (2026-12-26)**: `v1.0.13` points to `1b6e5045df6f70839e210f7fca9357c3f3f6da55`, carrying #131 (copying one photo or a whole group in the iPhone and Android apps, and a Web fix that keeps a reader's place while a chat opens). [CI 51894317633](https://github.com/max1874/ferry/actions/runs/51894317633) passed all six jobs. [Release 51896286811](https://github.com/max1874/ferry/actions/runs/51896286811) published the candidate under `sha256:bf16fb0beee53b7292732a32caebd146138408adb47249c805c4eae09cbf9e49`. An anonymous registry read lists `amd64` and `arm64` under that digest; the Compose download and APK download answer anonymously, and the bundle names `ghcr.io/max1874/ferry:1.0.13`.
+- **Observed (2026-12-26)**: `FerryDrop-1.0.8-10.apk` (SHA-256 `be268df0289df01a50e69764bfa508f603bfda079de3826fe92b8cc3e5359a86`, certificate SHA-256 `e4d615cd77de880201c044034090bb9340a5af11c887b03d006310a00d2786ff`, the same as 1.0.7 (9)) was built from the release commit; the published download matches it byte for byte. It was released on CI alone: copying has not been tried on an Android device.
+- **Observed (2026-12-26)**: FerryDrop iOS 1.0.8 (10) had not been uploaded when this was recorded: the upload key could not be read. 1.0.6 (8) is still waiting for review, and 1.0.7 (9) stays in internal TestFlight. Copying was used in the iOS Simulator, not on a physical iPhone.
+- **Observed (2026-12-26)**: the maintainer's own deployment moved from 1.0.12 to `ghcr.io/max1874/ferry:1.0.13` on the same volume after a backup; the container reports revision `1b6e5045`, 100 messages, 16 devices and 88 files were the same before and after, and every file matched the backup byte for byte.
+
 ## After 1.0.0
 
 Three new users will each deploy Ferry from the README on their own. Record how long each deployment took and where each person got stuck. Ferry collects no telemetry for this.
