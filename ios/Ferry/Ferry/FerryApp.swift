@@ -9,7 +9,7 @@ struct FerryApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        let model = AppModel()
+        let model = AppModel(shareFile: ShareConnection.location)
         _model = State(initialValue: model)
         // A notification tap can arrive before any view exists (a launch from the notification).
         FerryAppDelegate.model = model

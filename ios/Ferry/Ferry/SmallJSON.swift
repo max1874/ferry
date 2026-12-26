@@ -16,14 +16,14 @@ nonisolated enum SmallJSON {
         let (bytes, response) = try await transport.bytes(for: request, delegate: NoTransferRedirect())
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, http.url == request.url,
-              http.expectedContentLength <= Int64(limit) else { throw FerryClient.ClientError.invalidResponse }
+              http.expectedContentLength <= Int64(limit) else { throw FerryClientError.invalidResponse }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < limit else { throw FerryClient.ClientError.invalidResponse }
+            guard data.count < limit else { throw FerryClientError.invalidResponse }
             data.append(byte)
         }
         guard http.statusCode == status || http.statusCode == alternate else {
-            if http.statusCode == 401 { throw FerryClient.ClientError.unauthorized }
+            if http.statusCode == 401 { throw FerryClientError.unauthorized }
             if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data) {
                 throw FerryAPIError(status: http.statusCode, code: envelope.error.code, message: envelope.error.message)
             }

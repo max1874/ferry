@@ -152,10 +152,7 @@ data class FerryUiState(
     val images: Map<String, Bitmap?> = emptyMap(),
     val fullImages: Map<String, Bitmap?> = emptyMap(),
 ) {
-    val photosAsFilesNotice: String? get() = photoFallbackIds.size.takeIf { it > 0 && !isSending }?.let { count ->
-        (if (count == 1) "1 photo sent as a file." else "$count photos sent as files.") +
-            " Increase Maximum image size in Settings → Timeline & sending to keep photos as images."
-    }
+    val photosAsFilesNotice: String? get() = if (isSending) null else photosAsFilesNotice(photoFallbackIds.size)
     val replyProblem: String? get() = reply?.let { pendingReplyProblem(it, messages) }
     val timelineId: String get() = timeline.id
     val timelineProtected: Boolean get() = timeline.protected

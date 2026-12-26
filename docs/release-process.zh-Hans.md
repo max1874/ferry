@@ -15,6 +15,10 @@
 - Workflow 认证：只使用仓库的 `GITHUB_TOKEN`。所有 action 都固定到提交 SHA。
 - **Decided（Max，2026-09-15）**：CI 只在手动启动（`workflow_dispatch`）时运行，推送和 pull request 都不会触发。
 
+### iOS 分享扩展
+
+为主应用及 `com.max1874.ferrydrop.Share` 配置签名。在两个 target 上都启用 App Group `group.com.max1874.ferrydrop.share`，并让扩展可以读取已有的 `$(AppIdentifierPrefix)com.max1874.ferrydrop` 钥匙串访问组。应用和内嵌扩展的版本号及构建号应保持一致。分发前核对两者签名后的权限，在已配置的真机上把 PDF 和照片分别分享至不同时间线。检查取消操作、本地锁和下载后的文件字节。
+
 ## 从候选到正式发布
 
 1. **CI 构建候选。** 用 `gh workflow run ci.yml --ref main` 在 `main` 上手动启动 CI。它的 `image` job 会一次构建两个架构，检查本地 registry 和 OCI 归档里是同一个索引摘要，通过 `compose.yaml` 分别启动两个架构，让设备、文字、文件和密码挺过一次重启，并把源码构建的部署切换到镜像而不丢数据。它上传 `ferry-candidate`：OCI 归档、部署包、`candidate.json`（提交、ref、run、摘要、平台）和 `SHA256SUMS`。

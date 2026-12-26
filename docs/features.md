@@ -26,6 +26,20 @@ When more than one timeline is active, an eligible message's menu or **Select me
 
 The source timeline is excluded. Default and other ordinary timelines accept all supported message kinds; the enabled Agent destination is offered only for text-only selections. Forwarding to Agent explicitly submits the copied text to the configured connector as a prompt, under the same permission and availability checks as a normal Agent turn. A leading slash remains text; it is not silently interpreted as a command. The dialog identifies Agent as the destination and explains connector processing before sending. If the outcome is uncertain, review the destination or check the Agent receipt instead of automatically sending another copy.
 
+## Share from another app
+
+Open FerryDrop and connect to your server first. On iOS, also open it once after updating so the share extension can use the connection. In the source app, open a receipt or select photos, then choose **Share → FerryDrop**. On iOS, look under **More** if needed.
+
+1. Unlock with your local FerryDrop password if prompted. Check the server address and the items shown.
+   - You can share files of any type, such as photos, documents or videos. FerryDrop splits a large selection into groups of up to 200 files so each group can be downloaded as a ZIP. For attachments with a caption, only the files are sent.
+   - You can also share text and web links. Android converts HTML to plain text. If the text exceeds 64 KiB in UTF-8, FerryDrop prepares `Shared text.txt` for review. The server's file size limit applies to this file too.
+2. Choose **Default** or another ordinary timeline. No destination is preselected. The Agent connector is unavailable here. Check the default message expiry, if enabled.
+3. Tap **Send** and keep the sheet open. The server's file and image limits apply. Each confirmed file keeps the bytes supplied by the source app. Sending does not switch the open conversation or touch its draft.
+
+If the source app does not grant read access to every selected file on Android, FerryDrop shows an error and sends nothing. Try sharing the files again from the source app or from a file manager.
+
+**Cancel** before Send leaves the server unchanged. Closing or backgrounding the sheet stops the remaining work. After an interruption, check the destination before sharing again because the last request may have arrived. On iOS, **Retry** skips confirmed items. On Android, share only missing items again from the source app.
+
 ## Unsent text drafts
 
 Unsent composer text is saved on this device for each server connection and timeline, including Default and Agent. Reopening Ferry or returning to that timeline restores it without sending. A confirmed send clears only its submitted version; failures, uncertain results and newer typing retain their text. Text-only timeline switches keep the draft without a discard prompt. Attachments and reply context keep their existing checks. See [Persistent text drafts](composer-drafts.md) for identity, local-lock and storage-failure boundaries.

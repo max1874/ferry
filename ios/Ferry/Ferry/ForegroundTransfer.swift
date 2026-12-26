@@ -205,8 +205,8 @@ private nonisolated final class DownloadSink: NoTransferRedirect, URLSessionData
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         do {
-            guard let http = response as? HTTPURLResponse else { throw FerryClient.ClientError.invalidResponse }
-            if http.statusCode == 401 { throw FerryClient.ClientError.unauthorized }
+            guard let http = response as? HTTPURLResponse else { throw FerryClientError.invalidResponse }
+            if http.statusCode == 401 { throw FerryClientError.unauthorized }
             guard http.statusCode == 200 else { throw TransferIssue("Ferry Server returned HTTP \(http.statusCode).") }
             if let header = http.value(forHTTPHeaderField: "Content-Length") {
                 guard let length = Int64(header), (0...limit).contains(length), expected == nil || expected == length else { throw TransferIssue("Unexpected download length.") }
