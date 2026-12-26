@@ -36,7 +36,7 @@ enum ShareRequest {
             let text = try await readText(message.provider, link: message.link)
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(text) }
         }
-        return try textMessage(parts.joined(separator: "\n"), limit: limit)
+        return try await textMessage(parts.joined(separator: "\n"), limit: limit)
     }
 
     private static func document(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile {
@@ -53,7 +53,7 @@ enum ShareRequest {
         }
     }
 
-    static func textMessage(_ text: String, limit: Int64) throws -> Self {
+    static func textMessage(_ text: String, limit: Int64) async throws -> Self {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TransferIssue("Share nonempty text.")
         }
@@ -61,7 +61,26 @@ enum ShareRequest {
         if size <= 65_536 { return .text(text) }
         let name = "Shared text.txt"
         guard size <= limit else { throw TransferIO.overLimit(name, limit: limit) }
-        return .files([SelectedFile(pasted: Data(text.utf8), name: name, mediaType: "text/plain")])
+        let file = try await snapshotText(text, name: name, size: size)
+        return .files([file])
+    }
+
+    // A shared document follows the server's file limit, independently of clipboard paste limits.
+    @concurrent private static func snapshotText(_ text: String, name: String, size: Int64) async throws -> SelectedFile {
+        try Task.checkCancellation()
+        let owner = try TransferFile(name: name), output = try owner.create()
+        defer { try? output.close() }
+        var source = text
+        try source.withUTF8 { bytes in
+            for start in stride(from: 0, to: bytes.count, by: 256 << 10) {
+                try Task.checkCancellation()
+                let end = min(start + (256 << 10), bytes.count)
+                try output.write(contentsOf: Data(bytes[start..<end]))
+            }
+        }
+        try output.close()
+        try Task.checkCancellation()
+        return SelectedFile(snapshot: owner, size: size, mediaType: "text/plain")
     }
 
     private static func readText(_ provider: NSItemProvider, link: Bool) async throws -> String {

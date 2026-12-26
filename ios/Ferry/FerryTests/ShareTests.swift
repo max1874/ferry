@@ -194,19 +194,28 @@ import XCTest
         XCTAssertEqual(text, source + "\n" + link.absoluteString)
     }
 
-    func testTextBoundariesAndConvertedFileLimit() throws {
-        XCTAssertThrowsError(try ShareRequest.textMessage("  \n", limit: 1))
+    func testTextBoundariesAndConvertedFileLimit() async throws {
+        do {
+            _ = try await ShareRequest.textMessage("  \n", limit: 1)
+            XCTFail("Blank text must not be posted")
+        } catch { XCTAssertTrue(error is TransferIssue) }
         let boundary = String(repeating: "é", count: 32_768)
-        guard case .text(let text) = try ShareRequest.textMessage(boundary, limit: 1) else { return XCTFail() }
+        guard case .text(let text) = try await ShareRequest.textMessage(boundary, limit: 1) else { return XCTFail() }
         XCTAssertEqual(text, boundary)
         let long = boundary + "!"
-        XCTAssertThrowsError(try ShareRequest.textMessage(long, limit: 65_536))
-        guard case .files(let files) = try ShareRequest.textMessage(long, limit: 65_537) else { return XCTFail() }
+        do {
+            _ = try await ShareRequest.textMessage(long, limit: 65_536)
+            XCTFail("Generated file exceeds the server limit")
+        } catch { XCTAssertTrue(error is TransferIssue) }
+        guard case .files(let files) = try await ShareRequest.textMessage(long, limit: 65_537) else { return XCTFail() }
         XCTAssertEqual(files.count, 1)
         let file = try XCTUnwrap(files.first)
         XCTAssertEqual(file.name, "Shared text.txt")
         XCTAssertEqual(file.mediaType, "text/plain")
-        XCTAssertEqual(file.contents, .pasted(Data(long.utf8)))
+        guard case .snapshot(let owner, false) = file.contents else { return XCTFail("Expected private file") }
+        XCTAssertEqual(try Data(contentsOf: owner.url), Data(long.utf8))
+        let body = try await TransferIO.multipart(file, header: Data(), trailer: Data())
+        XCTAssertEqual(try Data(contentsOf: body.url), Data(long.utf8))
     }
 
     func testLargeSelectionSplitsIntoDownloadableGroups() throws {
