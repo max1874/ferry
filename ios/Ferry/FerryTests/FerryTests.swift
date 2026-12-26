@@ -1121,6 +1121,20 @@ final class FerryTests: XCTestCase {
         XCTAssertFalse(pasteboard.hasImages)
     }
 
+    func testTextCopiedWhileAnImageLoadsIsNotReplaced() async throws {
+        let service = SuspendingAttachmentService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let pasteboard = UIPasteboard.withUniqueName()
+        model.imageCopy.start([try decodeImageMessage()], key: "m1", model: model, pasteboard: pasteboard)
+        await waitUntil { service.isLoading }
+        pasteboard.string = "newer"; service.release()
+        await waitUntil { model.imageCopy.note?.failed == true }
+        XCTAssertEqual(model.imageCopy.note?.text, "Something else was copied meanwhile. Copy again.")
+        XCTAssertEqual(pasteboard.string, "newer")
+    }
+
     func testAnImageFewAppsCanPasteIsCopiedAsJPEG() async throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1; format.opaque = true

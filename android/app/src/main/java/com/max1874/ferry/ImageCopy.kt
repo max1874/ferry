@@ -22,6 +22,7 @@ import java.util.UUID
 /** Shown by the row or group the copy was started from: [key] is a message id or a [groupDownloadKey]. */
 data class ImageCopyNote(val key: String, val text: String, val busy: Boolean = false, val failed: Boolean = false)
 
+internal const val LEFT_DURING_IMAGE_COPY = "Copying stopped when you left Ferry. Copy again."
 private const val MAX_COPIED_IMAGES = 20
 private const val MAX_COPIED_BYTES = 128L shl 20
 
@@ -35,15 +36,19 @@ internal fun imageScope(count: Int) = if (count == 1) "image" else "$count image
 /**
  * The clipboard holds content URIs, not pixels, so the copied images stay in this private folder for as long as
  * they can be pasted: until the next copy replaces them or the connection is removed. [publish] puts one clip
- * with all of them on the clipboard.
+ * with all of them on the clipboard; [clipTime] is when the clipboard was last written.
  */
-class CopiedImages(cache: File, private val publish: (List<File>) -> Unit) {
+class CopiedImages(cache: File, private val clipTime: () -> Long? = { null }, private val publish: (List<File>) -> Unit) {
     private val root = File(cache, "copied-images")
 
     /** A copy being collected. Nothing reaches the clipboard, and the previous copy stays, until [commit]. */
     inner class Draft {
         private val folder = File(root, UUID.randomUUID().toString())
         private val files = mutableListOf<File>()
+        private val startedAt = clipTime()
+
+        /** Something copied since this copy began, here or in another app, is newer than these images. */
+        val superseded get() = clipTime() != startedAt
 
         fun add(bytes: ByteArray) {
             val (suffix, content) = clipboardImage(bytes)
@@ -81,6 +86,10 @@ internal fun clipboardImage(bytes: ByteArray): Pair<String, ByteArray> {
 }
 
 class CopiedImageProvider : FileProvider()
+
+/** Reads only the description: no paste notice. Null while another app has focus. */
+internal fun Context.clipboardTime(): Long? =
+    getSystemService(ClipboardManager::class.java)?.primaryClipDescription?.timestamp
 
 /** One clip item per image. The system lends the app that pastes a read grant for each. */
 internal fun Context.putImagesOnClipboard(files: List<File>) {

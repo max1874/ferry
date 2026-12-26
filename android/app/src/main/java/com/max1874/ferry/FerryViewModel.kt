@@ -4617,15 +4617,20 @@ class FerryViewModel(
                     withContext(ioDispatcher) { draft.add(bytes) }
                 }
                 check(images.none { it.id in retracted }) { "An image was deleted." }
-                draft.commit()
-                copied = true
-                note("Copied")
+                val stopped = when {
+                    !windowFocused -> LEFT_DURING_IMAGE_COPY // Split screen: another app may be copying.
+                    draft.superseded -> "Something else was copied meanwhile. Copy again."
+                    else -> null
+                }
+                if (stopped == null) { draft.commit(); copied = true }
+                note(stopped ?: "Copied", failed = stopped != null)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 currentCoroutineContext().ensureActive() // A stopped read may end with an ordinary IO error.
                 if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 note("Could not copy the $what. Try again, or save instead.", failed = true)
             } catch (_: OutOfMemoryError) {
+                currentCoroutineContext().ensureActive()
                 note("Not enough memory to copy the $what. Save instead.", failed = true)
             } finally { if (!copied) draft.discard() }
             delay(if (copied) 1_600 else 6_000)
@@ -4637,7 +4642,7 @@ class FerryViewModel(
     private fun leaveImageCopy() {
         val note = state.value.imageCopy?.takeIf { it.busy } ?: return
         stopImageCopy()
-        mutableState.update { it.copy(imageCopy = ImageCopyNote(note.key, "Copying stopped when you left Ferry. Copy again.", failed = true)) }
+        mutableState.update { it.copy(imageCopy = ImageCopyNote(note.key, LEFT_DURING_IMAGE_COPY, failed = true)) }
     }
 
     private fun stopImageCopy() {

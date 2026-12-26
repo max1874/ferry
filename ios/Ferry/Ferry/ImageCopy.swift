@@ -29,14 +29,20 @@ import UniformTypeIdentifiers
         job?.cancel()
         let scope = Self.scope(images.count)
         note = Note(key: key, text: "Copying \(scope)…")
+        let before = pasteboard.changeCount
         job = Task {
             do {
                 var items: [[String: Any]] = []
                 for message in images { items.append(try await model.pasteboardItem(for: message)) }
                 guard !Task.isCancelled else { return }
                 guard !images.contains(where: { model.isRecalled($0.id) }) else { throw TransferIssue("Deleted.") }
-                pasteboard.setItems(items)
-                note = Note(key: key, text: "Copied")
+                // Text copied while these images loaded, here or in another app, is the newer copy.
+                if pasteboard.changeCount == before {
+                    pasteboard.setItems(items)
+                    note = Note(key: key, text: "Copied")
+                } else {
+                    note = Note(key: key, text: "Something else was copied meanwhile. Copy again.", failed: true)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 guard model.isActive else {

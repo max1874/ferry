@@ -29,15 +29,16 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ImageCopyTest {
     @get:Rule val temp = TemporaryFolder()
+    private var clipTime = 1L
     private val clips = mutableListOf<List<Pair<String, ByteArray>>>()
-    private val copied by lazy { CopiedImages(temp.root) { files -> clips += files.map { it.name to it.readBytes() } } }
+    private val copied by lazy { CopiedImages(temp.root, { clipTime }) { files -> clips += files.map { it.name to it.readBytes() }; clipTime++ } }
     private val stored get() = temp.root.walk().filter(File::isFile).count()
     private val png = ByteArrayOutputStream().also {
         Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
     }.toByteArray()
 
     private fun file(n: Int, type: String = "image/png") = "%032x".format(n).let { id ->
-        FerryMessage.File(id, n.toLong(), "Phone", DeviceKind.IOS, "2026-12-26T10:00:00Z",
+        FerryMessage.File(id, n.toLong(), "Phone", DeviceKind.IPHONE, "2026-12-26T10:00:00Z",
             FerryFile("p$n", type, png.size.toLong(), "/api/v1/files/$id"), batchId = "c".repeat(32))
     }
 
@@ -49,7 +50,7 @@ class ImageCopyTest {
         return FerryViewModel(service, FerryViewModelTest.MemoryCredentials(), FerryViewModelTest.MemorySettings(),
             FerryViewModelTest.MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler),
             elapsedMillis = { 0L }, copiedImages = copied).apply {
-            updateServerAddress("http://10.0.0.2:42817"); connect(); runCurrent()
+            setWindowFocused(true); updateServerAddress("http://10.0.0.2:42817"); connect(); runCurrent()
         }
     }
 
@@ -88,6 +89,23 @@ class ImageCopyTest {
         model.setActive(false); gate.complete(png); runCurrent()
         assertTrue(model.state.value.imageCopy!!.failed)
         assertEquals(1, clips.size); assertEquals(1, stored)
+        model.disconnect()
+    }
+
+    @Test fun aNewerCopyOrAnotherFocusedWindowWins() = runTest {
+        var gate = CompletableDeferred<ByteArray>()
+        val row = file(1)
+        val model = model(FerryViewModelTest.FakeService().apply { attachmentResult = { gate.await() } }, listOf(row))
+        val context = model.state.value.messageActionContext
+        model.copyImages(listOf(row), row.id, context); runCurrent()
+        clipTime++ // Text copied here or elsewhere while the image loads.
+        gate.complete(png); runCurrent()
+        assertEquals("Something else was copied meanwhile. Copy again.", model.state.value.imageCopy?.text)
+        gate = CompletableDeferred()
+        model.copyImages(listOf(row), row.id, context); runCurrent()
+        model.setWindowFocused(false); gate.complete(png); runCurrent()
+        assertEquals(LEFT_DURING_IMAGE_COPY, model.state.value.imageCopy?.text)
+        assertTrue(clips.isEmpty()); assertEquals(0, stored)
         model.disconnect()
     }
 
