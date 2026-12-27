@@ -71,6 +71,22 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         }
     }
 
+    func testOnlyARefusalThatStoredNothingSaysSo() async throws {
+        for (status, stored) in [(413, false), (500, true)] {
+            let settings = try TransferFile()
+            let model = try share([provider("receipt.pdf", .pdf, bytes: [1, 2])], settings: settings) { _ in XCTFail("Nothing was confirmed") }
+            defer { model.stop(); withExtendedLifetime(settings) {} }
+            model.start()
+            await model.work?.value
+            ShareProtocol.refusal = status
+            model.selection = ShareProtocol.destination
+            model.send()
+            await model.work?.value
+            XCTAssertEqual(model.error?.contains("Not accepted."), true)
+            XCTAssertEqual(model.error?.contains("may have arrived"), stored)
+        }
+    }
+
     func testConnectionRetirementAndHostCancellationBlockSend() async throws {
         let settings = try TransferFile()
         let model = try share([provider("receipt.pdf", .pdf, bytes: [1, 2])], settings: settings) { _ in XCTFail("Unexpected send") }
@@ -187,6 +203,20 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         XCTAssertEqual(files.map(\.name), ["IMG_0111.HEIC"])
         XCTAssertEqual(files.map(\.size), [2])
         XCTAssertEqual(files.map(\.mediaType), ["image/heic"])
+    }
+
+    func testAnInMemoryImageArrivesAsAnImageAndKeepsItsOrientation() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let upright = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 4), format: format).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 4)) }
+        let sideways = UIImage(cgImage: try XCTUnwrap(upright.cgImage), scale: 1, orientation: .right)
+        for (image, name, type) in [(upright, "image.png", "image/png"), (sideways, "image.jpg", "image/jpeg")] {
+            guard case .files(let files) = try await ShareRequest.load([NSItemProvider(object: image)], limit: 1 << 20), let file = files.first,
+                  case .pasted(let data) = file.contents else { return XCTFail("An image is a file") }
+            XCTAssertEqual(file.name, name)
+            XCTAssertEqual(file.mediaType, type)
+            XCTAssertEqual(UIImage(data: data)?.size, image.size)
+        }
     }
 
     func testATitleEndingInADotNumberStillGetsTheFileExtension() throws {
@@ -353,6 +383,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         let store = ShareConnectionStore(file: settings.url, credentials: ShareCredentials())
         let config = URLSessionConfiguration.ephemeral
         ShareProtocol.posts = []
+        ShareProtocol.refusal = nil
         config.protocolClasses = [ShareProtocol.self]
         return ShareModel(providers: providers, store: store, config: config, finish: finish)
     }
@@ -370,6 +401,7 @@ private final class ShareProtocol: URLProtocol, @unchecked Sendable {
     static let destination = String(repeating: "1", count: 32)
     static let agent = String(repeating: "2", count: 32)
     nonisolated(unsafe) static var posts: [URLRequest] = []
+    nonisolated(unsafe) static var refusal: Int?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -396,6 +428,10 @@ private final class ShareProtocol: URLProtocol, @unchecked Sendable {
             body = """
             {"id":"\(Self.destination)","kind":"text","sequence":1,"text":"  receipt  "}
             """
+        case _ where Self.refusal != nil:
+            Self.posts.append(request)
+            status = Self.refusal!
+            body = #"{"error":{"code":"refused","message":"Not accepted."}}"#
         default:
             Self.posts.append(request)
             let n = Self.posts.count

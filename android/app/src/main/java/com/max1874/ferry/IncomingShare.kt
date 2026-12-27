@@ -57,7 +57,10 @@ internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): ShareInpu
         }
         val uris = streams.ifEmpty { items.mapNotNull { it.uri } }.ifEmpty { listOfNotNull(intent.data) }
         if (uris.isNotEmpty()) {
-            if (uris.all { it.isWebLink() }) return IncomingShare(text = text ?: uris.joinToString("\n"))
+            if (uris.all { it.isWebLink() }) {
+                val links = uris.map(Uri::toString).filterNot { text.orEmpty().contains(it) }
+                return IncomingShare(text = (listOfNotNull(text) + links).joinToString("\n"))
+            }
             val readable = try {
                 uris.all { it.scheme == "content" && !it.authority.isNullOrBlank() && canRead(it) }
             } catch (_: SecurityException) {

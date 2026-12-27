@@ -13,7 +13,7 @@ extension FileUploading {
     }
 
     func upload<Receipt: Decodable>(endpoint: ServerEndpoint, token: String, file: SelectedFile,
-                                     validate: () throws -> Void = {},
+                                     validate: () throws -> Void = {}, structuredError: Bool = false,
                                      progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> Receipt {
         let boundary = "Ferry-\(UUID().uuidString)"
         let body = try await multipartBody(file, boundary: boundary)
@@ -27,7 +27,7 @@ extension FileUploading {
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
         if let expiresIn = file.expiresIn { request.setValue(try MessageExpiry.header(expiresIn), forHTTPHeaderField: "X-Ferry-Expires-In") }
         let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: UploadProgressDelegate(report: progress))
-        return try decode(data, response, authenticated: true)
+        return try decode(data, response, authenticated: true, structuredError: structuredError)
     }
 
     func decode<T: Decodable>(_ data: Data, _ response: URLResponse, authenticated: Bool, structuredError: Bool = false) throws -> T {

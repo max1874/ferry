@@ -103,6 +103,9 @@ class IncomingShareTest {
         preview.clipData = ClipData("link", arrayOf("text/plain"), ClipData.Item(link, null, null, picture))
         assertEquals(IncomingShare(text = link), incomingShare(preview) { false })
         assertEquals(IncomingShare(text = link), incomingShare(Intent(Intent.ACTION_SEND, Uri.parse(link))) { false })
+        val titled = Intent(Intent.ACTION_SEND, Uri.parse(link)).putExtra(Intent.EXTRA_TEXT, "Paid")
+        assertEquals(IncomingShare(text = "Paid\n$link"), incomingShare(titled) { false })
+        assertEquals(IncomingShare(text = "Paid $link"), incomingShare(titled.putExtra(Intent.EXTRA_TEXT, "Paid $link")) { false })
         val rich = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_HTML_TEXT, "<b>Bold</b> text")
         assertEquals(IncomingShare(text = "Bold text"), incomingShare(rich) { false })
         val texts = Intent(Intent.ACTION_SEND_MULTIPLE).apply {

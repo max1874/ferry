@@ -59,9 +59,14 @@ enum ShareRequest {
                         try job.check()
                         if let error { throw error }
                         if let url = item as? URL { return try DropIntake.queued(DroppedFile(copying: url, name: nil, limit: limit, check: job.check)) }
-                        guard let data = (item as? UIImage)?.pngData() else { throw TransferIssue("This image could not be read.") }
-                        guard Int64(data.count) <= limit else { throw TransferIO.overLimit("image.png", limit: limit) }
-                        return SelectedFile(pasted: data, name: "image.png", mediaType: "image/png")
+                        // A camera photo is stored sideways. Only JPEG says so in a way every client reads.
+                        let image = item as? UIImage, upright = image?.imageOrientation == .up
+                        let name = upright ? "image.png" : "image.jpg"
+                        guard let data = upright ? image?.pngData() : image?.jpegData(compressionQuality: 0.95) else {
+                            throw TransferIssue("This image could not be read.")
+                        }
+                        guard Int64(data.count) <= limit else { throw TransferIO.overLimit(name, limit: limit) }
+                        return SelectedFile(pasted: data, name: name, mediaType: upright ? "image/png" : "image/jpeg")
                     })
                 }
             }

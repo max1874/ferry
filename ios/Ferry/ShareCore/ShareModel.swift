@@ -85,7 +85,7 @@ import Observation
                     try client.validate()
                     progress = queue?.progress(for: file)
                     pendingReceipt = true
-                    let receipt: ShareReceipt = try await client.upload(endpoint: target, token: client.token, file: file, validate: client.validate) {
+                    let receipt: ShareReceipt = try await client.upload(endpoint: target, token: client.token, file: file, validate: client.validate, structuredError: true) {
                         [weak self] sent, total in
                         Task { @MainActor in
                             guard let self, self.progress?.file == file.id else { return }
@@ -103,10 +103,11 @@ import Observation
         }
     }
 
-    /// The server, or a check before the upload began, answered no: nothing was stored.
+    /// A check before the upload, or a 4xx answer, said no. A 5xx can follow a stored message.
     private static func refused(_ error: Error) -> Bool {
         switch error {
-        case is FerryAPIError, is TransferIssue, FerryClientError.unauthorized, FerryClientError.rejected: true
+        case let error as FerryAPIError: (400..<500).contains(error.status) && error.status != 408
+        case is TransferIssue, FerryClientError.unauthorized: true
         default: false
         }
     }
