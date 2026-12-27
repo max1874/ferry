@@ -42,7 +42,7 @@ nonisolated struct PastedImage: Equatable, Sendable {
 /// This text view also accepts an image and hands it to `onPasteImage`; text
 /// pastes as before.
 struct MessageInput: UIViewRepresentable {
-    var hint = "Message"
+    var hint = ""
     @Binding var text: String
     @Binding var isFocused: Bool
     var isEnabled: Bool

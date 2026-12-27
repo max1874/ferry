@@ -8,6 +8,7 @@ import android.os.Build
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
@@ -73,6 +74,11 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
         placeHint()
     }
+    // An ordinary field shows no hint, so its name is given to TalkBack here.
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (hint.isNullOrEmpty()) info.hintText = "Message"
+    }
     // Android 12+ tells the keyboard what the listener takes and delivers what the keyboard inserts. Before that only
     // AppCompat's EditText did; this is the same wiring.
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -125,7 +131,7 @@ internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: 
     val focus by rememberUpdatedState(onFocus)
     AndroidView(modifier = modifier, factory = { PasteEditor(it, model).apply { setOnFocusChangeListener { _, has -> focus(has) } } }, update = {
         it.isEnabled = !state.locked && state.upload == null
-        it.hint = if (state.reply != null) "Write your reply" else if (state.timelineProtected) { if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption" else "Message the AI connector" } else "Message"
+        it.hint = if (state.reply != null) "Write your reply" else if (state.timelineProtected) { if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption" else "Message the AI connector" } else ""
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())
         it.hasFiles = state.files.isNotEmpty()
         // Native editing updates the model synchronously. Only programmatic draft resets write back.

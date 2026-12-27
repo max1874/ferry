@@ -303,7 +303,7 @@ class ComposerLayoutTest {
         val message = FerryMessage.Text("original", 1, "Browser", DeviceKind.BROWSER,
             "2026-12-06T12:00:00Z", "A message to quote")
         val contexts = listOf(
-            state.value to "Message",
+            state.value to "",
             state.value.copy(reply = PendingReply(message.id, message, false, "default")) to "Write your reply",
             state.value.copy(timeline = TimelineInfo("agent", "Agent", protected = true)) to "Message the AI connector",
             state.value.copy(timeline = TimelineInfo("agent", "Agent", protected = true),
@@ -311,7 +311,10 @@ class ComposerLayoutTest {
         )
         for ((context, hint) in contexts) {
             compose.runOnIdle { state.value = context }
-            compose.runOnIdle { assertEquals(hint, editor().hint.toString()) }
+            compose.runOnIdle {
+                assertEquals(hint, editor().hint.toString())
+                assertEquals(hint.ifEmpty { "Message" }, editor().createAccessibilityNodeInfo().hintText.toString())
+            }
         }
     }
 

@@ -164,7 +164,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
   }
   function syncHint(c = context()) {
     input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint :
-      input.form?.classList.contains('is-compact') ? 'Message' : normalHint;
+      input.form?.classList.contains('is-compact') ? '' : normalHint;
   }
   function sync() {
     const c = context(), ready = canSend(c), validQuote = quote.sync(c, !!pending);

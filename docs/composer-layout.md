@@ -9,7 +9,7 @@
 ## The row
 
 - **+** opens Photos, Files, the camera choices where the platform has them, and **Message expiry**. It stays at the field's lower left as the field grows.
-- The field shows **Message** while it is empty: in the middle at rest, beside the caret while editing, and where the text starts while files are queued. Replies, the Agent timeline and captions keep their own hints.
+- **Decided (Max, 2026-12-27)**, replacing the **Message** hint: an empty field shows no text of its own; screen readers still call it Message. Replies, the Agent timeline and captions keep their hints: in the middle at rest, beside the caret while editing, and where the text starts while files are queued.
 - The field's trailing end holds one action: the microphone, or Send once the draft has something other than whitespace or any attachment is queued or being prepared. Both take the same room, so changing one for the other never rewraps the text.
 - Opening the keyboard moves the row up and the hint to the caret, and changes nothing else. The caret shows the focus; the field has no focus outline.
 - The field grows upward to five lines, then scrolls.

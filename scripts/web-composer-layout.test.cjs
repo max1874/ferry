@@ -331,7 +331,7 @@ test('every attachment entry offers Send without sending or changing the draft',
     const tile = await queue.boundingBox();
     assert.ok(tile.x >= box.composer.left && tile.y >= box.composer.top && tile.y + tile.height <= box.row.top + 1, label + ' sits inside the field, above the text');
     assert.equal(await send.isEnabled(), true, label);
-    assert.equal(box.placeholder, 'Message', label);
+    assert.equal(box.placeholder, '', label);
     assert.equal(await input.inputValue(), expectedDraft, label);
     assert.deepEqual(writes, [], label + ' must only queue');
     await queue.locator('.remove-file').click();
@@ -389,7 +389,7 @@ test('every attachment entry offers Send without sending or changing the draft',
   assert.deepEqual(errors, []);
 });
 
-test('compact placeholder names a reply, the Agent or a caption, and is otherwise short', async t => {
+test('compact placeholder names a reply, the Agent or a caption, and is otherwise empty', async t => {
   const {page, errors} = await startFixture(t, null, null, {
     contextOptions: {viewport: {width: 390, height: 840}, reducedMotion: 'reduce', locale: 'en-US'},
   });
@@ -403,7 +403,7 @@ test('compact placeholder names a reply, the Agent or a caption, and is otherwis
   assertCompact(await geometry(page));
   assert.equal(await input.getAttribute('placeholder'), 'Write your reply');
   await page.locator('#reply-remove').click();
-  assert.equal((await geometry(page)).placeholder, 'Message');
+  assert.equal((await geometry(page)).placeholder, '');
 
   async function api(route, method = 'GET', body) {
     return page.evaluate(async ({route, method, body}) => {
@@ -464,7 +464,7 @@ test('Light and Dark show the resting, focused, draft, attachment and wide compo
     await rest();
     const compact = await geometry(page);
     assertCompact(compact);
-    assert.equal(compact.placeholder, 'Message');
+    assert.equal(compact.placeholder, '');
     await screenshot(page, 'composer-' + theme + '-compact.png');
 
     await input.focus();
