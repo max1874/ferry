@@ -1195,9 +1195,14 @@ function previewTile(chip) {
   });
 }
 
+function releaseTile(chip) {
+  tilePreviews.get(chip)?.();
+  tilePreviews.delete(chip);
+}
+
 // Previews exist only while the chat is on screen, so a lock or another view drops them.
 function syncTiles(shown) {
-  for (const [chip, release] of tilePreviews) if (!shown || !chip.isConnected) { tilePreviews.delete(chip); release(); }
+  for (const chip of tilePreviews.keys()) if (!shown || !chip.isConnected) releaseTile(chip);
   if (shown) for (const chip of attachmentQueue.children) if (!tilePreviews.has(chip)) previewTile(chip);
 }
 
@@ -3403,13 +3408,13 @@ async function sendOrdinary(total, text, place) {
         if (!message || generation !== authGeneration) return;
         rememberSent(place, message);
         images.confirm(chip, message);
-        chip.remove();
+        chip.remove(); releaseTile(chip);
         confirmed++;
         // Stop the tail if an older server did not honor this send's requested expiry.
         if (expiresIn && typeof message.expires_at !== 'string') { expiryIgnored = true; break; }
       }
       uploadState = null;
-      if (words && !expiryIgnored && cancel.signal.aborted) { sendResult = "Sending cancelled. The files were sent; your text was not."; return; }
+      if (words && !expiryIgnored) cancel.signal.throwIfAborted();
       if (total > 1 && !expiryIgnored) sendResult = `Sent ${total} files.`;
       sendProgress = "Sending…"; renderStatus();
     }
@@ -3431,7 +3436,9 @@ async function sendOrdinary(total, text, place) {
     const remaining = attachmentQueue.childElementCount, file = queuedFiles.get(attachmentQueue.firstElementChild);
     // A network failure leaves unknown whether the server stored it.
     const unsure = error instanceof TypeError ? `${/[.!?]$/.test(error.message) ? "" : "."} Check your timeline before retrying.` : "";
-    if (total && !remaining) {
+    if (total && !remaining && cancel.signal.aborted) {
+      sendResult = "Sending cancelled. The files were sent; your text was not.";
+    } else if (total && !remaining) {
       sendResult = "";
       sendError = `The files were sent, but not your text: ${error.message}${unsure}`;
     } else if (total && cancel.signal.aborted) {

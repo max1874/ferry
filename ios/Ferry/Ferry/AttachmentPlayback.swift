@@ -93,6 +93,8 @@ import SwiftUI
     func toggle() {
         guard case .playing(let player) = phase else { return }
         playing = player.timeControlStatus == .paused
+        // A player that reached its end stays there until it is moved.
+        if playing && ended { seek(to: 0) }
         if playing { player.play() } else { player.pause() }
     }
 

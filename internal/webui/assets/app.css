@@ -300,7 +300,7 @@ body.compact-sidebar { --content-left: 56px; }
 .is-compact .composer-tools-start { flex-wrap: nowrap; }
 .is-compact #attach { position: relative; z-index: 1; } /* Keeps its whole width where the duration tucks in beside it. */
 .is-compact .composer-row textarea { min-height: 48px; max-height: calc(7.5em + 25.5px); padding: 12.75px 4px; scrollbar-gutter: auto; scrollbar-width: none; }
-.is-compact .composer-row textarea:placeholder-shown:not(:focus) { text-align: center; }
+.is-compact #attachment-queue[hidden] + .composer-row textarea:placeholder-shown:not(:focus) { text-align: center; }
 .is-compact :is(#attach, #voice-record, .send) { width: 48px; height: 48px; color: var(--text); background: none; }
 .is-compact :is(#attach, #voice-record) svg { width: 24px; height: 24px; }
 .is-compact .send svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; stroke-width: 2.6; color: var(--on-contrast); background: var(--contrast); }

@@ -629,6 +629,33 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testAFileQueuedDuringASendLeavesItsTextAloneAndWaits() async throws {
+        let service = DelayedSendService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        model.accessPassword = "4444"
+        await model.connect()
+        let urls = try queueFixtures(["a.txt", "late.txt"])
+        defer { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
+        model.selectFile(urls[0])
+        model.draft = "the words"
+        let send = Task { await model.send() }
+        await waitUntil { service.isSendingFile }
+        XCTAssertTrue(model.uploadingFile)
+        model.selectFile(urls[1])
+        service.completeFile()
+        await waitUntil { service.isSendingText }
+
+        XCTAssertFalse(model.uploadingFile, "Only the text is left to send")
+        model.cancelUpload()
+        service.completeText()
+        await send.value
+
+        XCTAssertEqual(model.draft, "")
+        XCTAssertNil(model.sendError)
+        XCTAssertEqual(model.files.map(\.name), ["late.txt"])
+        model.setActive(false)
+    }
+
     func testSlowFileSendDoesNotClearSameFileReselectedAfterRemoval() async throws {
         let service = DelayedSendService()
         let model = makeModel(client: service, credentials: MemoryCredentials())

@@ -515,7 +515,7 @@ final class AppModel {
             } else {
                 // A lost connection leaves unknown whether the server stored the file.
                 let uncertain = error is URLError || error as? FerryClient.ClientError == .invalidResponse
-                if !sending.isEmpty, let remaining = files.first {
+                if let remaining = files.first(where: { sending.contains($0.id) }) {
                     sendError = "Could not confirm \(remaining.name): \(error.localizedDescription)" +
                         (uncertain ? " Check the timeline before retrying." : "")
                 } else if !sending.isEmpty {
@@ -531,6 +531,8 @@ final class AppModel {
 
     /// A file Send is under way, its closing text included. The composer keeps what it is sending until then.
     var sendingFiles: Bool { upload != nil }
+    /// The file in flight is not confirmed yet. False once only the text is left, even if another file was queued meanwhile.
+    var uploadingFile: Bool { files.contains { $0.id == upload?.file } }
 
     /// Stops the file in flight now. Confirmed files stay sent; the rest, the interrupted one included, and the text
     /// stay for another Send. The send reports it once it has unwound.
@@ -538,7 +540,7 @@ final class AppModel {
         if timeline.protected, agent.pending?.id == "" {
             interruptAgent(); refreshAgentIfDue(force: true); return
         }
-        guard isSending, upload != nil, !files.isEmpty, !cancellingUpload else { return }
+        guard isSending, uploadingFile, !cancellingUpload else { return }
         cancellingUpload = true
         sendTask?.cancel()
     }
@@ -1747,8 +1749,10 @@ final class AppModel {
             pollTask = nil
             // Ferry does not transfer in the background. The upload in flight may still
             // have arrived, so it stays queued with the rest.
-            if isSending && !files.isEmpty {
+            if uploadingFile {
                 sendError = "Send interrupted. Check the timeline before retrying the remaining files."
+            } else if sendingFiles && !timeline.protected {
+                sendError = "The files were sent. Check the timeline before sending your text again."
             }
             sendTask?.cancel()
             prepareTask?.cancel()

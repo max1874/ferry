@@ -81,7 +81,7 @@ struct QueuedFileTile: View {
                     .overlay { Circle().trim(from: 0, to: upload.fileFraction).stroke(.white, style: .init(lineWidth: 3.5, lineCap: .round)).rotationEffect(.degrees(-90)) }
                     .frame(width: 36, height: 36)
                     .animation(.linear(duration: 0.2), value: upload.fileFraction)
-                    .accessibilityElement().accessibilityLabel(upload.label).accessibilityValue("\(upload.percent)%")
+                    .accessibilityElement().accessibilityLabel(upload.label).accessibilityValue("\(upload.filePercent)%")
             }
         }
         .allowsHitTesting(false)

@@ -48,6 +48,9 @@ private class Lease(private var payload: ContentInfoCompat?) : Closeable {
 /** A real editor: its context menu, accessibility/IME paste action and hardware Paste shortcut
  * share one explicit command. Normal edits/IME commits never get classified as paste by size. */
 private class PasteEditor(context: Context, val model: FerryViewModel) : EditText(context) {
+    /** Queued files stand above the text. */
+    var hasFiles = false
+        set(value) { if (field != value) { field = value; placeHint() } }
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         maxLines = 5; minLines = 1; isSaveEnabled = false
@@ -62,9 +65,9 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
             if (receive(payload.clip, payload.source, payload)) null else payload
         }
     }
-    /** The hint rests in the middle of the field and stands beside the caret while editing. */
+    /** The hint rests in the middle of an empty field, and stands where the text starts while editing or under queued files. */
     private fun placeHint() {
-        gravity = Gravity.CENTER_VERTICAL or if (length() == 0 && !hasFocus()) Gravity.CENTER_HORIZONTAL else Gravity.START
+        gravity = Gravity.CENTER_VERTICAL or if (length() == 0 && !hasFocus() && !hasFiles) Gravity.CENTER_HORIZONTAL else Gravity.START
     }
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
@@ -124,6 +127,7 @@ internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: 
         it.isEnabled = !state.locked && state.upload == null
         it.hint = if (state.reply != null) "Write your reply" else if (state.timelineProtected) { if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption" else "Message the AI connector" } else "Message"
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())
+        it.hasFiles = state.files.isNotEmpty()
         // Native editing updates the model synchronously. Only programmatic draft resets write back.
         val current = model.state.value.draft
         if (it.text.toString() != current) { it.setText(current); it.setSelection(it.length()) }

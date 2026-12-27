@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** The files waiting for Send, in upload order, inside the field above the text. */
@@ -175,8 +176,11 @@ private class Poster(val image: Bitmap?, val length: String? = null)
 // Never runInterruptible: interrupting a FileChannel read closes the queued file itself.
 private suspend fun poster(context: Context, file: SelectedContent): Poster? = withContext(Dispatchers.IO) {
     try {
-        fun open(): InputStream = file.droppedFile?.peek() ?: file.bytes?.inputStream()
-            ?: requireNotNull(context.contentResolver.openInputStream(Uri.parse(file.uri)))
+        fun open(): InputStream {
+            ensureActive() // Removed meanwhile: no further pass over its bytes.
+            return file.droppedFile?.peek() ?: file.bytes?.inputStream()
+                ?: requireNotNull(context.contentResolver.openInputStream(Uri.parse(file.uri)))
+        }
         if (file.mediaType.startsWith("image/")) decodeQueuedPicture(::open)?.let { Poster(it) }
         else if (file.mediaType.startsWith("video/") || file.droppedFile?.voicePreview != null) {
             val media = MediaMetadataRetriever()

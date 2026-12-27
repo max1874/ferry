@@ -195,6 +195,17 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun aPastedImageJoinsAQueueThatAlreadyHoldsAFile() = runTest {
+        val content = object : ContentStore by MemoryContentStore() {
+            override suspend fun snapshot(uri: String, cacheDir: java.io.File, limit: Long) = SelectedContent(uri, "pasted.png", "image/png", 4)
+        }
+        val model = connectedComposer(content)
+        model.pick("a"); runCurrent()
+        model.pasteContent("content://clip", "image/png"); runCurrent()
+        assertEquals(listOf("file", "pasted.png"), model.state.value.files.map { it.file.name })
+        model.disconnect()
+    }
+
     @Test fun aStoppedOrRefusedSendHoldsTheTextBack() = runTest {
         val inFlight = CompletableDeferred<Unit>()
         val service = FakeService().apply { sendFileResult = { inFlight.await(); textMessage(1) } }

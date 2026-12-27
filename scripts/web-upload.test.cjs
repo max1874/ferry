@@ -27,6 +27,7 @@ test('a file send shows its progress and can be cancelled; the rest stays queued
   await page.locator('#text').fill('Words for all three');
   await page.locator('#send').click();
   await label.filter({hasText: 'Sending 2 of 3: second.bin'}).waitFor();
+  assert.equal(await page.evaluate(() => tilePreviews.size), 2, 'A confirmed file keeps no preview');
   // The first file is confirmed and gone; the ring lies on the one in flight and no other.
   const ring = page.locator('#attachment-queue .file-progress').filter({visible: true});
   assert.equal(await ring.count(), 1); assert.deepEqual(await queued(page), ['second.bin', 'third.bin']);

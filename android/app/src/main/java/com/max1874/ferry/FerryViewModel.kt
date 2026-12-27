@@ -481,12 +481,11 @@ class FerryViewModel(
     }
 
     /**
-     * Snapshot a pasted image to private disk while its read grant is valid. The existing
-     * empty-queue admission stays unchanged. Missing provider MIME falls back to the clip's
-     * declared image type; the server decides photo/file presentation from the actual size.
+     * Snapshot a pasted image to private disk while its read grant is valid; it joins the
+     * queue. Missing provider MIME falls back to the clip's declared image type; the server decides photo/file presentation from the actual size.
      */
     fun pasteContent(uri: String, declaredType: String? = null, lease: Closeable? = null) {
-        if (mutableState.value.files.isNotEmpty() || !canPrepare(1)) { lease?.close(); return }
+        if (!canPrepare(1)) { lease?.close(); return }
         val limit = state.value.maxFileBytes
         prepare(listOf(uri)) {
             val file = lease.use { _ -> contentStore.snapshot(it, pasteCacheDir, limit) }

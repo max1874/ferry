@@ -761,6 +761,7 @@ struct TimelineView: View {
                     attachMenu
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: !model.sendingFiles && !captureBusy && model.recallSelection == nil,
+                                 hasFiles: !model.files.isEmpty,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
                                  onPasteImageProvider: { model.pasteImageProvider($0) })
                     // The actions take the same room, so swapping them never rewraps the text.
@@ -822,7 +823,7 @@ struct TimelineView: View {
     private var stopButton: some View {
         Button("Stop sending", systemImage: "stop.fill") { model.cancelUpload() }
             .labelStyle(.iconOnly).buttonStyle(ComposerActionStyle(filled: true))
-            .disabled(model.files.isEmpty) // Only the text is left, and it is on its way.
+            .disabled(!model.uploadingFile) // Only the text is left, and it is on its way.
             .accessibilityValue(model.upload?.label ?? "")
             .accessibilityIdentifier("stop-sending")
     }

@@ -939,7 +939,7 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
             }
             MessageInput(state, model, Modifier.weight(1f).heightIn(min = 48.dp), onFocus = { editorFocused = it })
             // The actions take the same room, so swapping them never rewraps the text.
-            if (state.upload != null) StopButton(state.files.isNotEmpty() && !state.stoppingUploads, model::cancelUploads)
+            if (state.upload != null) StopButton(state.files.isNotEmpty(), model::cancelUploads)
             else if (offersSend) SendButton(state, model::send) else VoiceButton(canCapture, model::requestVoice)
         } } }
     }
