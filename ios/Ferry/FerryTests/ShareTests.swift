@@ -173,6 +173,39 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         }
     }
 
+    func testPhotoKeepsItsOriginalFormatAndFileName() async throws {
+        let jpeg = try TransferFile(name: "IMG_0111.jpeg"), heic = try TransferFile(name: "IMG_0111.HEIC")
+        try Data([1]).write(to: jpeg.url); try Data([1, 2]).write(to: heic.url)
+        let photo = NSItemProvider()
+        for (type, source) in [(UTType.jpeg, jpeg), (.heic, heic)] {
+            photo.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { completion in
+                completion(source.url, false, nil)
+                return nil
+            }
+        }
+        guard case .files(let files) = try await ShareRequest.load([photo], limit: 32) else { return XCTFail("A photo is a file") }
+        XCTAssertEqual(files.map(\.name), ["IMG_0111.HEIC"])
+        XCTAssertEqual(files.map(\.size), [2])
+        XCTAssertEqual(files.map(\.mediaType), ["image/heic"])
+    }
+
+    func testATitleEndingInADotNumberStillGetsTheFileExtension() throws {
+        let source = try TransferFile(name: "download.pdf")
+        try Data([1]).write(to: source.url)
+        XCTAssertEqual(try DroppedFile(copying: source.url, name: "Statement 2026.12").url.lastPathComponent, "Statement 2026.12.pdf")
+        XCTAssertEqual(try DroppedFile(copying: source.url, name: "scan.png").url.lastPathComponent, "scan.png")
+    }
+
+    func testALinkRepeatedInItsTextIsSentOnce() async throws {
+        let link = try XCTUnwrap(URL(string: "https://example.test/receipt"))
+        let url = NSItemProvider(object: link as NSURL), repeated = "Paid https://example.test/receipt"
+        guard case .text(let once) = try await ShareRequest.load([NSItemProvider(object: repeated as NSString), url], limit: 128),
+              case .text(let joined) = try await ShareRequest.load([NSItemProvider(object: "Paid" as NSString), url], limit: 128)
+        else { return XCTFail("Text and its link are one message") }
+        XCTAssertEqual(once, repeated)
+        XCTAssertEqual(joined, "Paid\nhttps://example.test/receipt")
+    }
+
     func testFileOnlyPDFSurvivesRemovalOfTheOriginal() async throws {
         let original = try TransferFile(name: "Receipt.pdf")
         let bytes = Data("%PDF-1.7\noriginal".utf8)

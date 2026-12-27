@@ -22,8 +22,7 @@ nonisolated final class DroppedFile: Equatable, Sendable {
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else { throw DropIssue("Drop files, not folders.") }
         guard (0...limit).contains(Int64(size)) else { throw TransferIO.overLimit(source.lastPathComponent, limit: limit) }
-        var leaf = name.flatMap { $0.isEmpty ? nil : $0 } ?? source.lastPathComponent
-        if (leaf as NSString).pathExtension.isEmpty, !source.pathExtension.isEmpty { leaf += "." + source.pathExtension }
+        let leaf = Self.named(name.flatMap { $0.isEmpty ? nil : $0 } ?? source.lastPathComponent, ending: source.pathExtension)
         let copy = try TransferFile(name: leaf), output = try copy.create()
         defer { try? output.close() }
         let input = try TransferIO.regularFile(source); defer { try? input.close() }
@@ -33,6 +32,13 @@ nonisolated final class DroppedFile: Equatable, Sendable {
         owner = copy
     }
 
+    /// A title may end in something like "2026.12", which only looks like an extension.
+    static func named(_ leaf: String, ending: String) -> String {
+        func known(_ ending: String) -> Bool { UTType(filenameExtension: ending)?.isDynamic == false }
+        let current = (leaf as NSString).pathExtension
+        let missing = current.isEmpty ? !ending.isEmpty : !known(current) && known(ending)
+        return missing ? leaf + "." + ending : leaf
+    }
 }
 
 /// What a dropped item offers that Ferry can queue: a file, never text or a link on its own.
@@ -48,10 +54,12 @@ enum DropIntake {
         }
     }
 
-    /// Copies one dropped item into the queue's private storage.
-    static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil) async throws -> SelectedFile {
-        let imageExtension = preferredType.flatMap { $0.conforms(to: .image) ? $0.preferredFilenameExtension : nil }
-        let name = provider.suggestedName ?? imageExtension.map { "image." + $0 }
+    /// Copies one dropped item into the queue's private storage. A pasted image has no
+    /// meaningful file name; `keepsFileName` is for sources whose files do.
+    static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil,
+                     keepsFileName: Bool = false) async throws -> SelectedFile {
+        let pasted = keepsFileName ? nil : preferredType.flatMap { $0.preferredFilenameExtension }.map { "image." + $0 }
+        let name = provider.suggestedName ?? pasted
         let job = ProviderLoad<SelectedFile>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import UniformTypeIdentifiers
 
 /// All-or-nothing intake. A URL supplied as a file is never sent as a text message.
@@ -15,7 +15,8 @@ enum ShareRequest {
             let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
             let fileURL = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
             if let type = DropIntake.fileType(of: provider) {
-                files.append(try await document(provider, type: type, limit: limit))
+                files.append(try await type.conforms(to: .image) ? photo(provider, types: types, limit: limit)
+                    : document(provider, type: type, limit: limit))
             } else if fileURL {
                 files.append(try await DropIntake.load(provider, limit: limit))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -30,13 +31,41 @@ enum ShareRequest {
         }
         // Ignore captions without loading them when the source also offers attachments.
         if !files.isEmpty { return .files(files) }
-        var parts: [String] = []
+        var parts: [(text: String, link: Bool)] = []
         for message in messages {
             try Task.checkCancellation()
             let text = try await readText(message.provider, link: message.link)
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(text) }
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append((text, message.link)) }
         }
-        return try await textMessage(parts.joined(separator: "\n"), limit: limit)
+        // Many apps repeat the link at the end of the text they share beside it.
+        let texts = parts.filter { !$0.link }
+        let kept = parts.filter { part in !part.link || !texts.contains { $0.text.contains(part.text) } }
+        return try await textMessage(kept.map(\.text).joined(separator: "\n"), limit: limit)
+    }
+
+    private static func photo(_ provider: NSItemProvider, types: [UTType], limit: Int64) async throws -> SelectedFile {
+        // Photos lists a converted JPEG ahead of the HEIC original.
+        if let type = types.first(where: { $0.conforms(to: .heic) || $0.conforms(to: .heif) })
+            ?? types.first(where: { $0.conforms(to: .image) && $0.preferredMIMEType != nil }) {
+            return try await document(provider, type: type, limit: limit)
+        }
+        // An image held in memory names no format, and its file representation is an object archive.
+        let job = ProviderLoad<SelectedFile>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard job.install(continuation) else { return }
+                provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { @Sendable item, error in
+                    job.complete(Result {
+                        try job.check()
+                        if let error { throw error }
+                        if let url = item as? URL { return try DropIntake.queued(DroppedFile(copying: url, name: nil, limit: limit, check: job.check)) }
+                        guard let data = (item as? UIImage)?.pngData() else { throw TransferIssue("This image could not be read.") }
+                        guard Int64(data.count) <= limit else { throw TransferIO.overLimit("image.png", limit: limit) }
+                        return SelectedFile(pasted: data, name: "image.png", mediaType: "image/png")
+                    })
+                }
+            }
+        } onCancel: { job.cancel() }
     }
 
     private static func document(_ provider: NSItemProvider, type: UTType, limit: Int64) async throws -> SelectedFile {
@@ -52,7 +81,7 @@ enum ShareRequest {
         }
         try Task.checkCancellation()
         do {
-            return try await DropIntake.load(provider, limit: limit, preferredType: type)
+            return try await DropIntake.load(provider, limit: limit, preferredType: type, keepsFileName: true)
         } catch let error as NSError where error.domain == NSItemProvider.errorDomain &&
             error.code == NSItemProvider.ErrorCode.itemUnavailableError.rawValue {
             try Task.checkCancellation()
@@ -115,7 +144,7 @@ enum ShareRequest {
     nonisolated private static func snapshotPDF(_ data: Data, name: String?, limit: Int64, check: () throws -> Void) throws -> SelectedFile {
         var leaf = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if leaf.isEmpty { leaf = "Document" }
-        if (leaf as NSString).pathExtension.isEmpty { leaf += ".pdf" }
+        leaf = DroppedFile.named(leaf, ending: "pdf")
         let size = Int64(data.count)
         guard size <= limit else { throw TransferIO.overLimit(leaf, limit: limit) }
         try check()

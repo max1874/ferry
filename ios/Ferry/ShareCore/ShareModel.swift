@@ -70,12 +70,12 @@ import Observation
         guard !busy, let client, let selected = timelines.first(where: { $0.id == selection }),
               destination == nil || destination == selected, queue?.finished == false else { return }
         error = nil
-        destination = selected
         work = Task {
             defer { work = nil; progress = nil }
             var pendingReceipt = false
             do {
                 let target = try await client.destination(selected)
+                destination = selected
                 if let text = queue?.text {
                     pendingReceipt = true
                     let receipt = try await client.send(text, to: target)
@@ -98,8 +98,16 @@ import Observation
                 if let queue, queue.downgraded == 0, !queue.expiryIgnored { finish(true) }
             } catch {
                 self.error = (Task.isCancelled ? "Send interrupted." : error.localizedDescription)
-                    + (pendingReceipt ? " Check the timeline before retrying. This item may have arrived." : "")
+                    + (pendingReceipt && !Self.refused(error) ? " Check the timeline before retrying. This item may have arrived." : "")
             }
+        }
+    }
+
+    /// The server, or a check before the upload began, answered no: nothing was stored.
+    private static func refused(_ error: Error) -> Bool {
+        switch error {
+        case is FerryAPIError, is TransferIssue, FerryClientError.unauthorized, FerryClientError.rejected: true
+        default: false
         }
     }
 
