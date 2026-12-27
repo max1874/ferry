@@ -219,7 +219,9 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         let upright = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 4), format: format).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 4)) }
         let sideways = UIImage(cgImage: try XCTUnwrap(upright.cgImage), scale: 1, orientation: .right)
         for (image, name, type) in [(upright, "image.png", "image/png"), (sideways, "image.jpg", "image/jpeg")] {
-            guard case .files(let files) = try await ShareRequest.load([NSItemProvider(object: image)], limit: 1 << 20), let file = files.first,
+            // What the share sheet hands over; NSItemProvider(object:) would offer encoded files instead.
+            let provider = NSItemProvider(item: image, typeIdentifier: UTType.image.identifier)
+            guard case .files(let files) = try await ShareRequest.load([provider], limit: 1 << 20), let file = files.first,
                   case .pasted(let data) = file.contents else { return XCTFail("An image is a file") }
             XCTAssertEqual(file.name, name)
             XCTAssertEqual(file.mediaType, type)
