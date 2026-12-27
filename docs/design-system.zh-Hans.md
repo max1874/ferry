@@ -174,7 +174,7 @@ Android 的队列填充和错误容器由调色板派生，不另设独立常量
 | 输入区和发送队列 | [composer-layout.js](../internal/webui/assets/composer-layout.js) 与共享 CSS 角色 | [FerryApp.kt](../android/app/src/main/java/com/max1874/ferry/FerryApp.kt)、稳定的原生编辑器 | [TimelineView.swift](../ios/Ferry/Ferry/TimelineView.swift)、[MessageInput.swift](../ios/Ferry/Ferry/MessageInput.swift) |
 | 标签和状态标识 | [tags.js](../internal/webui/assets/tags.js) 与语义标签 CSS | [Tags.kt](../android/app/src/main/java/com/max1874/ferry/Tags.kt) | [TagsView.swift](../ios/Ferry/Ferry/TagsView.swift) |
 
-应用自有文字通过既有平台文字样式区分正文、标题和元数据。保留字体缩放、换行及消息字号偏好。不要固定高度而截断翻译或大号文字，不要把触摸目标缩到图标绘制范围，也不要仅为跨平台像素一致而把原生选择器换成自定义列表。
+应用自有文字通过既有平台文字样式区分正文、标题和元数据。保留字体缩放、换行及消息字号偏好。iOS 上文字随系统字号放大，最大到辅助功能字号的第二档，约为默认的两倍（`ferryTextLimit`）；系统设得更大时仍按这一档显示。不要固定高度而截断翻译或大号文字，不要把触摸目标缩到图标绘制范围，也不要仅为跨平台像素一致而把原生选择器换成自定义列表。
 
 在 iPhone、Android 和较窄的 Web 输入区，这一行就是一个输入框：**+**、文字，然后是麦克风或 Send。打开键盘时控件不换位置；提示文字平时居中，编辑时移到光标旁。设了到期时间后，紧跟 **+** 用次要文字颜色显示短时长。Send 是对比色的圆形。点击背景和结束编辑会真正移除焦点，不改变草稿。Web 宽布局保留原有控件、占位文字和可见 Send。
 

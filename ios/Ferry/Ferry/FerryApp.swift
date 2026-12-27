@@ -19,6 +19,7 @@ struct FerryApp: App {
         let refreshing = model // The background task closure is Sendable: it captures the model, not the app.
         WindowGroup {
             RootView(model: model)
+                .ferryTextLimit()
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     model.setActive(phase == .active)
                     if phase == .background { model.didBackground() }

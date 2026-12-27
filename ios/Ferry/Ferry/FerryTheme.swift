@@ -55,6 +55,11 @@ extension View {
         background(FerryTheme.canvas.ignoresSafeArea())
     }
 
+    /// Text grows to about twice its default size, as on Android. Past that a phone row holds a word or two.
+    func ferryTextLimit() -> some View {
+        background(TextLimit())
+    }
+
     /// Apply inside a Form/List, so the native rows and section structure remain in charge of layout.
     func ferryRows() -> some View {
         listRowBackground(FerryTheme.panel).listRowSeparatorTint(FerryTheme.divider)
@@ -86,6 +91,33 @@ private nonisolated struct FormMargins: Equatable {
         let fold = view.foldInsets.leading, spare = (view.size.width - 760) / 2
         if fold > 0 { leading = fold } else if spare > 20 { leading = spare; trailing = spare }
     }
+}
+
+/// Set on the window: system menus are drawn there and ignore a view's `dynamicTypeSize`.
+private struct TextLimit: UIViewRepresentable {
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            NotificationCenter.default.addObserver(self, selector: #selector(apply), name: UIContentSizeCategory.didChangeNotification, object: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        @objc private func apply() {
+            guard let window else { return }
+            // The screen still reports the size chosen in iOS Settings.
+            let system = window.screen.traitCollection.preferredContentSizeCategory, limit = UIContentSizeCategory.accessibilityLarge
+            window.traitOverrides.preferredContentSizeCategory = system > limit ? limit : system
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) {}
 }
 
 /// Native Forms retain their section headers, row sizing, pickers and accessibility behavior.

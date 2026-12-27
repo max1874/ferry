@@ -16,7 +16,7 @@ final class ShareViewController: UIViewController {
         }
         let model = ShareModel(providers: providers) { [weak self] sent in self?.finish(sent) }
         self.model = model
-        let host = UIHostingController(rootView: ShareView(model: model))
+        let host = UIHostingController(rootView: ShareView(model: model).ferryTextLimit())
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
