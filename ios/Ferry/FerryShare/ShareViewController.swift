@@ -63,6 +63,12 @@ private struct ShareView: View {
     @Bindable var model: ShareModel
     @State private var password = ""
 
+    private func unlock() {
+        guard !password.isEmpty else { return }
+        model.prepare(password: password)
+        password = ""
+    }
+
     var body: some View {
         NavigationStack {
             FerryForm {
@@ -71,11 +77,8 @@ private struct ShareView: View {
                 }
                 if model.needsPassword {
                     Section("Unlock FerryDrop") {
-                        SecureField("Local password", text: $password)
-                        Button("Unlock") {
-                            model.prepare(password: password)
-                            password = ""
-                        }.disabled(password.isEmpty || model.busy)
+                        SecureField("Local password", text: $password).onSubmit(unlock)
+                        Button("Unlock", action: unlock).disabled(password.isEmpty || model.busy)
                     }
                 } else if let queue = model.queue {
                     Section {

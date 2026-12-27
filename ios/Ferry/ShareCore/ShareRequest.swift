@@ -46,11 +46,11 @@ enum ShareRequest {
     private static func photo(_ provider: NSItemProvider, types: [UTType], limit: Int64) async throws -> SelectedFile {
         // Photos lists a converted JPEG ahead of the HEIC original.
         if let type = types.first(where: { $0.conforms(to: .heic) || $0.conforms(to: .heif) })
-            ?? types.first(where: { $0.conforms(to: .image) && $0.preferredMIMEType != nil }) {
+            ?? types.first(where: { $0.conforms(to: .image) && $0.preferredFilenameExtension != nil }) {
             return try await document(provider, type: type, limit: limit)
         }
         // An image held in memory names no format, and its file representation is an object archive.
-        let job = ProviderLoad<SelectedFile>()
+        let job = ProviderLoad<SelectedFile>(), suggested = provider.suggestedName
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
@@ -58,7 +58,11 @@ enum ShareRequest {
                     job.complete(Result {
                         try job.check()
                         if let error { throw error }
-                        if let url = item as? URL { return try DropIntake.queued(DroppedFile(copying: url, name: nil, limit: limit, check: job.check)) }
+                        if let url = item as? URL {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            return try DropIntake.queued(DroppedFile(copying: url, name: suggested, limit: limit, check: job.check))
+                        }
                         // A camera photo is stored sideways. Only JPEG says so in a way every client reads.
                         let image = item as? UIImage, upright = image?.imageOrientation == .up
                         let name = upright ? "image.png" : "image.jpg"

@@ -205,6 +205,14 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         XCTAssertEqual(files.map(\.mediaType), ["image/heic"])
     }
 
+    func testARawPhotoIsSentAsItsOwnFile() async throws {
+        let type = try XCTUnwrap(UTType("com.adobe.raw-image"))
+        guard case .files(let files) = try await ShareRequest.load([provider("IMG_0112.dng", type, bytes: [1, 2, 3])], limit: 32)
+        else { return XCTFail("A photo is a file") }
+        XCTAssertEqual(files.map(\.name), ["IMG_0112.dng"])
+        XCTAssertEqual(files.map(\.size), [3])
+    }
+
     func testAnInMemoryImageArrivesAsAnImageAndKeepsItsOrientation() async throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

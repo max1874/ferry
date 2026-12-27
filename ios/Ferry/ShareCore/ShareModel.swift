@@ -103,10 +103,10 @@ import Observation
         }
     }
 
-    /// A check before the upload, or a 4xx answer, said no. A 5xx can follow a stored message.
+    /// A check before the upload, or the server, said no. A 5xx can follow a stored message.
     private static func refused(_ error: Error) -> Bool {
         switch error {
-        case let error as FerryAPIError: (400..<500).contains(error.status) && error.status != 408
+        case let error as FerryAPIError: error.isDefiniteRefusal
         case is TransferIssue, FerryClientError.unauthorized: true
         default: false
         }

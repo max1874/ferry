@@ -2785,10 +2785,8 @@ final class AppModel {
         (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
-    /// A Ferry-coded 4xx other than 408 proves the server refused the request. Nothing else does.
     private static func definiteRefusal(_ error: Error) -> FerryAPIError? {
-        guard let api = error as? FerryAPIError, !api.code.isEmpty, (400..<500).contains(api.status), api.status != 408 else { return nil }
-        return api
+        (error as? FerryAPIError).flatMap { $0.isDefiniteRefusal ? $0 : nil }
     }
 
     /// Read the binding while the managed timeline is open: at most every 5 s from the poll, or on request.

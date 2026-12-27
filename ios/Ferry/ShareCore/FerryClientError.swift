@@ -21,6 +21,8 @@ nonisolated struct FerryAPIError: LocalizedError, Sendable {
     let code: String
     let message: String
     var errorDescription: String? { message }
+    /// A Ferry-coded 4xx other than 408 proves the server refused the request. Nothing else does.
+    var isDefiniteRefusal: Bool { !code.isEmpty && (400..<500).contains(status) && status != 408 }
 }
 
 nonisolated struct APIErrorEnvelope: Decodable, Sendable {
