@@ -28,7 +28,7 @@ On iOS the app and its share extension share a protected cache containing the se
 
 ## Voice and camera capture
 
-Microphone or camera permission is requested only after you start a capture. A completed take stays in the local outgoing queue until you press Send. Discarding it does not upload it. Capture runs in the foreground and pending results are bound to the current capture and session. Ferry does not automatically add captures to the photo library. Camera files may contain metadata.
+Microphone or camera permission is requested only after you start a capture. A completed take stays in the local outgoing queue until you press Send. Discarding it does not upload it. Capture runs in the foreground and pending results are bound to the current capture and session. Ferry does not automatically add captures to the photo library. It adds a photo only when you tap Save to Photos; on iPhone it asks for permission to add photos and cannot read your library. Camera files may contain metadata.
 
 On the Web, an unsupported or insecure recording environment uses the system audio picker instead; the photo/video picker may also offer capture. The operating system controls what those pickers provide. Ferry's server does not transcribe recordings, and uploads remain subject to the ordinary file-size limit.
 

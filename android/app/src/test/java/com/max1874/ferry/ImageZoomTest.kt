@@ -24,4 +24,12 @@ class ImageZoomTest {
         assertEquals(ImageZoomFrame(3f, 200f, 0f), ImageZoomGeometry(800, 600, 200, 600).clamped(panned))
         assertEquals(ImageZoomFrame(), ImageZoomGeometry(800, 600, 0, 0).clamped(panned))
     }
+
+    @Test fun aSwipeStepsOrClosesOnlyAlongItsMainDirection() {
+        assertEquals(ViewerSwipe.Step(1), viewerSwipe(-90f, 20f))
+        assertEquals(ViewerSwipe.Step(-1), viewerSwipe(90f, -20f))
+        assertEquals(ViewerSwipe.Close, viewerSwipe(40f, 120f))
+        assertEquals(null, viewerSwipe(0f, -200f))
+        assertEquals(null, viewerSwipe(60f, 80f))
+    }
 }

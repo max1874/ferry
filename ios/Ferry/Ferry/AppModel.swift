@@ -143,6 +143,7 @@ final class AppModel {
     let camera: CameraCapture
     let groups = GroupActions()
     let imageCopy = ImageCopy()
+    let photoSave = PhotoSave()
     let tags = TagStore()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -1771,7 +1772,7 @@ final class AppModel {
         earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel()
         voice.cancel(); camera.cancel(); playback.stop()
         previewMemory = LinkPreviewMemory()
-        groups.reset(); imageCopy.reset()
+        groups.reset(); imageCopy.reset(); photoSave.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
         sendTask?.cancel(); prepareTask?.cancel()
@@ -2179,7 +2180,7 @@ final class AppModel {
         exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
         voice.cancel(); camera.cancel(); playback.stop()
         previewMemory = LinkPreviewMemory()
-        groups.reset(); imageCopy.reset()
+        groups.reset(); imageCopy.reset(); photoSave.reset()
         cancelServerChange()
         pollTask?.cancel()
         pollTask = nil

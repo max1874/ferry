@@ -136,16 +136,17 @@ internal fun FerryDialogSurface(modifier: Modifier = Modifier, content: @Composa
 @Composable
 internal fun FerryPageDialog(onDismiss: () -> Unit, secure: Boolean, content: @Composable () -> Unit) =
     FullScreenDialog(onDismiss, if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff,
-        MaterialTheme.colorScheme.background, content)
+        MaterialTheme.colorScheme.background, Modifier.safeDrawingPadding(), content)
 
-/** Images on their black canvas, with the dark palette for its controls in either appearance. */
+/** Images on their black canvas, with the dark palette for its controls in either appearance. The photo fills the
+ * window; [content] keeps its controls clear of the system bars. */
 @Composable
 internal fun FerryViewerDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) =
-    FerryTheme(darkTheme = true) { FullScreenDialog(onDismiss, SecureFlagPolicy.Inherit, Color.Black, content) }
+    FerryTheme(darkTheme = true) { FullScreenDialog(onDismiss, SecureFlagPolicy.Inherit, Color.Black, Modifier, content) }
 
 /** [color] fills the window behind the system bars; having its own window, the dialog picks its own bar icons. */
 @Composable
-private fun FullScreenDialog(onDismiss: () -> Unit, secure: SecureFlagPolicy, color: Color, content: @Composable () -> Unit) {
+private fun FullScreenDialog(onDismiss: () -> Unit, secure: SecureFlagPolicy, color: Color, inside: Modifier, content: @Composable () -> Unit) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = secure)) {
         val view = LocalView.current
         val light = color.luminance() > .5f
@@ -158,7 +159,7 @@ private fun FullScreenDialog(onDismiss: () -> Unit, secure: SecureFlagPolicy, co
             }
         }
         Surface(Modifier.fillMaxSize(), color = color, contentColor = MaterialTheme.colorScheme.onBackground) {
-            Box(Modifier.safeDrawingPadding()) { content() }
+            Box(inside) { content() }
         }
     }
 }

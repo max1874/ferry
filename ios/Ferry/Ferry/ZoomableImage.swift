@@ -42,6 +42,40 @@ nonisolated struct ImageZoomGeometry {
     }
 }
 
+/// What a one-finger drag over a fitted photo asks for when it ends.
+nonisolated enum ViewerSwipe: Equatable {
+    case step(Int), close
+
+    static func ended(_ drag: CGSize) -> Self? {
+        if drag.height > 96, drag.height > abs(drag.width) { return .close }
+        if abs(drag.width) > 72, abs(drag.width) > abs(drag.height) { return .step(drag.width < 0 ? 1 : -1) }
+        return nil
+    }
+
+    /// The photo follows the finger only where letting go leads somewhere.
+    static func following(_ drag: CGSize, steps: Bool) -> CGSize {
+        if abs(drag.width) > abs(drag.height) { return CGSize(width: steps ? drag.width : 0, height: 0) }
+        return CGSize(width: 0, height: max(0, drag.height))
+    }
+}
+
+/// The photo's own gestures while there is no photo to zoom: still loading, or not previewable.
+struct ViewerGestures: ViewModifier {
+    let step: (Int) -> Void
+    let close: () -> Void
+
+    func body(content: Content) -> some View {
+        content.contentShape(.rect).onTapGesture(perform: close)
+            .gesture(DragGesture(minimumDistance: 8).onEnded { value in
+                switch ViewerSwipe.ended(value.translation) {
+                case .step(let delta): step(delta)
+                case .close: close()
+                case nil: break
+                }
+            })
+    }
+}
+
 /// Local presentation only: the caller owns the admitted raster and its lifetime.
 struct ZoomableImage: View {
     let image: UIImage
@@ -50,18 +84,29 @@ struct ZoomableImage: View {
     var close: () -> Void
     @State private var frame = ImageZoomFrame()
     @GestureState private var gestureStart: ImageZoomFrame? = nil
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.28))) private var pull = CGSize.zero
 
     var body: some View {
         GeometryReader { proxy in
             let geometry = ImageZoomGeometry(image: image.size, viewport: proxy.size)
             Image(uiImage: image).resizable().scaledToFit()
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .scaleEffect(frame.zoom).offset(x: frame.x, y: frame.y)
+                .scaleEffect(frame.zoom).offset(x: frame.x + pull.width, y: frame.y + pull.height)
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped().contentShape(.rect)
-                .onTapGesture { if frame.zoom == 1 { close() } }
+                .onTapGesture(count: 2) { point in
+                    let anchor = CGPoint(x: point.x - proxy.size.width / 2, y: point.y - proxy.size.height / 2)
+                    withAnimation(.snappy(duration: 0.28)) {
+                        frame = frame.zoom > 1 ? ImageZoomFrame() : geometry.zoomed(frame, to: 2.5, anchor: anchor)
+                    }
+                }
+                .onTapGesture(perform: close)
                 .gesture(DragGesture(minimumDistance: 8).simultaneously(with: MagnifyGesture())
                     .updating($gestureStart) { _, start, _ in if start == nil { start = frame } }
+                    .updating($pull) { value, pull, _ in
+                        let fitted = value.second == nil && frame.zoom == 1 && (gestureStart?.zoom ?? 1) == 1
+                        pull = fitted ? ViewerSwipe.following(value.first?.translation ?? .zero, steps: step != nil) : .zero
+                    }
                     .onChanged { value in
                         guard let start = gestureStart else { return }
                         var next = start
@@ -74,30 +119,24 @@ struct ZoomableImage: View {
                         frame = next
                     }
                     .onEnded { value in
-                        // A pan while enlarged or any pinch must not navigate to a different original.
-                        guard frame.zoom == 1, value.second == nil, let drag = value.first,
-                              abs(drag.translation.width) > 72, abs(drag.translation.width) > abs(drag.translation.height) else { return }
-                        step?(drag.translation.width < 0 ? 1 : -1)
+                        // A pan while enlarged or any pinch must neither close nor move to a different original.
+                        guard frame.zoom == 1, value.second == nil, let drag = value.first else { return }
+                        switch ViewerSwipe.ended(drag.translation) {
+                        case .step(let delta): step?(delta)
+                        case .close: close()
+                        case nil: break
+                        }
                     })
                 .accessibilityLabel(Text(verbatim: name))
-                .accessibilityHint("Pinch to zoom. Drag to inspect the enlarged image.")
+                .accessibilityValue(Text(verbatim: "\(Int((frame.zoom * 100).rounded()))%"))
+                .accessibilityHint("Pinch or double-tap to zoom. Drag to inspect the enlarged image.")
+                .accessibilityZoomAction { action in
+                    frame = geometry.zoomed(frame, to: action.direction == .zoomIn ? frame.zoom * 1.5 : frame.zoom / 1.5)
+                }
                 .accessibilityAction(named: "Move image left") { frame = geometry.panned(frame, by: CGSize(width: -48, height: 0)) }
                 .accessibilityAction(named: "Move image right") { frame = geometry.panned(frame, by: CGSize(width: 48, height: 0)) }
                 .accessibilityAction(named: "Move image up") { frame = geometry.panned(frame, by: CGSize(width: 0, height: -48)) }
                 .accessibilityAction(named: "Move image down") { frame = geometry.panned(frame, by: CGSize(width: 0, height: 48)) }
-                .overlay(alignment: .bottom) {
-                    HStack(spacing: 8) {
-                        Button("Zoom out", systemImage: "minus") { frame = geometry.zoomed(frame, to: frame.zoom / 1.5) }
-                            .labelStyle(.iconOnly).disabled(frame.zoom <= 1)
-                        Button { frame = ImageZoomFrame() } label: {
-                            Text(verbatim: "\(Int((frame.zoom * 100).rounded()))%").monospacedDigit()
-                        }.accessibilityLabel("Reset image zoom")
-                        Button("Zoom in", systemImage: "plus") { frame = geometry.zoomed(frame, to: frame.zoom * 1.5) }
-                            .labelStyle(.iconOnly).disabled(frame.zoom >= 8)
-                    }
-                    .buttonStyle(.glass).controlSize(.large).padding(12)
-                    .frame(maxWidth: .infinity).clearOfFold(.leading)
-                }
                 .onChange(of: proxy.size) { old, new in
                     frame = ImageZoomGeometry(image: image.size, viewport: new).resized(frame, from: old)
                 }

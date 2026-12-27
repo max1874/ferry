@@ -23,6 +23,9 @@ enum FerryTheme {
     static let secondaryText = Color(uiColor: secondaryUIColor)
     static let errorText = color(0xB42318, 0xFFB4AB)
     static let warningText = color(0x805000, 0xFFD083)
+    /// Buttons over a photo, the same in either appearance: solid, so they hold over any image.
+    static let viewerControl = Color(red: 62 / 255, green: 63 / 255, blue: 68 / 255)
+    static let viewerControlPressed = Color(red: 87 / 255, green: 88 / 255, blue: 94 / 255)
 
     private static func color(_ light: UInt32, _ dark: UInt32,
                               increasedLight: UInt32? = nil, increasedDark: UInt32? = nil) -> Color {

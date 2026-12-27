@@ -93,6 +93,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Decided (Max, 2026-11-30)**: files sent together can show as one group, which stays separate original messages. Group Save, Favorite, Unfavorite and Delete act only on the members shown when the action opens ([Files sent together](features.md#files-sent-together)).
 
 - **Decided (Max, 2026-11-30)**: saving a file always saves its original bytes and name; an image preview, including a HEIC rendered as JPEG, is only a preview, and a started download is never reported as saved ([Save one file](features.md#save-one-file-and-preview-images)).
+- **Decided (Max, 2026-12-27)**: on iPhone and Android an image saves straight into the photo library, from its menu and from the viewer, with its original bytes and name. iPhone asks only to add photos, never to read them; Android 10 and later saves into Pictures/Ferry without the download question. Saving to Files or Downloads stays available. The full-screen viewer gives the photo the whole screen, with Copy, Save and More at the bottom right; it replaces the top bar, the side arrows and the zoom buttons there ([Image gallery](features.md#browse-the-image-gallery)). The Web viewer is unchanged.
 
 - **Decided (Max, 2026-11-30)**: opening an image browses the images already listed in the current view, in display order, loading only that image and nearby thumbnails ([Image gallery](features.md#browse-the-image-gallery)).
 

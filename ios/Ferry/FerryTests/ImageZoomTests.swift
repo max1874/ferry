@@ -21,4 +21,12 @@ final class ImageZoomTests: XCTestCase {
         let rotated = ImageZoomGeometry(image: CGSize(width: 800, height: 600), viewport: CGSize(width: 200, height: 600))
         XCTAssertEqual(rotated.clamped(panned), ImageZoomFrame(zoom: 3, x: 200, y: 0))
     }
+
+    func testASwipeStepsOrClosesOnlyAlongItsMainDirection() {
+        XCTAssertEqual(ViewerSwipe.ended(CGSize(width: -90, height: 20)), .step(1))
+        XCTAssertEqual(ViewerSwipe.ended(CGSize(width: 90, height: -20)), .step(-1))
+        XCTAssertEqual(ViewerSwipe.ended(CGSize(width: 40, height: 120)), .close)
+        XCTAssertNil(ViewerSwipe.ended(CGSize(width: 0, height: -200)))
+        XCTAssertNil(ViewerSwipe.ended(CGSize(width: 60, height: 80)))
+    }
 }

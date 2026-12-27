@@ -142,7 +142,10 @@ struct MessageRow: View {
             if prefs.tags, let issue = model.tags.failures[message.id] { Text(issue).font(.caption).foregroundStyle(FerryTheme.errorText) }
             if copied { Text("Copied").font(.caption) }
             // In a group the group shows it: a line under one tile would move the others.
-            if !inBatch { ImageCopyNote(note: model.imageCopy.note.flatMap { $0.key == message.id ? $0 : nil }) }
+            if !inBatch {
+                ImageCopyNote(note: model.imageCopy.note.flatMap { $0.key == message.id ? $0 : nil })
+                PhotoSaveNote(phase: model.photoSave.phases[message.id])
+            }
             if prefs.favorites && model.isFavorite(message.id) { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
         }
         .overlay(alignment: .topTrailing) {
@@ -273,7 +276,13 @@ struct MessageRow: View {
             }.accessibilityIdentifier("copy-image")
         }
         if let file = message.file {
-            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") {
+            if isImage {
+                let phase = model.photoSave.phases[message.id]
+                Button(phase == .saving ? "Cancel saving" : "Save to Photos", systemImage: "square.and.arrow.down") {
+                    if canAct { model.photoSave.toggle(message, model: model) }
+                }.accessibilityIdentifier("save-photo")
+            }
+            Button(saving.busy ? "Cancel download" : isImage ? "Save to Files" : "Save original file", systemImage: isImage ? "folder" : "square.and.arrow.down") {
                 if saving.busy || canAct {
                     saving.toggle(load: {
                         guard canAct else { return nil }

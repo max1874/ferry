@@ -34,12 +34,18 @@ import android.widget.Toast
 
 /** Where Android 10+ saves files: Downloads/Ferry. */
 internal val DOWNLOADS_SUBFOLDER = "${android.os.Environment.DIRECTORY_DOWNLOADS}/Ferry"
+
+/** Where Save to Photos puts an image on Android 10+, an album of its own in gallery apps: Pictures/Ferry. */
+internal val PHOTOS_SUBFOLDER = "${android.os.Environment.DIRECTORY_PICTURES}/Ferry"
+
 interface DownloadHost {
     /** Whether public Downloads can be written without a storage permission (Android 10+). */
     val available: Boolean
     /** A pending, not yet visible Downloads entry for [name]; throws when it cannot be created. */
     fun create(name: String): String
-    /** Makes a completely written entry visible to the Downloads app and other apps. */
+    /** The same for an image in the photo collection. */
+    fun createPhoto(name: String, mediaType: String): String
+    /** Makes a completely written entry visible to other apps. */
     fun publish(uri: String)
     /** Whether the system shows this app's notifications; otherwise the app reports completion itself. */
     fun notifies(): Boolean
@@ -56,6 +62,13 @@ interface DownloadHost {
     fun dismiss(key: String)
     /** A local lock change removes previously posted download previews. */
     fun privacyChanged() {}
+}
+
+/** For a save the user is watching: it is published the same way, without notifications. */
+internal class QuietDownloads(private val host: DownloadHost) : DownloadHost by host {
+    override fun notifies() = false
+    override fun progress(key: String, name: String, written: Long, total: Long?) {}
+    override fun failed(key: String, name: String, reason: String) {}
 }
 
 /** Progress updates only when the visible value changes: whole percents, or every MiB when the size is unknown. */
@@ -145,25 +158,34 @@ internal class AndroidDownloadHost(private val context: Context, private val loc
 
     override val available = Build.VERSION.SDK_INT >= 29
 
-    override fun create(name: String): String {
+    // No MIME_TYPE: MediaStore then derives it from the name. Given a type whose usual extension differs
+    // (text/plain for notes.md), it would append that extension and change the original filename.
+    override fun create(name: String) = createEntry(name, DOWNLOADS_SUBFOLDER, null) { MediaStore.Downloads.getContentUri(it) }
+
+    // The photo collection refuses a name it cannot derive an image type from; only such a name gets the type.
+    override fun createPhoto(name: String, mediaType: String): String {
+        val derived = downloadMimeType(name) { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        return createEntry(name, PHOTOS_SUBFOLDER, mediaType.takeUnless { derived?.startsWith("image/") == true }) { MediaStore.Images.Media.getContentUri(it) }
+    }
+
+    /** Ferry's files gather in their own [folder]. */
+    private fun createEntry(name: String, folder: String, mediaType: String?, collection: (String) -> Uri): String {
         // An early exit rather than check(): lint follows it, so the API 29 calls below are verified, not assumed.
         if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Downloads needs Android 10 or later.")
         val values = ContentValues().apply {
-            // No MIME_TYPE: MediaStore then derives it from the name. Given a type whose usual extension differs
-            // (text/plain for notes.md), it would append that extension and change the original filename.
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            // Ferry's files gather in their own folder inside Downloads.
-            put(MediaStore.Downloads.RELATIVE_PATH, DOWNLOADS_SUBFOLDER)
-            put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            if (mediaType != null) put(MediaStore.MediaColumns.MIME_TYPE, mediaType)
         }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-        return checkNotNull(uri) { "Downloads is unavailable." }.toString()
+        val uri = context.contentResolver.insert(collection(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+        return checkNotNull(uri) { "$folder is unavailable." }.toString()
     }
 
     override fun publish(uri: String) {
         check(Build.VERSION.SDK_INT >= 29)
-        val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-        check(context.contentResolver.update(Uri.parse(uri), values, null, null) == 1) { "The file could not be published to Downloads." }
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        check(context.contentResolver.update(Uri.parse(uri), values, null, null) == 1) { "The saved file could not be published." }
     }
 
     override fun notifies() = notificationsAllowed()

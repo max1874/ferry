@@ -17,6 +17,7 @@ internal val videoIconPaths = listOf("M3 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1
 internal val selectMessagesIconPaths = listOf("M8 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8", "m8 11 4 4 9-10")
 internal val selectTextIconPaths = listOf("M8 7h8", "M12 7v10", "M9 17h6", "M4 4h2", "M4 4v2", "M18 4h2v2", "M4 18v2h2", "M18 20h2v-2")
 internal val messageLinkIconPaths = listOf("M9 14l-4-4 4-4", "M5 10h11a4 4 0 1 1 0 8h-1")
+internal val moreIconPaths = listOf("M5 12h.01", "M12 12h.01", "M19 12h.01")
 internal val addIconPaths = listOf("M12 5v14", "M5 12h14")
 
 /** Decorative: the adjacent menu label remains the sole spoken action name. */

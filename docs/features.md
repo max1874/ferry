@@ -54,7 +54,7 @@ Open the group header or background menu for a group action; open a file's own m
 
 ## Save one file and preview images
 
-Use a file's download/save action to keep its original bytes and filename. On Web, the browser handles the download; on iOS, use the system save flow to choose where the original goes. An image preview and its Save action have different purposes: saving always uses the original, including HEIC/HEIF, rather than the displayed JPEG rendering.
+Use a file's download/save action to keep its original bytes and filename. On Web, the browser handles the download; on iOS, use the system save flow to choose where the original goes. On iPhone and Android an image also offers **Save to Photos**, in its menu and in the viewer. It adds the original, HEIC included, with its name: to the iPhone photo library, or to **Pictures/Ferry** on Android 10 and later. iPhone asks once for permission to add photos, and Ferry cannot see the rest of the library. **Save to Files** keeps the earlier flow. An image preview and its Save action have different purposes: saving always uses the original, including HEIC/HEIF, rather than the displayed JPEG rendering.
 
 **Inline images** can preview automatically or wait for **Tap to preview**. **Maximum image size** under **Settings → Timeline & sending** decides whether each new photo is sent as an image or as a file: 16 MiB by default, adjustable from 1 to 64 MiB. Photos sent as files never enter previews or the gallery; their original bytes remain downloadable. A later setting change does not reclassify them. Eligible new images can preview up to 64 MiB, while legacy messages without stored presentation keep the 8 MiB bound. Format and decoding limits still apply; the image setting does not increase the server’s maximum file size or avatar limits. The Web app uses a server-rendered JPEG to display HEIC/HEIF, while the uploaded file remains unchanged. Native image support depends on the device. Loading and failure are visible; use Retry or download the original if a preview cannot be shown.
 
@@ -66,9 +66,9 @@ A browser download starting does not prove it reached disk. Check the browser or
 
 Open an eligible image to browse the images already listed in the current view. The gallery follows their display order. It does not search the full archive, expand a collapsed group or add hidden members just because one image was opened.
 
-Use the arrows or, on touch devices, swipe between images. Web also supports the left/right arrow keys and a nearby thumbnail strip. Navigation wraps from the last image to the first and back; with only one image, there is no previous or next. The viewer loads the selected image and a bounded set of nearby thumbnails, not every original at once.
+Swipe between images on touch devices. Web also has arrows, the left/right arrow keys and a nearby thumbnail strip. Navigation wraps from the last image to the first and back; with only one image, there is no previous or next. The viewer loads the selected image and a bounded set of nearby thumbnails, not every original at once.
 
-In tap-to-preview mode, selecting an image authorizes that image to load, not unseen neighbors. **Save** keeps the current original. A failed image offers Retry. Close the viewer to return to the same place; on Web, **Escape** closes it. Gallery images follow the same stored presentation, size and decoding boundaries as inline previews.
+In tap-to-preview mode, selecting an image authorizes that image to load, not unseen neighbors. **Save** keeps the current original. On Web, a failed image offers Retry and **Escape** closes the viewer. On iPhone and Android the photo has the whole screen: tap it or swipe down to close and return to the same place, and double-tap or pinch to zoom. Copy, Save to Photos and **More** (Save to Files, Forward, Reply) are at the bottom right, and the position, such as 3 / 5, at the bottom left. Gallery images follow the same stored presentation, size and decoding boundaries as inline previews.
 
 ## Search the full history
 
@@ -243,7 +243,7 @@ The local **Compact media controls** preference chooses a circular Play control 
 
 ## Android saves to Downloads
 
-Android asks before downloading an attachment, file-group ZIP or exported ZIP. On Android 10 and later it saves the completed file in **Downloads/Ferry**, with progress, cancellation and an Open action. An incomplete transfer stays unpublished and is removed when it fails or is canceled. Older Android versions keep the system Save As picker. APK downloads open the system Downloads view for the next deliberate action. Local password protection hides file names and server details in download notifications and clears earlier download previews when enabled.
+Android asks before downloading an attachment, file-group ZIP or exported ZIP. On Android 10 and later it saves the completed file in **Downloads/Ferry**, with progress, cancellation and an Open action. An incomplete transfer stays unpublished and is removed when it fails or is canceled. Older Android versions keep the system Save As picker. **Save to Photos** on an image starts at once, without asking first, and publishes the finished picture in **Pictures/Ferry**; older versions use the same system picker. APK downloads open the system Downloads view for the next deliberate action. Local password protection hides file names and server details in download notifications and clears earlier download previews when enabled.
 
 ## Reply with a quote
 

@@ -50,7 +50,7 @@ internal fun DownloadFeedback(state: FerryUiState, model: FerryViewModel) {
                         error != null -> "Download failed"
                         else -> "Download complete"
                     }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(progress?.let { byteCount(it.written) } ?: error ?: "${saved!!.name} · Downloads/Ferry",
+                    Text(progress?.let { byteCount(it.written) } ?: error ?: "${saved!!.name} · ${if (saved.photo) "Pictures" else "Downloads"}/Ferry",
                         style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (progress != null) TextButton({ model.cancelDownload(progress.id) }) { Text("Cancel") }

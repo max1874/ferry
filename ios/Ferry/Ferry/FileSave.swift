@@ -26,15 +26,3 @@ struct FileSavePresentation: ViewModifier {
             .sheet(item: $save.document) { file in DocumentSavePicker(file: file) { _ in save.document = nil } }
     }
 }
-
-struct SaveControl: View {
-    let name: String
-    let load: () async -> TransferFile?
-    @State private var save = FileSave()
-    var body: some View {
-        Button(save.busy ? "Cancel download" : "Save", systemImage: "square.and.arrow.down") { save.toggle(load: load) }
-            .labelStyle(.titleOnly).font(.caption).buttonStyle(.plain)
-            .accessibilityLabel(save.busy ? "Cancel download of \(name)" : "Save \(name)")
-            .accessibilityIdentifier("save-file").modifier(FileSavePresentation(save: save))
-    }
-}

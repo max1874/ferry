@@ -1712,13 +1712,27 @@ class FerryViewModel(
 
     fun saveToDownloads(message: FerryMessage.File): Boolean {
         val host = downloads?.takeIf { it.available } ?: return false
+        return save(message, host, "Downloads/Ferry", photo = false) { host.create(message.file.name) }
+    }
+
+    /** False when nothing was started here: below Android 10 the system's save picker is the way. */
+    fun saveToPhotos(message: FerryMessage.File): Boolean {
+        val host = downloads?.takeIf { it.available } ?: return false
+        if (state.value.admitsMessageAction(message, state.value.messageActionContext)) {
+            save(message, QuietDownloads(host), "Pictures/Ferry", photo = true) { host.createPhoto(message.file.name, message.file.mediaType) }
+        }
+        return true
+    }
+
+    private fun save(message: FerryMessage.File, host: DownloadHost, folder: String, photo: Boolean, create: () -> String): Boolean {
         if (!active || state.value.locked || endpoint == null || token == null) return false
         if (downloadJob?.isActive == true) { mutableState.update { it.copy(sendError = "Wait for the current download to finish.") }; return false }
-        val uri = try { host.create(message.file.name) } catch (error: Exception) {
-            mutableState.update { it.copy(sendError = "Could not save ${message.file.name} to Downloads/Ferry: ${readable(error)}") }
+        val uri = try { create() } catch (error: Exception) {
+            val problem = "Could not save ${message.file.name} to $folder: ${readable(error)}"
+            mutableState.update { it.copy(sendError = problem, downloadError = problem) }
             return false
         }
-        download(message.file, message.id, uri, host)
+        download(message.file, message.id, uri, host, photo)
         return true
     }
 
@@ -1748,7 +1762,7 @@ class FerryViewModel(
             statusMessage = "Download cancelled. Nothing was saved.") }
     }
 
-    fun download(file: FerryFile, messageId: String, destinationUri: String, system: DownloadHost? = null) {
+    fun download(file: FerryFile, messageId: String, destinationUri: String, system: DownloadHost? = null, photo: Boolean = false) {
         val parsed = endpoint
         val credential = token
         if (!active || mutableState.value.locked || parsed == null || credential == null) {
@@ -1777,8 +1791,8 @@ class FerryViewModel(
                 }) { progress -> service.download(parsed, credential, file, destinationUri, progress) }
                 if (current == generation && ticket == downloadTicket) mutableState.update {
                     it.copy(statusMessage = if (system == null) "Saved ${file.name}" else null,
-                        savedDownload = if (system != null) SavedDownload(file.name, destinationUri) else null,
-                        savedDownloads = it.savedDownloads + (messageId to SavedDownload(file.name, destinationUri))) }
+                        savedDownload = if (system != null) SavedDownload(file.name, destinationUri, photo) else null,
+                        savedDownloads = it.savedDownloads + (messageId to SavedDownload(file.name, destinationUri, photo))) }
             } catch (_: CancellationException) { return@launch }
             catch (error: Exception) {
                 if (current == generation && ticket == downloadTicket) {

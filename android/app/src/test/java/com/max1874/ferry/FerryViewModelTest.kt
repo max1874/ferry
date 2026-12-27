@@ -793,6 +793,19 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun aPhotoIsPublishedInThePhotoCollectionWithoutNotifications() = runTest {
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService(), host, MemoryContentStore())
+        assertTrue(model.saveToPhotos(systemDownloadFile))
+        runCurrent()
+        val uri = "content://media/images/1"
+        assertEquals(listOf("create photo ${systemDownloadFile.file.name} ${systemDownloadFile.file.mediaType} $uri", "publish $uri"),
+            host.events.filter { it.startsWith("create") || it.startsWith("publish") })
+        assertFalse(host.events.any { it.startsWith("progress") || it.startsWith("finished") })
+        assertEquals(SavedDownload(systemDownloadFile.file.name, uri, photo = true), model.state.value.savedDownload)
+        model.disconnect()
+    }
+
     @Test fun cancellationRemovesThePendingDownloadWithoutMarkingItSaved() = runTest {
         val gate = CompletableDeferred<Unit>()
         val content = MemoryContentStore()
