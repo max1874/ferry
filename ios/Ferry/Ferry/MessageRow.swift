@@ -278,7 +278,7 @@ struct MessageRow: View {
         if let file = message.file {
             if isImage {
                 let phase = model.photoSave.phases[message.id]
-                Button(phase == .saving ? "Cancel saving" : "Save to Photos", systemImage: "square.and.arrow.down") {
+                Button(phase?.label ?? "Save to Photos", systemImage: "square.and.arrow.down") {
                     if canAct { model.photoSave.toggle(message, model: model) }
                 }.accessibilityIdentifier("save-photo")
             }

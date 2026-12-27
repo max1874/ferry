@@ -129,10 +129,10 @@ struct ImageGallery: View {
                     .accessibilityIdentifier("viewer-copy")
                 }
                 Button { if canAct(message) { model.photoSave.toggle(message, model: model) } } label: {
-                    if phase == .saving { ProgressView().tint(.white).controlSize(.small) }
+                    if phase == .saving || phase == .adding { ProgressView().tint(.white).controlSize(.small) }
                     else { Image(systemName: phase == .saved ? "checkmark" : "arrow.down.to.line") }
                 }
-                .accessibilityLabel(phase == .saving ? "Cancel saving" : phase == .saved ? "Saved to Photos" : "Save to Photos")
+                .accessibilityLabel(phase?.label ?? "Save to Photos")
                 .accessibilityIdentifier("viewer-save")
                 Menu { more(message) } label: {
                     if files.busy { ProgressView().tint(.white).controlSize(.small) }
@@ -187,12 +187,13 @@ private struct GalleryPage: View {
     let several: Bool
     let step: (Int) -> Void
     let close: () -> Void
-    /// The model holds one original at a time. This one stays on screen while it slides away.
+    /// The model holds one original at a time. This one stays on screen while it slides away, unless it
+    /// turns out to be unavailable.
     @State private var shown: UIImage?
 
     var body: some View {
         Group {
-            if let image = (decoded ?? nil) ?? shown ?? (decoded == nil ? preview : nil) {
+            if let image = decoded ?? (shown ?? preview) {
                 ZoomableImage(image: image, name: message.file?.name ?? "image", step: several ? step : nil, close: close)
                     .overlay { if decoded == nil, shown == nil { SlowLoad() } }
             } else {

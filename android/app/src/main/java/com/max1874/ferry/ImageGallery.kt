@@ -85,7 +85,7 @@ internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, s
         }
     }
     FerryViewerDialog(close) {
-        Box(Modifier.fillMaxSize().semantics { contentDescription = current.file.name }) {
+        Box(Modifier.fillMaxSize()) {
             AnimatedContent(current, Modifier.fillMaxSize(), contentKey = { it.id }, label = "photo", transitionSpec = {
                 val side = if (forward) SlideDirection.Start else SlideDirection.End
                 slideIntoContainer(side) togetherWith slideOutOfContainer(side)
@@ -96,10 +96,14 @@ internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, s
                 if (loaded != null) SideEffect { shown = loaded }
                 val settled = state.fullImages.containsKey(photo.id)
                 // The timeline's small copy stands in until the original is ready.
-                val bitmap = loaded ?: shown ?: state.images[photo.id].takeUnless { settled }
+                val bitmap = if (settled) loaded else shown ?: state.images[photo.id]
+                val steps = step.takeIf { entries.size > 1 }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (bitmap != null) ZoomableImage(bitmap, photo.file.name, Modifier.fillMaxSize(), step.takeIf { entries.size > 1 }, close)
-                    else Box(Modifier.fillMaxSize().viewerGestures(step, close))
+                    if (bitmap != null) ZoomableImage(bitmap, photo.file.name, Modifier.fillMaxSize(), steps, close)
+                    else Box(Modifier.fillMaxSize().viewerGestures(step, close).semantics {
+                        contentDescription = photo.file.name
+                        viewerActions(steps, close)
+                    })
                     if (settled && bitmap == null) Text("Could not preview image. Save the original instead.", color = Color.White)
                     else if (!settled && shown == null) SlowLoad()
                 }
@@ -123,18 +127,24 @@ private fun SlowLoad() {
 /** The 32 dp squares end 20 dp from the side and at least 40 dp from the bottom, above the system's bar. */
 @Composable
 private fun ViewerControls(message: FerryMessage.File, position: String?, state: FerryUiState, model: FerryViewModel,
-                           save: (String, FerryFile) -> Unit, close: () -> Unit, modifier: Modifier) {
+                           saveFile: (String, FerryFile) -> Unit, close: () -> Unit, modifier: Modifier) {
     val context = state.messageActionContext
     val copy = state.imageCopy?.takeIf { it.key == message.id }
-    val saving = state.downloadingMessageId == message.id
-    val saved = state.savedDownload?.takeIf { it.photo && it == state.savedDownloads[message.id] } != null
+    val save = state.lastSave?.takeIf { it.messageId == message.id }
+    val running = save != null && state.downloadingMessageId == message.id
+    val saving = running && save.photo
+    val filing = running && !save.photo
+    val done = state.savedDownload.takeIf { save != null }
+    val saved = done?.photo == true
     var more by remember(message.id) { mutableStateOf(false) }
     val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     Column(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         .padding(start = 20.dp, end = 12.dp, bottom = maxOf(32.dp, bottom)), horizontalAlignment = Alignment.End) {
-        (copy?.takeIf { it.failed }?.text ?: state.downloadError)?.let { problem ->
-            Text(problem, Modifier.padding(end = 8.dp, bottom = 4.dp).background(viewerControl, viewerShape).padding(horizontal = 12.dp, vertical = 8.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        val problem = copy?.takeIf { it.failed }?.text ?: state.downloadError.takeIf { save != null }
+        // The buttons themselves show a copy and a photo save; a file's completion banner is behind the viewer.
+        (problem ?: done?.takeIf { !it.photo }?.let { "Saved to ${it.folder}" })?.let { note ->
+            Text(note, Modifier.padding(end = 8.dp, bottom = 4.dp).background(viewerControl, viewerShape).padding(horizontal = 12.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }, color = if (problem != null) MaterialTheme.colorScheme.error else Color.White, style = MaterialTheme.typography.bodySmall)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (position != null) Text(position, color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.bodyMedium.copy(shadow = Shadow(Color.Black, blurRadius = 6f)))
@@ -142,16 +152,18 @@ private fun ViewerControls(message: FerryMessage.File, position: String?, state:
             if (copyableImages(listOf(message)).isNotEmpty()) ViewerButton(if (copy?.text == "Copied") copiedIconPaths else copyIconPaths,
                 copy?.text ?: "Copy image") { model.copyImages(listOf(message), message.id, context) }
             ViewerButton(if (saved) copiedIconPaths else saveIconPaths,
-                if (saving) "Cancel saving" else if (saved) "Saved to Photos" else "Save to Photos", busy = saving,
+                if (saving) "Cancel saving" else if (saved) "Saved to Photos" else if (model.systemDownloads) "Save to Photos" else "Save file", busy = saving,
                 enabled = saving || state.downloadingMessageId == null) {
                 if (saving) model.cancelDownload(message.id)
-                else if (!saved && !model.saveToPhotos(message)) save(message.id, message.file)
+                else if (!saved && !model.saveToPhotos(message)) saveFile(message.id, message.file)
             }
             Box {
-                ViewerButton(moreIconPaths, "More") { more = true }
+                ViewerButton(moreIconPaths, "More", busy = filing) { more = true }
                 DropdownMenu(more, { more = false }) {
-                    DropdownMenuItem({ Text("Save to Files") }, { more = false; save(message.id, message.file) },
-                        enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(folderIconPaths) })
+                    // Below Android 10 the Save button itself opens the system's picker.
+                    if (model.systemDownloads) DropdownMenuItem({ Text(if (filing) "Cancel download" else "Save to Files") },
+                        { more = false; if (filing) model.cancelDownload(message.id) else saveFile(message.id, message.file) },
+                        enabled = filing || state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(folderIconPaths) })
                     if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { more = false; model.beginForward(message, context) },
                         leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                     if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { more = false; close(); model.beginReply(message, context) },

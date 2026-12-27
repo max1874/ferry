@@ -160,16 +160,16 @@ internal class AndroidDownloadHost(private val context: Context, private val loc
 
     // No MIME_TYPE: MediaStore then derives it from the name. Given a type whose usual extension differs
     // (text/plain for notes.md), it would append that extension and change the original filename.
-    override fun create(name: String) = createEntry(name, DOWNLOADS_SUBFOLDER, null) { MediaStore.Downloads.getContentUri(it) }
+    override fun create(name: String) = createEntry(name, DOWNLOADS_SUBFOLDER, photo = false, mediaType = null)
 
     // The photo collection refuses a name it cannot derive an image type from; only such a name gets the type.
     override fun createPhoto(name: String, mediaType: String): String {
         val derived = downloadMimeType(name) { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
-        return createEntry(name, PHOTOS_SUBFOLDER, mediaType.takeUnless { derived?.startsWith("image/") == true }) { MediaStore.Images.Media.getContentUri(it) }
+        return createEntry(name, PHOTOS_SUBFOLDER, photo = true, mediaType = mediaType.takeUnless { derived?.startsWith("image/") == true })
     }
 
     /** Ferry's files gather in their own [folder]. */
-    private fun createEntry(name: String, folder: String, mediaType: String?, collection: (String) -> Uri): String {
+    private fun createEntry(name: String, folder: String, photo: Boolean, mediaType: String?): String {
         // An early exit rather than check(): lint follows it, so the API 29 calls below are verified, not assumed.
         if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Downloads needs Android 10 or later.")
         val values = ContentValues().apply {
@@ -178,7 +178,9 @@ internal class AndroidDownloadHost(private val context: Context, private val loc
             put(MediaStore.MediaColumns.IS_PENDING, 1)
             if (mediaType != null) put(MediaStore.MediaColumns.MIME_TYPE, mediaType)
         }
-        val uri = context.contentResolver.insert(collection(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val collection = if (photo) MediaStore.Images.Media.getContentUri(volume) else MediaStore.Downloads.getContentUri(volume)
+        val uri = context.contentResolver.insert(collection, values)
         return checkNotNull(uri) { "$folder is unavailable." }.toString()
     }
 

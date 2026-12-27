@@ -20,7 +20,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +46,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -84,22 +89,31 @@ internal fun Modifier.viewerGestures(step: (Int) -> Unit, close: () -> Unit): Mo
     }
 }
 
+/** Without visible Close and arrow buttons, TalkBack needs them as actions on the photo or its placeholder. */
+internal fun SemanticsPropertyReceiver.viewerActions(step: ((Int) -> Unit)?, close: () -> Unit, more: List<CustomAccessibilityAction> = emptyList()) {
+    onClick("Close") { close(); true }
+    customActions = listOfNotNull(
+        step?.let { CustomAccessibilityAction("Next image") { it(1); true } },
+        step?.let { CustomAccessibilityAction("Previous image") { it(-1); true } }) + more
+}
+
 /** Local presentation only. Every touch is one gesture, so the end of a pinch or pan cannot close or swipe a page. */
 @Composable
 internal fun ZoomableImage(bitmap: Bitmap, name: String, modifier: Modifier = Modifier,
     step: ((Int) -> Unit)? = null, close: () -> Unit) {
-    var frame by remember(bitmap) { mutableStateOf(ImageZoomFrame()) }
+    // Kept when the original replaces its thumbnail: both have the same shape.
+    var frame by remember { mutableStateOf(ImageZoomFrame()) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var pull by remember { mutableStateOf<Offset?>(null) }
     val pulled by animateOffsetAsState(pull ?: Offset.Zero, if (pull == null) spring() else snap(), label = "pull")
-    val geometry = remember(bitmap, viewport) { ImageZoomGeometry(bitmap.width, bitmap.height, viewport.width, viewport.height) }
+    val geometry by rememberUpdatedState(ImageZoomGeometry(bitmap.width, bitmap.height, viewport.width, viewport.height))
     val currentStep by rememberUpdatedState(step)
     val currentClose by rememberUpdatedState(close)
     Box(modifier.clipToBounds().onSizeChanged {
         viewport = it
         frame = ImageZoomGeometry(bitmap.width, bitmap.height, it.width, it.height).clamped(frame)
     }) {
-        val gestures = Modifier.fillMaxSize().pointerInput(bitmap, viewport) {
+        val gestures = Modifier.fillMaxSize().pointerInput(viewport) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val beganAtFit = frame.zoom == 1f
@@ -136,7 +150,8 @@ internal fun ZoomableImage(bitmap: Bitmap, name: String, modifier: Modifier = Mo
                 if (!pastSlop) {
                     val again = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown() }
                     if (again == null) currentClose()
-                    else if (waitForUpOrCancellation() != null) frame = if (frame.zoom > 1f) ImageZoomFrame() else
+                    else if ((again.position - down.position).getDistance() < 48.dp.toPx() &&
+                        waitForUpOrCancellation()?.let { (it.position - again.position).getDistance() < viewConfiguration.touchSlop } == true) frame = if (frame.zoom > 1f) ImageZoomFrame() else
                         geometry.zoomed(frame, 2.5f, down.position.x - size.width / 2f, down.position.y - size.height / 2f)
                 } else if (beganAtFit && frame.zoom == 1f) when (val swipe = viewerSwipe(totalPan.x.toDp().value, totalPan.y.toDp().value)) {
                     is ViewerSwipe.Step -> currentStep?.invoke(swipe.delta)
@@ -148,16 +163,13 @@ internal fun ZoomableImage(bitmap: Bitmap, name: String, modifier: Modifier = Mo
         Box(gestures.semantics {
             contentDescription = name
             stateDescription = "${(frame.zoom * 100).roundToInt()}%"
-            onClick("Close") { currentClose(); true }
-            customActions = listOfNotNull(
-                currentStep?.let { CustomAccessibilityAction("Next image") { it(1); true } },
-                currentStep?.let { CustomAccessibilityAction("Previous image") { it(-1); true } },
+            viewerActions(currentStep, currentClose, listOf(
                 CustomAccessibilityAction("Zoom in") { frame = geometry.zoomed(frame, frame.zoom * 1.5f); true },
                 CustomAccessibilityAction("Zoom out") { frame = geometry.zoomed(frame, frame.zoom / 1.5f); true },
                 CustomAccessibilityAction("Move image left") { frame = geometry.panned(frame, -48f, 0f); true },
                 CustomAccessibilityAction("Move image right") { frame = geometry.panned(frame, 48f, 0f); true },
                 CustomAccessibilityAction("Move image up") { frame = geometry.panned(frame, 0f, -48f); true },
-                CustomAccessibilityAction("Move image down") { frame = geometry.panned(frame, 0f, 48f); true })
+                CustomAccessibilityAction("Move image down") { frame = geometry.panned(frame, 0f, 48f); true }))
         }) {
             Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer {
                 scaleX = frame.zoom; scaleY = frame.zoom; translationX = frame.x + pulled.x; translationY = frame.y + pulled.y
@@ -172,7 +184,8 @@ internal fun ProfilePhotoViewer(photo: Bitmap, name: String, close: () -> Unit) 
     FerryViewerDialog(close) {
         Box(Modifier.fillMaxSize()) {
             ZoomableImage(photo, "$name — profile photo", Modifier.fillMaxSize(), close = close)
-            Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 4.dp),
+            Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TextButton(close) { Text("Close") }

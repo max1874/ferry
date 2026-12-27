@@ -138,6 +138,8 @@ data class FerryUiState(
     val downloadingMessageId: String? = null,
     val downloadProgress: DownloadProgress? = null,
     val savedDownload: SavedDownload? = null,
+    /** The message the current or latest download belongs to; null for a group. */
+    val lastSave: MessageSave? = null,
     /** Row completion actions last until this timeline/session is closed or locked. */
     val savedDownloads: Map<String, SavedDownload> = emptyMap(),
     val downloadError: String? = null,
@@ -1729,7 +1731,7 @@ class FerryViewModel(
         if (downloadJob?.isActive == true) { mutableState.update { it.copy(sendError = "Wait for the current download to finish.") }; return false }
         val uri = try { create() } catch (error: Exception) {
             val problem = "Could not save ${message.file.name} to $folder: ${readable(error)}"
-            mutableState.update { it.copy(sendError = problem, downloadError = problem) }
+            mutableState.update { it.copy(sendError = problem, savedDownload = null, downloadError = problem, lastSave = MessageSave(message.id, photo)) }
             return false
         }
         download(message.file, message.id, uri, host, photo)
@@ -1781,7 +1783,7 @@ class FerryViewModel(
         val ticket = ++downloadTicket
         val key = "download:$messageId:$ticket"
         mutableState.update { it.copy(downloadingMessageId = messageId, downloadProgress = DownloadProgress(messageId, file.name, 0, file.size),
-            savedDownload = null, downloadError = null, sendError = null) }
+            savedDownload = null, downloadError = null, sendError = null, lastSave = MessageSave(messageId, photo)) }
         // Enter the cleanup boundary before a lock or disconnect can cancel this newly created pending entry.
         downloadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -4743,7 +4745,7 @@ class FerryViewModel(
         val id = groupDownloadKey(request.batch)
         val name = "Ferry-group-${request.batch.take(8)}.zip"
         mutableState.update { it.copy(downloadingMessageId = id, downloadProgress = DownloadProgress(id, name, 0, null),
-            savedDownload = null, downloadError = null) }
+            savedDownload = null, downloadError = null, lastSave = null) }
         downloadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 publishDownload(system, contentStore, "download:$id:$ticket", name, destination, null, progress = { written ->
