@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -119,12 +121,12 @@ internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, s
 private fun SlowLoad() {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(400); visible = true }
-    if (visible) Box(Modifier.size(44.dp).background(viewerControl, viewerShape), contentAlignment = Alignment.Center) {
+    if (visible) Box(Modifier.size(44.dp).background(viewerControl, CircleShape), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = "Loading image" }, color = Color.White, strokeWidth = 2.dp)
     }
 }
 
-/** The 32 dp squares end 20 dp from the side and at least 40 dp from the bottom, above the system's bar. */
+/** The circles end 20 dp from the side and at least 32 dp from the bottom, above the system's bar. */
 @Composable
 private fun ViewerControls(message: FerryMessage.File, position: String?, state: FerryUiState, model: FerryViewModel,
                            saveFile: (String, FerryFile) -> Unit, close: () -> Unit, modifier: Modifier) {
@@ -139,14 +141,14 @@ private fun ViewerControls(message: FerryMessage.File, position: String?, state:
     var more by remember(message.id) { mutableStateOf(false) }
     val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     Column(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-        .padding(start = 20.dp, end = 12.dp, bottom = maxOf(32.dp, bottom)), horizontalAlignment = Alignment.End) {
+        .padding(start = 20.dp, end = 16.dp, bottom = maxOf(28.dp, bottom)), horizontalAlignment = Alignment.End) {
         val problem = copy?.takeIf { it.failed }?.text ?: state.downloadError.takeIf { save != null }
         // The buttons themselves show a copy and a photo save; a file's completion banner is behind the viewer.
         (problem ?: done?.takeIf { !it.photo }?.let { "Saved to ${it.folder}" })?.let { note ->
-            Text(note, Modifier.padding(end = 8.dp, bottom = 4.dp).background(viewerControl, viewerShape).padding(horizontal = 12.dp, vertical = 8.dp)
+            Text(note, Modifier.padding(end = 4.dp, bottom = 4.dp).background(viewerControl, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite }, color = if (problem != null) MaterialTheme.colorScheme.error else Color.White, style = MaterialTheme.typography.bodySmall)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (position != null) Text(position, color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.bodyMedium.copy(shadow = Shadow(Color.Black, blurRadius = 6f)))
             Spacer(Modifier.weight(1f))
             if (copyableImages(listOf(message)).isNotEmpty()) ViewerButton(if (copy?.text == "Copied") copiedIconPaths else copyIconPaths,
@@ -174,18 +176,16 @@ private fun ViewerControls(message: FerryMessage.File, position: String?, state:
     }
 }
 
-private val viewerShape = RoundedCornerShape(8.dp)
-
-/** A solid square that holds over a white photo and a black one, in a 48 dp touch area. */
+/** A solid circle that holds over a white photo and a black one, in a 48 dp touch area. */
 @Composable
 private fun ViewerButton(icon: List<String>, label: String, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Box(Modifier.size(48.dp).clickable(interaction, null, enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center) {
-        Box(Modifier.size(32.dp).background(if (pressed) viewerControlPressed else viewerControl, viewerShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).background(if (pressed) viewerControlPressed else viewerControl, CircleShape), contentAlignment = Alignment.Center) {
             if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-            else StrokeIcon(icon, Color.White.copy(alpha = if (enabled) 1f else .35f), size = 18.dp)
+            else StrokeIcon(icon, Color.White.copy(alpha = if (enabled) 1f else .35f), size = 20.dp)
         }
     }
 }

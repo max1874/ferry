@@ -114,8 +114,8 @@ struct ImageGallery: View {
                 if let phase, phase.isProblem { PhotoSaveNote(phase: phase) }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(FerryTheme.viewerControl, in: .rect(cornerRadius: 8)).padding(.trailing, 6)
-            HStack(spacing: 0) {
+            .background(FerryTheme.viewerNote, in: .rect(cornerRadius: 12))
+            HStack(spacing: 12) {
                 if entries.count > 1 {
                     Text(verbatim: "\(index + 1) / \(entries.count)").font(.subheadline).monospacedDigit().lineLimit(1)
                         .foregroundStyle(.white.opacity(0.8)).shadow(color: .black, radius: 3)
@@ -123,27 +123,25 @@ struct ImageGallery: View {
                 }
                 Spacer(minLength: 0)
                 if !ImageCopy.images(in: [message]).isEmpty {
-                    Button(copy?.text ?? "Copy image", systemImage: copy?.text == "Copied" ? "checkmark" : "square.on.square") {
-                        if canAct(message) { model.imageCopy.start([message], key: message.id, model: model) }
+                    Button { if canAct(message) { model.imageCopy.start([message], key: message.id, model: model) } } label: {
+                        ViewerIcon(name: copy?.text == "Copied" ? "checkmark" : "square.on.square")
                     }
+                    .accessibilityLabel(copy?.text ?? "Copy image")
                     .accessibilityIdentifier("viewer-copy")
                 }
                 Button { if canAct(message) { model.photoSave.toggle(message, model: model) } } label: {
-                    if phase == .saving || phase == .adding { ProgressView().tint(.white).controlSize(.small) }
-                    else { Image(systemName: phase == .saved ? "checkmark" : "arrow.down.to.line") }
+                    ViewerIcon(name: phase == .saved ? "checkmark" : "arrow.down.to.line", busy: phase == .saving || phase == .adding)
                 }
                 .accessibilityLabel(phase?.label ?? "Save to Photos")
                 .accessibilityIdentifier("viewer-save")
                 Menu { more(message) } label: {
-                    if files.busy { ProgressView().tint(.white).controlSize(.small) }
-                    else { Image(systemName: "ellipsis") }
+                    ViewerIcon(name: "ellipsis", busy: files.busy)
                 }
                 .menuStyle(.button).accessibilityLabel("More").accessibilityIdentifier("viewer-more")
             }
-            .labelStyle(.iconOnly).buttonStyle(ViewerButtonStyle())
+            .buttonStyle(.glass).buttonBorderShape(.circle)
         }
-        // The 32-point squares end 20 points from the side and 40 from the bottom of the screen.
-        .padding(EdgeInsets(top: 0, leading: 20, bottom: 34, trailing: 14))
+        .padding(EdgeInsets(top: 0, leading: 24, bottom: 28, trailing: 20))
         .ignoresSafeArea(edges: .bottom)
     }
 
@@ -227,21 +225,23 @@ private struct SlowLoad: View {
 
     var body: some View {
         ProgressView().tint(.white).accessibilityLabel("Loading image")
-            .frame(width: 44, height: 44).background(FerryTheme.viewerControl, in: .rect(cornerRadius: 8))
+            .frame(width: 44, height: 44).background(FerryTheme.viewerNote, in: .circle)
             .opacity(visible ? 1 : 0).allowsHitTesting(false)
             .task { try? await Task.sleep(for: .milliseconds(400)); withAnimation(.easeOut(duration: 0.2)) { visible = true } }
     }
 }
 
-/// A solid square that holds over a white photo and a black one, in a 44-point touch area.
-private struct ViewerButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
-            .contentTransition(.symbolEffect(.replace))
-            .frame(width: 32, height: 32)
-            .background(configuration.isPressed ? FerryTheme.viewerControlPressed : FerryTheme.viewerControl, in: .rect(cornerRadius: 8))
-            .frame(width: 44, height: 44).contentShape(.rect)
+/// The same size whatever it shows, so every glass circle is 44 points across.
+private struct ViewerIcon: View {
+    let name: String
+    var busy = false
+
+    var body: some View {
+        ZStack {
+            if busy { ProgressView().controlSize(.small) }
+            else { Image(systemName: name).contentTransition(.symbolEffect(.replace)) }
+        }
+        .font(.system(size: 17, weight: .medium)).frame(width: 30, height: 30)
     }
 }
 
