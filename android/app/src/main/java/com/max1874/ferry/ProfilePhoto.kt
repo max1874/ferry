@@ -74,9 +74,11 @@ internal fun exifTransform(orientation: Int): ExifTransform = when (orientation)
     else -> ExifTransform(0, false)
 }
 
-internal fun oriented(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+internal fun oriented(bytes: ByteArray, bitmap: Bitmap): Bitmap = oriented(ByteArrayInputStream(bytes), bitmap)
+
+internal fun oriented(source: InputStream, bitmap: Bitmap): Bitmap {
     val orientation = try {
-        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        ExifInterface(source).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     } catch (_: IOException) { ExifInterface.ORIENTATION_NORMAL }
     val transform = exifTransform(orientation)
     if (transform.degrees == 0 && !transform.mirror) return bitmap

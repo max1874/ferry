@@ -391,10 +391,7 @@
           <ul id="interaction-menu" aria-label="Commands — choose to fill the draft" hidden></ul>
         </div>
         <div class="send-progress" id="send-progress" hidden>
-          <p id="send-progress-label" role="status"></p>
-          <progress id="send-progress-bar" max="1" value="0" aria-label="Upload progress"></progress>
-          <span id="send-progress-percent" aria-hidden="true"></span>
-          <button class="secondary" id="send-cancel" type="button">Cancel</button>
+          <p class="sr-only" id="send-progress-label" role="status"></p>
         </div>
         <p class="footnote" id="status" role="status"></p>
         <p class="footnote error" id="composer-draft-status" role="status" hidden></p>
@@ -416,12 +413,14 @@
 
     <template id="attachment-template">
             <li class="file-chip">
-              <img class="file-preview" alt="">
               <span class="file-kind-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v5h5M9 13h6M9 17h6"></path></svg>
               </span>
               <span class="file-name"></span>
+              <span class="file-size"></span>
+              <button type="button" class="file-play" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"></circle><path d="m10 8.5 5.5 3.5-5.5 3.5z"></path><path d="M10 9v6M14 9v6"></path></svg><span class="file-time"></span></button>
               <button type="button" class="remove-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg></button>
+              <svg class="file-progress" viewBox="0 0 36 36" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100"><circle cx="18" cy="18" r="16"></circle><circle cx="18" cy="18" r="16" pathLength="1"></circle></svg>
             </li>
           </template>
           <fieldset id="composer-controls" aria-label="Message draft">
@@ -431,13 +430,13 @@
               <blockquote id="reply-excerpt" aria-label="Quoted message"></blockquote>
               <small id="reply-note" role="status"></small>
             </section>
-            <ol id="attachment-queue" aria-label="Queued attachments" hidden></ol>
-            <audio id="voice-preview" aria-label="Preview unsent voice message" controls preload="metadata" hidden></audio>
             <div id="voice-controls" role="group" aria-label="Voice recording" hidden>
               <span id="voice-state" role="status"></span><span id="voice-time" role="timer"></span>
               <button class="secondary" type="button" id="voice-stop" title="Stop and keep recording">Stop</button>
               <button class="secondary" type="button" id="voice-cancel">Discard</button>
             </div>
+            <div class="composer-field">
+            <ol id="attachment-queue" aria-label="Queued attachments" hidden></ol>
             <div class="composer-row">
               <div class="composer-tools composer-tools-start">
                 <div class="attachment-picker" id="attachment-picker">
@@ -494,7 +493,9 @@
                 <button class="send" id="send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 6-6 6 6M12 18V6"></path></svg></button>
               </div>
             </div>
+            </div>
           </fieldset>
+          <button class="send" id="send-cancel" type="button" aria-label="Stop sending" title="Stop sending" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg></button>
         </form>
       </footer>
     </main>

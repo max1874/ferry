@@ -281,20 +281,22 @@ body.compact-sidebar { --content-left: 56px; }
 #jump-to-bottom { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--raised); box-shadow: 0 2px 8px rgb(0 0 0 / .14); cursor: pointer; }
 #jump-to-bottom:hover { background: var(--soft); }
 .composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--field); border: 1px solid var(--control-border); border-radius: 32px; box-shadow: 0 8px 30px var(--composer-shadow); }
-.composer.has-attachment { border-radius: 32px; }
 #composer-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
-#attachment-queue { display: flex; flex-wrap: wrap; align-items: center; max-height: min(192px, 30vh); overflow-y: auto; margin: 0; padding: 6px 3px 0; list-style: none; }
+/* What waits for Send sits inside the field, above the text, and scrolls sideways. */
+#attachment-queue { display: flex; gap: 6px; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 0 8px; padding: 0; border-radius: 20px; list-style: none; }
 .composer:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: 0; }
+.composer { position: relative; }
 .composer-row { position: relative; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: end; gap: 8px; }
 .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: inherit; max-width: 100%; }
 .composer-tools-start { grid-column: 1; grid-row: 1; justify-self: start; }
 .composer-tools-end { grid-column: 3; grid-row: 1; justify-self: end; }
 .composer-row textarea { grid-column: 2; grid-row: 1; min-width: 0; padding-inline: 8px; scrollbar-gutter: stable; }
-/* A narrow row is one field holding "+", the text and the microphone or Send.
+/* A narrow row is one field holding the queued files, "+", the text and the microphone or Send.
    It has no outline: a soft shadow lifts it in Light, and in Dark light catches
    its top and bottom edges. The form itself draws nothing. */
 .composer.is-compact { min-height: 0; padding: 0; background: none; border: 0; border-radius: 0; outline: 0; box-shadow: none; }
-.is-compact .composer-row { grid-template-columns: max-content minmax(0, 1fr) 48px; gap: 0; background: var(--menu); border-radius: 24px; box-shadow: inset 0 .67px 0 rgb(255 255 255 / .26), inset 0 -.67px 0 rgb(255 255 255 / .26), 0 0 0 .5px rgb(20 22 30 / .07), 0 5px 18px var(--composer-shadow); }
+.is-compact .composer-row { grid-template-columns: max-content minmax(0, 1fr) 48px; gap: 0; }
+.is-compact .composer-field { background: var(--menu); border-radius: 24px; box-shadow: inset 0 .67px 0 rgb(255 255 255 / .26), inset 0 -.67px 0 rgb(255 255 255 / .26), 0 0 0 .5px rgb(20 22 30 / .07), 0 5px 18px var(--composer-shadow); }
 .is-compact .composer-tools-start { flex-wrap: nowrap; }
 .is-compact #attach { position: relative; z-index: 1; } /* Keeps its whole width where the duration tucks in beside it. */
 .is-compact .composer-row textarea { min-height: 48px; max-height: calc(7.5em + 25.5px); padding: 12.75px 4px; scrollbar-gutter: auto; scrollbar-width: none; }
@@ -304,7 +306,8 @@ body.compact-sidebar { --content-left: 56px; }
 .is-compact .send svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; stroke-width: 2.6; color: var(--on-contrast); background: var(--contrast); }
 .is-compact .send:disabled svg { color: var(--faint); background: var(--soft); }
 .is-compact:not(.offers-send) .send, .is-compact.offers-send #voice-record { display: none; }
-.is-compact :is(#reply-quote, #attachment-queue, #voice-controls) { margin: 0 0 8px; padding: 6px 10px; background: var(--field); border: 1px solid var(--border); border-radius: 16px; }
+.is-compact #attachment-queue { margin: 0; padding: 8px 8px 0; border-radius: 24px 24px 0 0; }
+.is-compact :is(#reply-quote, #voice-controls) { margin: 0 0 8px; padding: 6px 10px; background: var(--field); border: 1px solid var(--border); border-radius: 16px; }
 .composer:not(.is-compact) #choose-expiry { display: none; }
 .attachment-picker { flex: 0 0 auto; }
 .attach, .send { width: 40px; height: 40px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
@@ -316,24 +319,45 @@ body.compact-sidebar { --content-left: 56px; }
    including the global reduced-motion rule with its short duration. */
 .send { color: var(--on-contrast); background: var(--contrast); transition-property: none; }
 .send:disabled { color: var(--faint); background: var(--soft); cursor: default; }
+/* Stop takes Send's place while files go out. It sits outside the fieldset that a Send disables. */
+#send-cancel { position: absolute; right: 9px; bottom: 9px; }
+.is-compact #send-cancel { right: 0; bottom: 0; }
+#send-cancel svg { fill: currentColor; stroke: none; }
+.is-uploading #send { visibility: hidden; }
 textarea { min-height: 40px; max-height: 180px; width: 100%; resize: none; padding: 9px 2px 7px; color: inherit; background: transparent; border: 0; outline: 0; font-size: 15px; line-height: 1.5; }
 textarea:focus-visible { outline: none; }
 input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 textarea:disabled { color: var(--faint); }
-.file-chip { position: relative; width: fit-content; max-width: calc(100% - 8px); height: 40px; margin: 3px 4px 8px; padding: 0 6px 0 10px; display: flex; align-items: center; gap: 8px; color: inherit; background: var(--soft); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
-.file-kind-icon { width: 20px; height: 24px; display: grid; place-items: center; flex: 0 0 auto; color: var(--muted); }
-.file-kind-icon svg, .file-chip button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.file-chip .file-name { max-width: min(250px, calc(100vw - 190px)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-chip button { width: 24px; height: 24px; padding: 4px; display: grid; place-items: center; flex: 0 0 auto; color: var(--muted); background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
-.file-chip button:hover, .file-chip button:focus-visible { color: inherit; background: var(--hover); }
-.file-preview { display: none; width: auto; height: auto; max-width: 220px; max-height: 96px; object-fit: contain; border-radius: 10px; }
-.file-chip.is-image { width: fit-content; height: auto; min-height: 40px; padding: 3px; flex-direction: column; gap: 0; }
-.file-chip.is-image .file-kind-icon { display: none; }
-.file-chip.is-image .file-name { padding: 2px 5px; }
-.file-chip.is-image .file-preview { display: block; }
-.file-chip.is-image button { position: absolute; top: -7px; right: -7px; color: inherit; background: var(--raised); border: 1px solid var(--border); opacity: 1; transform: scale(.8); transition: transform .12s ease; }
-.file-chip.is-image:hover button, .file-chip.is-image:focus-within button { transform: scale(1); }
-.file-chip button:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.file-chip { position: relative; flex: none; width: 132px; height: 132px; display: flex; flex-direction: column; gap: 2px; padding: 12px; overflow: hidden; background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 20px; font-size: 13px; }
+.file-chip svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.file-kind-icon { height: 28px; margin-bottom: auto; }
+.file-kind-icon svg { width: 26px; height: 26px; margin-left: -3px; }
+.file-chip .file-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; line-height: 1.3; }
+.file-size { color: var(--muted); font-size: 12px; }
+.file-preview { display: none; }
+.is-picture .file-preview { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.is-picture :is(.file-kind-icon, .file-name, .file-size), .file-chip:has(.file-play:not([hidden])) :is(.file-kind-icon, .file-name) { opacity: 0; }
+.file-chip[data-length]::before { content: '▶ ' attr(data-length); position: absolute; z-index: 1; left: 8px; bottom: 8px; padding: 2px 7px; color: #fff; background: rgb(0 0 0 / .5); border-radius: 999px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.file-play { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; color: inherit; text-align: start; background: none; border: 0; border-radius: inherit; cursor: pointer; }
+.file-play svg { width: 28px; height: 28px; margin-left: -2px; }
+.file-play:focus-visible { outline-offset: -2px; }
+.file-play path { fill: currentColor; }
+.file-play:not(.is-playing) path:last-child, .file-play.is-playing path:nth-child(2) { display: none; }
+.file-time { margin-bottom: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* The white glyphs lie on pictures of any colour, so each brings its own dark ground. */
+.remove-file { position: absolute; z-index: 1; top: 0; right: 0; width: 44px; height: 44px; display: grid; place-items: start end; padding: 8px; color: #fff; background: none; border: 0; border-radius: 20px; cursor: pointer; }
+.remove-file svg { width: 24px; height: 24px; padding: 6px; stroke-width: 3; border-radius: 50%; background: rgb(0 0 0 / .5); backdrop-filter: blur(12px); }
+.remove-file:hover svg { background: rgb(0 0 0 / .7); }
+.remove-file:focus-visible { outline: 0; }
+.remove-file:focus-visible svg { outline: 2px solid var(--focus); outline-offset: 1px; }
+.remove-file:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.is-uploading .remove-file { visibility: hidden; }
+.is-uploading .file-chip::after { content: ''; position: absolute; inset: 0; background: rgb(0 0 0 / .2); }
+.is-uploading .file-chip:first-child::after { background: rgb(0 0 0 / .4); }
+.file-chip .file-progress { position: absolute; z-index: 1; inset: 0; width: 40px; margin: auto; display: none; transform: rotate(-90deg); stroke: #fff; stroke-width: 3.5; }
+.is-uploading .file-chip:first-child .file-progress { display: block; }
+.file-progress circle:first-child { opacity: .3; }
+.file-progress circle:last-child { transition: stroke-dasharray .2s linear; }
 .footnote { width: min(752px, 100%); margin: 0 auto 6px; color: var(--muted); text-align: center; overflow-wrap: anywhere; font-size: 12px; }
 .footnote:empty { position: absolute; width: 0; margin: 0; }
 .footnote.error { color: var(--error); }
@@ -667,13 +691,12 @@ article.message:focus-visible .message-body { outline: 2px solid var(--focus); o
 .play-bar-go:hover { background: rgb(255 255 255 / .16); }
 .play-bar-go:disabled { opacity: .6; cursor: default; }
 
-.composer.is-recording .composer-row { display: none; }
+.composer.is-recording .composer-row, .is-recording .composer-field:has(> #attachment-queue[hidden]) { display: none; }
 #voice-controls { min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
 #voice-state { font-size: 13px; font-weight: 600; }
 #voice-state::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--error); }
 #voice-time { font-size: 13px; font-variant-numeric: tabular-nums; }
 #voice-controls button { min-height: 36px; }
-#voice-preview { display: block; width: min(300px, 100%); height: 40px; margin: 0 0 6px; }
 
 /* The play bar: a strip at the top of the screen, above every view's own top bar, while an attachment
    opens or plays. The same blue in light and dark themes; white on it keeps AA contrast. */
@@ -693,17 +716,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--focus); o
 .play-bar-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #fff; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
 .play-bar-close:hover { background: rgb(255 255 255 / .16); }
 .play-bar button:focus-visible, .play-bar input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-
-.send-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: min(704px, 100%); margin: 0 auto 8px; color: var(--muted); font-size: 13px; }
-.send-progress p { flex: 1 1 100%; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.send-progress progress { flex: 1 1 8rem; min-width: 0; height: 6px; accent-color: var(--contrast); }
-#send-progress-percent { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
-#send-cancel { min-height: 32px; padding: 4px 12px; }
-
-@media (min-width: 641px) {
-  #attachment-queue { margin-bottom: 8px; padding: 8px 4px 0; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; background: var(--hover); border: 1px solid var(--border); border-radius: 16px; }
-  .send-progress { padding: 10px 12px; color: var(--contrast); background: var(--hover); border: 1px solid var(--border); border-radius: 12px; }
-}
 
 .danger-quiet { color: var(--error); border-color: var(--error); background: transparent; }
 .revoke:enabled:hover, .danger-quiet:enabled:hover { background: var(--hover); }

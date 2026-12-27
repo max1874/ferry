@@ -21,6 +21,16 @@ Two costs are accepted: choosing an expiry takes one more tap than a separate ti
 
 Touch targets are at least 44 CSS pixels on Web, 48 dp on Android and 44 pt on iOS, at every text size.
 
+## Queued photos and files
+
+**Decided (Max, 2026-12-27)**, replacing the framed queue panel above the field, in the manner of the ChatGPT iOS app, on Web, Android and iOS: what is queued sits inside the field, above the text, as a row of square tiles that scrolls sideways.
+
+- A photo or a video fills its tile; a video also shows its length. A recording shows its length and plays in place. Anything else, including a picture this device cannot decode, shows its kind, name and size.
+- Each tile has its own remove button. On iOS and Android a long press also offers **Remove all**. There is no heading, count or Clear button.
+- Text can be typed beside the queue. One Send publishes the files in order, then the text as its own message; see the [product core](product-core.md#product-principles).
+- While sending, the file in flight carries a progress ring, the row starts at that file, the text and the queue are locked, and **Stop** stands in Send's place. A confirmed file leaves the row.
+- The wide Web bar holds the same tiles.
+
 ## Wide Web composer
 
 The wide bar keeps **+**, the timer, the editor, the microphone and Send side by side, with the hint "Send to other devices". Web chooses between the two arrangements from the composer's own width, not the viewport's, so an expanded sidebar counts: the wide bar needs room for its controls plus the larger of 200 px and 12 times the editor's font size. The rule does not depend on which controls are showing, so choosing an expiry or typing never switches the arrangement.
@@ -40,4 +50,5 @@ The wide bar keeps **+**, the timer, the editor, the microphone and Send side by
 4. Choose an expiry from **+**: the duration appears beside it, the next send carries it, and a confirmed send returns to the default. Repeat while replying. With expiring messages off in Settings, **+** has no expiry entry.
 5. Resize a focused Web composer across the boundary with a draft, a selection and active composed text: the editor, draft, focus, selection and composition survive.
 6. Reach **+**, the editor and the action by keyboard, and send from there. The action that is not showing is absent from hit testing and accessibility navigation.
-7. Review Light and Dark at rest, with a draft, with a queue and with a set expiry, and at a large text size.
+7. Queue one photo, several photos, and a video, a recording and a document together, then type beside them and send: the files arrive in order, then the text. Stop during a file, and separately make the text fail after its files: everything unsent stays, and the next Send repeats nothing the server confirmed.
+8. Review Light and Dark at rest, with a draft, with a queue and with a set expiry, and at a large text size.

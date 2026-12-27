@@ -157,4 +157,4 @@ Status: shipped and visually exercised on the deployed test-server instance.
 
 ## Attachment queue — current source
 
-- **Observed**: the single attachment above is now a queue. Photos and Files accept several files, a drop on the chat adds files, and a pasted image joins the queue; each queued file has its own chip and remove control, and only Send publishes them, in order. The non-goal "no multi-select" in the scope card no longer holds. See the [product core](product-core.md#product-principles).
+- **Observed**: the single attachment above is now a queue. Photos and Files accept several files, a drop on the chat adds files, and a pasted image joins the queue; each queued file has its own tile and remove control inside the message field ([composer layout](composer-layout.md#queued-photos-and-files)), and only Send publishes them, in order. The non-goal "no multi-select" in the scope card no longer holds. See the [product core](product-core.md#product-principles).

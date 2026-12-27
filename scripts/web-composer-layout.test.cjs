@@ -328,6 +328,8 @@ test('every attachment entry offers Send without sending or changing the draft',
     await page.locator('#attach').focus();
     const box = await geometry(page);
     assertCompact(box, 'send');
+    const tile = await queue.boundingBox();
+    assert.ok(tile.x >= box.composer.left && tile.y >= box.composer.top && tile.y + tile.height <= box.row.top + 1, label + ' sits inside the field, above the text');
     assert.equal(await send.isEnabled(), true, label);
     assert.equal(box.placeholder, 'Message', label);
     assert.equal(await input.inputValue(), expectedDraft, label);
@@ -362,8 +364,7 @@ test('every attachment entry offers Send without sending or changing the draft',
     element.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData}));
     return {before, after: document.activeElement.id};
   }, png);
-  assert.deepEqual(pasteFocus, {before: 'text', after: 'send'},
-    'Pasting must synchronously hand focus to Send when it disables the editor, including under reduced motion');
+  assert.deepEqual(pasteFocus, {before: 'text', after: 'text'}, 'The text can go on under a pasted image');
   await review('Image paste', draft);
 
   await page.locator('#settings-button').click();

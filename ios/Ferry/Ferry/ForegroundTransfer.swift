@@ -169,6 +169,8 @@ nonisolated struct UploadProgress: Equatable, Sendable {
     var label: String { "Sending \(position) of \(count): \(name)" }
     var fraction: Double { total > 0 ? min(1, max(0, Double(done + written) / Double(total))) : 0 }
     var percent: Int { Int(fraction * 100) }
+    /// The file in flight alone, for its tile.
+    var fileFraction: Double { size > 0 ? min(1, Double(written) / Double(size)) : 0 }
 
     /// URLSession's count for this file's request body (multipart header and trailer included); it never moves back.
     mutating func record(sent: Int64, of expected: Int64) {

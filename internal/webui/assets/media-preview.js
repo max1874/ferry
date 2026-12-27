@@ -245,5 +245,5 @@ const FerryMedia = (() => {
 
   // A recalled message cannot keep playing anywhere.
   function forget(id) { if (active?.id === id) active.stop(); }
-  return {kind, player, check, forget, stop: () => active?.stop()};
+  return {kind, player, check, forget, clock, stop: () => active?.stop()};
 })();

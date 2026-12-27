@@ -62,7 +62,7 @@ function createVoiceRecorder({session, beforeStart, stage, report, changed}) {
         clear(visit);
         if (!keep || !blob.size) { report('No voice message was saved. Please try recording again.'); return; }
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        stage(new File([blob], `Voice-${stamp}.${format[1]}`, {type: blob.type}));
+        stage(new File([blob], `Voice-${stamp}.${format[1]}`, {type: blob.type}), timer.textContent);
       };
       mediaRecorder.onerror = () => { if (active === visit) discard('Recording failed. Check the microphone and try again.'); };
       for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => {

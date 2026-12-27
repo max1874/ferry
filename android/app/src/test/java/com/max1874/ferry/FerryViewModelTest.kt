@@ -175,6 +175,41 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun theTextFollowsItsFilesAndARetryAfterItsRefusalSendsOnlyTheText() = runTest {
+        val order = mutableListOf<String>()
+        var refuse = true
+        val service = FakeService().apply {
+            sendFileResult = { file -> order += file.uri; textMessage(order.size) }
+            sendTextResult = { text -> order += text; if (refuse) { refuse = false; error("busy") }; textMessage(order.size) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("the words"); model.pick("a", "b"); runCurrent()
+        model.send(); runCurrent()
+        assertEquals(listOf("a", "b", "the words"), order)
+        assertTrue(model.state.value.files.isEmpty()); assertNull(model.state.value.upload)
+        assertEquals("the words", model.state.value.draft)
+        assertTrue(model.state.value.sendError!!.startsWith("The files were sent, but not your text: busy"))
+        model.send(); runCurrent()
+        assertEquals(listOf("a", "b", "the words", "the words"), order)
+        assertEquals("", model.state.value.draft); assertNull(model.state.value.sendError)
+        model.disconnect()
+    }
+
+    @Test fun aStoppedOrRefusedSendHoldsTheTextBack() = runTest {
+        val inFlight = CompletableDeferred<Unit>()
+        val service = FakeService().apply { sendFileResult = { inFlight.await(); textMessage(1) } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.pick("a"); runCurrent()
+        model.updateDraft("x".repeat(64 * 1024 + 1)); model.send(); runCurrent()
+        assertTrue(service.fileWrites.isEmpty()); assertTrue(model.state.value.sendError!!.contains("64 KiB"))
+        model.updateDraft("the words"); model.send(); runCurrent()
+        model.stopUploads(); inFlight.complete(Unit); runCurrent()
+        assertTrue(model.state.value.files.isEmpty()); assertTrue(service.sentTexts.isEmpty())
+        assertEquals("the words", model.state.value.draft)
+        assertEquals("Stopped. The files were sent; your text was not.", model.state.value.sendError)
+        model.disconnect()
+    }
+
     @Test fun aTextSendShowsNoUploadBar() = runTest {
         val pending = CompletableDeferred<FerryMessage>()
         val model = connectedComposer(MemoryContentStore(), FakeService().apply { sendTextResult = { pending.await() } })
@@ -454,6 +489,7 @@ class FerryViewModelTest {
                 if (uploads.size == 2) throw FerryProtocolException("offline")
                 textMessage(uploads.size)
             }
+            sendTextResult = { textMessage(9) }
         }
         val model = model(service, this, content)
         model.updateServerAddress("http://10.0.0.2:42817")
@@ -481,8 +517,9 @@ class FerryViewModelTest {
         runCurrent()
         assertEquals(listOf(uris[0], uris[1], uris[1], uris[2]), uploads)
         assertEquals(3, opens)
-        assertEquals(3, model.state.value.messages.size)
-        assertEquals("keep my draft", model.state.value.draft)
+        assertEquals(4, model.state.value.messages.size)
+        assertEquals("", model.state.value.draft)
+        assertEquals(listOf("default" to "keep my draft"), service.sentTexts) // Once, after the last file.
         assertTrue(model.state.value.files.isEmpty())
         assertTrue(staged.all { runCatching { it.open(content) }.exceptionOrNull() is ClosedChannelException })
         model.disconnect()
@@ -2228,7 +2265,7 @@ class FerryViewModelTest {
     @Test fun recordingQueuesOnlyOnStopAndOnlyExplicitSendConsumesIt() = runTest {
         val content = MemoryContentStore()
         val attempts = mutableListOf<String>(); val payloads = mutableListOf<String>()
-        val peer = FakeService().apply { sendFileResult = { selected ->
+        val peer = FakeService().apply { sendTextResult = { textMessage(9) }; sendFileResult = { selected ->
             attempts += selected.name
             if (selected.mediaType == "audio/mp4") {
                 payloads += selected.open(content).bufferedReader().use { it.readText() }
@@ -2263,7 +2300,7 @@ class FerryViewModelTest {
             assertEquals(listOf(original.file.name, voice.file.name, voice.file.name), attempts)
             assertEquals(List(2) { "stand-in for encoded bytes" }, payloads)
             assertTrue(runCatching { voice.file.open(content) }.exceptionOrNull() is ClosedChannelException)
-            assertEquals("keep text", model.state.value.draft)
+            assertEquals("", model.state.value.draft); assertEquals(listOf("default" to "keep text"), peer.sentTexts)
         }
         model.disconnect()
     }
@@ -2336,7 +2373,7 @@ class FerryViewModelTest {
                 if (attempts.size == 2) error("unconfirmed")
             }
             textMessage(attempts.size)
-        } }
+        }; sendTextResult = { textMessage(9) } }
         val model = connectedComposer(content, peer)
         model.updateDraft("keep this"); model.pick("existing"); runCurrent()
         var revoked = 0
@@ -2362,7 +2399,7 @@ class FerryViewModelTest {
             assertTrue(runCatching { queued.file.open(content) }.exceptionOrNull() is ClosedChannelException)
         }
         assertEquals(listOf("application/octet-stream", "image/jpeg", "image/jpeg"), attempts)
-        assertEquals("keep this", model.state.value.draft); model.disconnect()
+        assertEquals("", model.state.value.draft); assertEquals(listOf("default" to "keep this"), peer.sentTexts); model.disconnect()
     }
 
     @Test fun acceptedCameraPreparationCanBeCanceledBeforeTheSnapshotIsQueued() = runTest {

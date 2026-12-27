@@ -428,15 +428,16 @@ final class AppModel {
         } catch { handle(error, generation: current) }
     }
 
-    /// Sends the text draft, or else every queued file in order, each confirmed
-    /// before the next starts. A failure keeps that file and the rest queued,
-    /// so a retry never resends a file the server already confirmed. Files
-    /// queued meanwhile wait for the next Send.
+    /// Sends every queued file in order, then the text as the message after them,
+    /// each confirmed before the next starts. A failure keeps that file, the rest
+    /// and the text, so a retry never resends what the server already confirmed.
+    /// Files queued meanwhile wait for the next Send.
     func send() async {
         guard let endpoint, let token, canSend else { return }
         if timeline.protected { if let task = sendAgent() { await task.value }; return }
         // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
-        guard !files.isEmpty || draft.utf8.count <= 65_536 else {
+        let hasText = !draft.allSatisfy(\.isWhitespace)
+        guard !hasText || draft.utf8.count <= 65_536 else {
             sendError = "Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."
             return
         }
@@ -468,42 +469,41 @@ final class AppModel {
             }
         }
         do {
-            if sending.isEmpty {
-                let task = Task { [client] in
-                    if let replyTo {
-                        return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry, replyTo: replyTo, replyGroup: replyGroup)
-                    }
-                    return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry)
-                }
+            let total = files.reduce(Int64(0)) { $0 + $1.size }
+            var confirmed: Int64 = 0
+            for (index, id) in sending.enumerated() {
+                guard current == generation, !Task.isCancelled, !cancellingUpload else { return }
+                guard let file = files.first(where: { $0.id == id }) else { continue }
+                guard file.size <= maxFileBytes else { throw TransferIO.overLimit(file.name, limit: maxFileBytes) }
+                upload = UploadProgress(file: id, position: index + 1, count: sending.count, name: file.name, done: confirmed, size: file.size, total: total)
+                let progress = uploadReporter(file: id)
+                let task = Task { [client] in try await client.sendFile(endpoint: endpoint, token: token, file: file, progress: progress) }
                 sendTask = task
                 let message = try await task.value
                 guard current == generation else { return }
                 append([ownReceipt(message)])
-                if sentDraftRevision == draftRevision { draft = "" }
-                if let replyTo, replyDraft?.id == replyTo { replyDraft = nil }
-                resetExpiry()
-                if expiry != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
-            } else {
-                let total = files.reduce(Int64(0)) { $0 + $1.size }
-                var confirmed: Int64 = 0
-                for (index, id) in sending.enumerated() {
-                    guard current == generation, !Task.isCancelled, !cancellingUpload else { return }
-                    guard let file = files.first(where: { $0.id == id }) else { continue }
-                    guard file.size <= maxFileBytes else { throw TransferIO.overLimit(file.name, limit: maxFileBytes) }
-                    upload = UploadProgress(file: id, position: index + 1, count: sending.count, name: file.name, done: confirmed, size: file.size, total: total)
-                    let progress = uploadReporter(file: id)
-                    let task = Task { [client] in try await client.sendFile(endpoint: endpoint, token: token, file: file, progress: progress) }
-                    sendTask = task
-                    let message = try await task.value
-                    guard current == generation else { return }
-                    append([ownReceipt(message)])
-                    imageSendReport.record(original: file, receipt: message)
-                    files.removeAll { $0.id == id }
-                    confirmed += file.size
-                    resetExpiry()
-                    if file.expiresIn != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
-                }
+                imageSendReport.record(original: file, receipt: message)
+                files.removeAll { $0.id == id }
+                confirmed += file.size
+                // The text still to come expires with its files, on a retry too.
+                if !hasText { resetExpiry() }
+                if file.expiresIn != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
             }
+            guard hasText, !Task.isCancelled, !cancellingUpload, isActive else { return }
+            let task = Task { [client] in
+                if let replyTo {
+                    return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry, replyTo: replyTo, replyGroup: replyGroup)
+                }
+                return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry)
+            }
+            sendTask = task
+            let message = try await task.value
+            guard current == generation else { return }
+            append([ownReceipt(message)])
+            if sentDraftRevision == draftRevision { draft = "" }
+            if let replyTo, replyDraft?.id == replyTo { replyDraft = nil }
+            resetExpiry()
+            if expiry != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
@@ -518,6 +518,9 @@ final class AppModel {
                 if !sending.isEmpty, let remaining = files.first {
                     sendError = "Could not confirm \(remaining.name): \(error.localizedDescription)" +
                         (uncertain ? " Check the timeline before retrying." : "")
+                } else if !sending.isEmpty {
+                    sendError = "The files were sent, but not your text: \(error.localizedDescription)" +
+                        (uncertain ? " Check the timeline before retrying." : "")
                 } else {
                     sendError = error.localizedDescription
                 }
@@ -526,13 +529,16 @@ final class AppModel {
         }
     }
 
-    /// The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the interrupted one
-    /// included, stay queued for another Send. The send reports it once it has unwound.
+    /// A file Send is under way, its closing text included. The composer keeps what it is sending until then.
+    var sendingFiles: Bool { upload != nil }
+
+    /// Stops the file in flight now. Confirmed files stay sent; the rest, the interrupted one included, and the text
+    /// stay for another Send. The send reports it once it has unwound.
     func cancelUpload() {
         if timeline.protected, agent.pending?.id == "" {
             interruptAgent(); refreshAgentIfDue(force: true); return
         }
-        guard isSending, upload != nil, !cancellingUpload else { return }
+        guard isSending, upload != nil, !files.isEmpty, !cancellingUpload else { return }
         cancellingUpload = true
         sendTask?.cancel()
     }
@@ -555,7 +561,10 @@ final class AppModel {
 
     private func reportCancelledUpload(sending: [UUID]) {
         let queued = files.filter { sending.contains($0.id) }.count
-        guard queued > 0 else { return } // The last file was confirmed before Cancel took effect.
+        guard queued > 0 else { // The last file was confirmed before Stop took effect.
+            if !draft.allSatisfy(\.isWhitespace) { sendError = "Upload cancelled. The files were sent; your text was not." }
+            return
+        }
         var note = "Upload cancelled. \(sending.count - queued) of \(sending.count) sent; \(files.count) still queued."
         // Its whole body went out: the server may have stored it without answering yet.
         if let bar = upload, bar.bodySent, let interrupted = files.first(where: { $0.id == bar.file }) {

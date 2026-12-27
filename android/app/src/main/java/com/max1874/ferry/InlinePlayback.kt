@@ -206,7 +206,7 @@ private fun FailedPlayBar(name: String, close: () -> Unit) {
 }
 
 private val goToMessageIconPaths = listOf("M9 14l-4-4 4-4", "M5 10h11a4 4 0 1 1 0 8h-1")
-private val closeIconPaths = listOf("M6 6l12 12", "M18 6L6 18")
+internal val closeIconPaths = listOf("M6 6l12 12", "M18 6L6 18")
 
 /** The audio bar's controls: Play/Pause, seek and time. [NowPlayingBar] shows them all; a row has Play/Pause
  * in its file bar ([MediaPlayButton]) and only seek and time below it ([toggle] false). */
@@ -373,37 +373,38 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
     }
 }
 
-/** Local-only preview: Android duplicates the descriptor. No upload or playback ticket. */
-@Composable
-internal fun VoicePreviewButton(name: String, descriptor: FileDescriptor) {
-    val context = LocalContext.current.applicationContext
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val scope = rememberCoroutineScope()
-    var session by remember(descriptor) { mutableStateOf<RowPlayer?>(null) }
-    var request by remember { mutableStateOf<Job?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    fun close() { request?.cancel(); session = null }
-    LifecycleResumeEffect(descriptor) { onPauseOrDispose { close() } }
-    TextButton({
-        if (session == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            val player = RowPlayer()
-            session = player; failed = false
-            request = scope.launch {
-                try { player.playLocal(context, descriptor); if (session === player) session = null }
-                catch (error: CancellationException) { throw error }
-                catch (_: Exception) { if (session === player) failed = true }
-            }
+/** Local-only playback of an unsent recording: Android duplicates the descriptor. No upload or playback ticket. */
+internal class VoicePreview(private val scope: CoroutineScope, private val context: Context, private val descriptor: FileDescriptor) {
+    private var request: Job? = null
+    var player by mutableStateOf<RowPlayer?>(null); private set
+    var failed by mutableStateOf(false); private set
+
+    fun toggle() {
+        player?.let { if (it.ready) it.command(PlaybackCommand.Toggle); return }
+        val next = RowPlayer()
+        player = next; failed = false
+        request = scope.launch {
+            try { next.playLocal(context, descriptor) }
+            catch (error: CancellationException) { throw error }
+            catch (_: Exception) { if (player === next) failed = true }
+            finally { if (player === next) player = null }
         }
-    }, modifier = Modifier.semantics { contentDescription = "Preview $name" }) { Text("Listen") }
-    session?.let { player ->
-        AlertDialog(onDismissRequest = ::close, title = { Text(name) },
-            text = { Text(if (failed) "Cannot preview this recording. It is still queued."
-                else if (player.ready) "${mediaTime(player.position)} / ${mediaTime(player.duration)}" else "Opening recording…") },
-            confirmButton = { TextButton(::close) { Text("Close preview") } })
     }
+
+    fun close() { request?.cancel(); player = null }
 }
 
-private fun mediaTime(ms: Int): String = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
+/** Playback ends when the activity pauses or its tile goes away. */
+@Composable
+internal fun rememberVoicePreview(descriptor: FileDescriptor): VoicePreview {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val preview = remember(descriptor) { VoicePreview(scope, context, descriptor) }
+    LifecycleResumeEffect(preview) { onPauseOrDispose { preview.close() } }
+    return preview
+}
+
+internal fun mediaTime(ms: Int): String = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
 /** Gives a started player its picture back. After [MediaPlayer.setSurface] with null, Android's player shuts the video
  * decoder down; a new surface brings it back with a seek of the whole player to the previous sync frame, which for a

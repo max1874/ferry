@@ -24,8 +24,18 @@ nonisolated enum ImageSample {
         thumbnail(data, maxPixel: maxPixel, rasterTypes: nil)
     }
 
-    private static func thumbnail(_ data: Data, maxPixel: Int, rasterTypes: Set<String>?) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+    static func thumbnail(_ data: Data, maxPixel: Int, rasterTypes: Set<String>? = nil) -> CGImage? {
+        CGImageSourceCreateWithData(data as CFData, uncached).flatMap { thumbnail($0, maxPixel: maxPixel, rasterTypes: rasterTypes) }
+    }
+
+    /// Reads only what the small picture needs, never a whole original into memory.
+    static func thumbnail(_ url: URL, maxPixel: Int) -> CGImage? {
+        CGImageSourceCreateWithURL(url as CFURL, uncached).flatMap { thumbnail($0, maxPixel: maxPixel, rasterTypes: nil) }
+    }
+
+    private static var uncached: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
+
+    private static func thumbnail(_ source: CGImageSource, maxPixel: Int, rasterTypes: Set<String>?) -> CGImage? {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0, width <= 64_000_000 / height else { return nil }
