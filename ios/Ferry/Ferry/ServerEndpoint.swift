@@ -34,7 +34,7 @@ struct ServerEndpoint: Equatable, Sendable {
 
     /// The same server, addressing content in one timeline. Never falls back to Default.
     func scoped(_ id: String) throws -> ServerEndpoint {
-        guard Self.validTimelineID(id) else { throw FerryClient.ClientError.invalidResponse }
+        guard Self.validTimelineID(id) else { throw FerryClientError.invalidResponse }
         var copy = self
         copy.timeline = id
         return copy

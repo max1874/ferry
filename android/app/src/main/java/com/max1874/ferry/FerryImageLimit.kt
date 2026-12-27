@@ -15,3 +15,7 @@ object FerryImageLimit {
 }
 
 enum class FilePresentation { Image, File }
+
+internal fun photosAsFilesNotice(count: Int): String? = if (count == 0) null else
+    (if (count == 1) "1 photo sent as a file." else "$count photos sent as files.") +
+        " Increase Maximum image size in Settings → Timeline & sending to keep photos as images."

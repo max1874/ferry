@@ -149,6 +149,7 @@ final class AppModel {
     private var foregroundJobs: [UUID: () -> Void] = [:]
     private let client: any FerryServicing
     private let credentials: CredentialStoring
+    private let shareFile: URL?
     private let defaults: UserDefaults
     private let draftStore: ComposerDraftStore
     private var draftScope: ComposerDraftScope?
@@ -216,11 +217,12 @@ final class AppModel {
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
          defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil,
-         draftStore: ComposerDraftStore? = nil) {
+         draftStore: ComposerDraftStore? = nil, shareFile: URL? = nil) {
         self.voice = voice ?? VoiceRecording()
         self.camera = camera ?? CameraCapture()
         self.client = client
         self.credentials = credentials
+        self.shareFile = shareFile
         self.defaults = defaults
         self.draftStore = draftStore ?? ComposerDraftStore(defaults: defaults)
         // Keychain tokens outlive an uninstall; UserDefaults, which holds the server and the local lock, does not.
@@ -234,8 +236,28 @@ final class AppModel {
         expiryDefault = MessageExpiry.stored(defaults.integer(forKey: LocalPreferences.expiryDefaultKey))
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
-        localLock.privacyChanged = { [weak self] in self?.notifier.clear() }
+        localLock.privacyWillChange = { [weak self] in try ShareConnection.remove(at: self?.shareFile) }
+        localLock.privacyChanged = { [weak self] in
+            self?.notifier.clear()
+            self?.publishShareConnection()
+        }
         if localLock.hidesNotificationPreviews { notifier.clear() }
+    }
+
+    /// Only a confirmed device can become a share destination. Retire the old
+    /// policy first, so a failed write cannot leave an unlocked record behind.
+    private func publishShareConnection() {
+        guard let shareFile else { return }
+        do {
+            try ShareConnection.remove(at: shareFile)
+            guard sessionConfirmed, let endpoint, let currentDevice, let token,
+                  try credentials.token(for: endpoint.origin) == token else { return }
+            let expiry = !plainFeed && featureEnabled(LocalPreferences.expiringMessagesKey) ? expiryDefault : nil
+            try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id,
+                                lockRecord: localLock.shareRecord(), expiresIn: expiry).save(to: shareFile)
+        } catch {
+            credentialWarning = "Could not update sharing: \(error.localizedDescription)"
+        }
     }
 
     /// Synchronous writes belong to the authenticated scope, never to a late network callback.
@@ -398,6 +420,8 @@ final class AppModel {
             serverAddress = endpoint.origin
             do { try credentials.save(token: claim.token, for: endpoint.origin) }
             catch { credentialWarning = error.localizedDescription }
+            // Sharing must not keep using the previous server while this session is still unconfirmed.
+            publishShareConnection()
             accessPassword = ""
             // The legacy join receipt stays device/token; the session advertises the upload limit.
             await authenticate(generation: current)
@@ -933,6 +957,7 @@ final class AppModel {
         guard !localLock.locked, MessageExpiry.valid(seconds) else { return }
         defaults.set(seconds ?? 0, forKey: LocalPreferences.expiryDefaultKey)
         expiryDefault = seconds
+        publishShareConnection()
     }
 
     private func resetExpiry() { expiryOverride = nil }
@@ -945,6 +970,7 @@ final class AppModel {
 
     /// A switch changed in Settings: a feature turned off leaves its choice, dialog, screen or player here.
     func timelineFeaturesChanged() {
+        publishShareConnection()
         if !featureEnabled("ferry.display.tags") { tags.dropPanel() }
         if !featureEnabled(LocalPreferences.expiringMessagesKey) { resetExpiry() }
         if !featureEnabled(LocalPreferences.autoCleanupKey) { closeAutoCleanup() }
@@ -2200,6 +2226,7 @@ final class AppModel {
         files = []
         sendError = nil
         credentialWarning = nil
+        if retireDrafts { publishShareConnection() }
         return generation
     }
 
@@ -2237,9 +2264,11 @@ final class AppModel {
                 guard current == generation, isActive, !localLock.locked else { return }
                 usesPagedHistory = info.supportsHistory; plainFeed = !info.supportsHistory
             }
+            let newlyConfirmed = !sessionConfirmed
             sessionConfirmed = true
             TimelineSelection.save(timeline.id, in: defaults, origin: endpoint.origin, device: info.device.id)
             currentDevice = info.device
+            if newlyConfirmed { publishShareConnection() }
             restoreComposerDraft()
             loadTimelines()
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
@@ -2756,10 +2785,8 @@ final class AppModel {
         (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
-    /// A Ferry-coded 4xx other than 408 proves the server refused the request. Nothing else does.
     private static func definiteRefusal(_ error: Error) -> FerryAPIError? {
-        guard let api = error as? FerryAPIError, !api.code.isEmpty, (400..<500).contains(api.status), api.status != 408 else { return nil }
-        return api
+        (error as? FerryAPIError).flatMap { $0.isDefiniteRefusal ? $0 : nil }
     }
 
     /// Read the binding while the managed timeline is open: at most every 5 s from the poll, or on request.

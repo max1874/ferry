@@ -80,22 +80,8 @@ protocol FerryServicing {
     func retireImagePreviews(endpoint: ServerEndpoint, token: String)
 }
 
-struct FerryClient: FerryServicing {
-    nonisolated enum ClientError: LocalizedError, Equatable {
-        case unauthorized
-        case rejected(String)
-        case invalidResponse
-        case plainFeedOnly
-
-        var errorDescription: String? {
-            switch self {
-            case .unauthorized: "This device is no longer connected."
-            case .rejected(let message): message
-            case .invalidResponse: "The Ferry Server returned an invalid response."
-            case .plainFeedOnly: "Update your Ferry server for paged history and search."
-            }
-        }
-    }
+struct FerryClient: FerryServicing, FileUploading {
+    typealias ClientError = FerryClientError
 
     let session: URLSession
     let thumbnailSession: URLSession?
@@ -281,28 +267,12 @@ struct FerryClient: FerryServicing {
                               body: try MessageExpiry.textBody(text, expiresIn: expiresIn, replyTo: replyTo, replyGroup: replyGroup))
     }
 
-    func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {
-        let header = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(file.name))\"\r\nContent-Type: \(safeMediaType(file.mediaType))\r\n\r\n".utf8)
-        return try await TransferIO.multipart(file, header: header, trailer: Data("\r\n--\(boundary)--\r\n".utf8))
-    }
-
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
         try await sendFile(endpoint: endpoint, token: token, file: file, progress: { _, _ in })
     }
 
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MessagePayload {
-        let boundary = "Ferry-\(UUID().uuidString)"
-        let body = try await multipartBody(file, boundary: boundary)
-        defer { withExtendedLifetime(body) {} }
-        try Task.checkCancellation()
-        var request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/messages/file"), token: token)
-        request.timeoutInterval = 75
-        request.httpMethod = "POST"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
-        if let expiresIn = file.expiresIn { request.setValue(try MessageExpiry.header(expiresIn), forHTTPHeaderField: "X-Ferry-Expires-In") }
-        let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: UploadProgressDelegate(report: progress))
-        let message: MessagePayload = try decode(data, response, authenticated: true)
+        let message: MessagePayload = try await upload(endpoint: endpoint, token: token, file: file, progress: progress)
         guard message.file?.size == file.size else { throw ClientError.invalidResponse }
         return message
     }
@@ -442,35 +412,6 @@ struct FerryClient: FerryServicing {
         if let deviceKind { request.setValue(deviceKind, forHTTPHeaderField: "X-Ferry-Device-Kind") }
         let (data, response) = try await session.data(for: request)
         return try decode(data, response, authenticated: token != nil, structuredError: structuredError)
-    }
-
-    private func decode<T: Decodable>(_ data: Data, _ response: URLResponse, authenticated: Bool, structuredError: Bool = false) throws -> T {
-        guard let response = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
-        guard (200..<300).contains(response.statusCode) else {
-            if response.statusCode == 401, authenticated { throw ClientError.unauthorized }
-            if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data) {
-                if structuredError { throw FerryAPIError(status: response.statusCode, code: envelope.error.code, message: envelope.error.message) }
-                throw ClientError.rejected(envelope.error.message)
-            }
-            throw ClientError.invalidResponse
-        }
-        do { return try JSONDecoder().decode(T.self, from: data) }
-        catch { throw ClientError.invalidResponse }
-    }
-
-    /// A media type goes into a multipart header line, so anything that could
-    /// end that line or is not a plain `type/subtype` falls back to bytes.
-    private func safeMediaType(_ value: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "!#$&^_.+-/"))
-        guard value.split(separator: "/").count == 2, value.unicodeScalars.allSatisfy(allowed.contains) else {
-            return "application/octet-stream"
-        }
-        return value
-    }
-
-    private func safeFilename(_ value: String) -> String {
-        value.replacingOccurrences(of: "\\", with: "_").replacingOccurrences(of: "\"", with: "_")
-            .replacingOccurrences(of: "\r", with: "_").replacingOccurrences(of: "\n", with: "_")
     }
 
     private var nativeDeviceKind: String {
