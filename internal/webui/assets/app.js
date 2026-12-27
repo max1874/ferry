@@ -2656,14 +2656,23 @@ function followsNewest() {
 
 // Images and previews find their height after the chat was scrolled to its end.
 // Hold that end until the reader touches the chat or scrolls up.
-let holdsNewest = false, gliding = false;
+let holdsNewest = false, gliding = false, newestPlace = null;
 
 function showNewest(behavior = 'instant') {
   holdsNewest = true; gliding = behavior === 'smooth';
   window.scrollTo({top: document.documentElement.scrollHeight, behavior});
+  newestPlace = scrollPlace();
+}
+
+// A page that got shorter pulls the view up by at most that much; further up is the reader.
+function leftNewest(now) {
+  const old = newestPlace;
+  return !!old && now.viewport === old.viewport && now.y < old.y - Math.max(0, old.extent - now.extent) - 1;
 }
 
 function keepNewest() {
+  // The browser reports a scroll in its next frame, so a layout change can arrive first.
+  if (holdsNewest && leftNewest(scrollPlace())) holdsNewest = false;
   if (holdsNewest && canFollow() && sendPlace?.atEnd !== false && !nearChatBottom(1)) showNewest(gliding ? 'smooth' : 'instant');
 }
 
@@ -2677,8 +2686,8 @@ function releaseSendPlace() {
 function readerTravelled() {
   const old = lastScroll, now = lastScroll = scrollPlace();
   if (chatVisible()) {
-    if (nearChatBottom(1)) { gliding = false; holdsNewest = sendPlace?.atEnd !== false; }
-    else if (old && now.viewport === old.viewport && now.y < old.y && now.extent >= old.extent) holdsNewest = false;
+    if (nearChatBottom(1)) { gliding = false; holdsNewest = sendPlace?.atEnd !== false; newestPlace = now; }
+    else if (leftNewest(now) || old && now.viewport === old.viewport && now.y < old.y && now.extent >= old.extent) holdsNewest = false;
   }
   if (!sendPlace || !old || now.viewport !== old.viewport) return;
   // A shorter page clamps upward, and a taller page can anchor downward.

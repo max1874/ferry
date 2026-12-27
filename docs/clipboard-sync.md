@@ -66,7 +66,7 @@ This document exists so the next proposal does not have to rerun the same measur
 
 ## Known boundaries
 
-- **File messages have no copy button.** `execCommand` can only place plain text. Copying an image would mean returning to `ClipboardItem`, which reintroduces the HTTPS dependency.
+- **File messages have no copy button** (as withdrawn in 2026-09; images can be copied since 2026-12, see the [product core](product-core.md#core-actions)). `execCommand` can only place plain text. Copying an image would mean returning to `ClipboardItem`, which reintroduces the HTTPS dependency.
 - **`execCommand('copy')` is marked deprecated.** Every target browser still supports it. If it is ever removed, Web copying either moves to `navigator.clipboard.writeText` (secure context required) or falls back to the user selecting text and pressing Ctrl/Cmd+C.
 - **The Android copy button triggers no system notice on Android 12 and later**, because the notice applies only to reads. Writes need no permission.
 

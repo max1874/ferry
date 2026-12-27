@@ -23,8 +23,9 @@ internal fun FerryUiState.forRow(messages: List<FerryMessage>): FerryUiState {
     val downloadKeys = ids + messages.filterIsInstance<FerryMessage.File>().mapNotNull { it.batchId?.let(::groupDownloadKey) }
     val ownSaved = savedDownloads.filterKeys { it in downloadKeys }
     val ownDownload = downloadProgress?.takeIf { it.id in downloadKeys }
-    return if (own.size == images.size && ownProgress == agent.progress && ownSaved == savedDownloads && ownDownload == downloadProgress) this
-        else copy(images = own, agent = agent.copy(progress = ownProgress), savedDownloads = ownSaved, downloadProgress = ownDownload)
+    val ownCopy = imageCopy?.takeIf { it.key in downloadKeys }
+    return if (own.size == images.size && ownProgress == agent.progress && ownSaved == savedDownloads && ownDownload == downloadProgress && ownCopy == imageCopy) this
+        else copy(images = own, agent = agent.copy(progress = ownProgress), savedDownloads = ownSaved, downloadProgress = ownDownload, imageCopy = ownCopy)
 }
 
 /** [forRow], returning the previous instance while it is equal, so the row can skip recomposition. */

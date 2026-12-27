@@ -66,7 +66,7 @@
 
 ## 已知边界
 
-- **文件消息没有复制按钮**。`execCommand` 只能放纯文本。要复制图片必须回到 `ClipboardItem`，那会重新引入 HTTPS 依赖。
+- **文件消息没有复制按钮**（2026-09 撤回时的情况；2026-12 起可以复制图片，见[产品核心](product-core.zh-Hans.md#核心动作)）。`execCommand` 只能放纯文本。要复制图片必须回到 `ClipboardItem`，那会重新引入 HTTPS 依赖。
 - **`execCommand('copy')` 已被标记为废弃**。目前所有目标浏览器仍然支持。如果将来被移除，Web 端复制要么改用 `navigator.clipboard.writeText`（需要 secure context），要么退回让用户手动选中后 Ctrl/Cmd+C。
 - **Android 的复制按钮在 Android 12 及以上不会触发系统提示**，因为提示只针对读取。写入不需要权限。
 

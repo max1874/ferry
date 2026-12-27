@@ -67,6 +67,9 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     Box(Modifier.absoluteOffset { opened.point.round() }) {
                     if (tagMenu) TagMenu(members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
+                        val images = copyableImages(members)
+                        if (images.isNotEmpty()) DropdownMenuItem({ Text("Copy ${imageScope(images.size)}") },
+                            { menu = null; model.copyImages(images, groupDownloadKey(row.batch), opened.context) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                         DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(members, opened.context)?.let(groupSave) }, enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                         if (model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(members, opened.context) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
                         if (state.display.favorites && state.favorites.pollCursor != null) {
@@ -85,6 +88,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
             }
             if (state.display.tags) state.tags.errors[row.key]?.let { ErrorText(it) }
             RowDownloadFeedback(groupDownloadKey(row.batch), state, model, state.bulkRecall == null)
+            ImageCopyFeedback(groupDownloadKey(row.batch), state)
             if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val columns = if (maxWidth < 220.dp) 1 else 2
                 val lines = batchLines(row.members, columns, prepend = true) { it.file.canPreviewInline && state.display.automaticImages &&

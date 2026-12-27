@@ -633,6 +633,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 }
             }
             if (message is FerryMessage.File) RowDownloadFeedback(message.id, state, model, interactive)
+            ImageCopyFeedback(message.id, state)
             if (!browseOnly && state.timelineProtected) {
                 ReplyKeyboard(message, state, model)
                 if (message.agent) state.agent.progress.activity[message.id]?.let { ActivityDisclosure(it) }
@@ -650,6 +651,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     DropdownMenuItem({ Text("Copy") }, { menu = null; model.messageTextToCopy(message, actionContext)?.let { clipboard.setText(AnnotatedString(it)); confirmCopy(context) } }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id, actionContext) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
                 } else if (message is FerryMessage.File) {
+                    if (copyableImages(listOf(message)).isNotEmpty()) DropdownMenuItem({ Text("Copy image") },
+                        { menu = null; model.copyImages(listOf(message), message.id, actionContext) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
                 if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })

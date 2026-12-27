@@ -23,10 +23,19 @@
 - Removing or discarding a queued file releases its private copy; cancellation retires pending provider callbacks and partial copies. Native transfers remain foreground-only. The iOS Photos menu requests the system's current representation; neither Photos nor a clipboard provider guarantees access to the original library asset, so Ferry preserves the representation it actually receives rather than claiming impossible original-byte identity.
 - On iOS the **+** menu fills the same queue from **Photos** (several photos and videos) or **Files** (several files). See the [product core](product-core.md#product-principles) and [large-file boundaries](large-files.md).
 
+## Copying images out
+
+- **Decided (Max, 2026-12-26)**: a photo's menu starts with **Copy image** and a file group's menu with **Copy *n* images**, for the images among its shown members: at most 20, and 128 MiB together.
+- Each image is its own clipboard item, the way the system's photo apps copy a selection. How many of them one paste takes is up to the receiving app; Ferry's own message field takes the first.
+- PNG, JPEG and GIF keep their bytes, and WebP too on Android. HEIC and the rest, which few apps accept, become JPEG, or PNG on iPhone when they are transparent. On Android the converted copy is at most 4096 pixels on its longer side. HEIC cannot be converted before Android 9.
+- All images are read before the single clipboard write. Leaving Ferry, locking, disconnecting or switching timelines stops the copy and leaves the clipboard as it was: a write that lands later could replace what another app has copied since. For the same reason a copy does not write when something else was copied while its images loaded, in Ferry or elsewhere; on Android it does not write while another window has focus either.
+- On iPhone the pasteboard takes the bytes themselves. Android's clipboard holds `content://` addresses, so the copied images stay in `copied-images/` in the private cache and are served by a provider that only the pasting app may read from. They have to outlive Ferry's process and its lock, so they go when the next copy replaces them, or when this connection is removed.
+
 The dated acceptance results below describe the original paste feature, not validation of these newer image-policy or disk-snapshot changes.
 
 ## Pitfalls met during verification
 
+- **Observed (2026-12-26)**: Device Hub also sends what an app copies in the Simulator to the Mac clipboard, replacing what was there. Verify a copy with a build that writes to a named `UIPasteboard`.
 - Xcode 27 Device Hub copies the Mac clipboard into the Simulator when its Paste menu is used, replacing whatever was put there with `simctl`. The image has to be placed on the Simulator pasteboard immediately before Paste is pressed.
 - The Android emulator's Chrome did not open its long-press menu for injected touches, and the system share sheet had no Copy action, so the Android check put a `content://` image on the clipboard from a throwaway helper app with its own ContentProvider, the way a screenshot tool does.
 
