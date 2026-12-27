@@ -23,6 +23,8 @@ enum FerryTheme {
     static let secondaryText = Color(uiColor: secondaryUIColor)
     static let errorText = color(0xB42318, 0xFFB4AB)
     static let warningText = color(0x805000, 0xFFD083)
+    /// Behind a note over a photo, the same in either appearance: solid, so it holds over any image.
+    static let viewerNote = Color(red: 62 / 255, green: 63 / 255, blue: 68 / 255)
 
     private static func color(_ light: UInt32, _ dark: UInt32,
                               increasedLight: UInt32? = nil, increasedDark: UInt32? = nil) -> Color {

@@ -83,7 +83,7 @@ Web checks while a Ferry tab is open; closing every tab stops notifications. And
 
 ### Browse images and recordings
 
-Open an image to browse originals in the current view. HEIC/HEIF may use a server-rendered JPEG for display; downloads retain the original bytes. iOS Photos supplies the system picker's current representation, and Ferry preserves what it receives. Native photo/video capture and voice recording stage the result for review before Send. Web microphone access needs a permitted secure context; on plain HTTP LAN addresses, an audio file can be selected instead.
+Open an image to browse originals in the current view. HEIC/HEIF may use a server-rendered JPEG for display; downloads retain the original bytes. On iPhone and Android, **Save to Photos** puts the original in your photo library (Pictures/Ferry on Android 10+). iOS Photos supplies the system picker's current representation, and Ferry preserves what it receives. Native photo/video capture and voice recording stage the result for review before Send. Web microphone access needs a permitted secure context; on plain HTTP LAN addresses, an audio file can be selected instead.
 
 Supported audio/video can play inline and continue in the play bar while moving within the app. The bar can return to its original message. MKV remains download-only. Android asks before saving and publishes completed files in Downloads/Ferry on Android 10+; older Android uses its system save picker.
 

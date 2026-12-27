@@ -153,6 +153,11 @@ internal class TestDownloadHost(var notifications: Boolean = true) : DownloadHos
         events += "create $name $uri"
         return uri
     }
+    override fun createPhoto(name: String, mediaType: String): String {
+        val uri = "content://media/images/${++next}"
+        events += "create photo $name $mediaType $uri"
+        return uri
+    }
     override fun publish(uri: String) { publishError?.let { throw it }; events += "publish $uri" }
     override fun notifies() = notifications
     override fun requestable() = false

@@ -4,7 +4,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-data class SavedDownload(val name: String, val uri: String)
+/** [photo]: in the photo collection rather than Downloads. */
+data class SavedDownload(val name: String, val uri: String, val photo: Boolean = false) {
+    val folder get() = if (photo) "Pictures/Ferry" else "Downloads/Ferry"
+}
+
+/** A save of one message's file; [photo]: into the photo collection. */
+data class MessageSave(val messageId: String, val photo: Boolean)
 
 internal fun groupDownloadKey(batch: String) = "group:$batch"
 data class DownloadProgress(val id: String, val name: String, val written: Long, val total: Long?)

@@ -73,6 +73,7 @@ struct TimelineBlockView<Member: View>: View {
                 ImageCopyNote(note: model.imageCopy.note.flatMap { note in
                     note.key == block.id || block.members.contains { $0.id == note.key } ? note : nil
                 })
+                PhotoSaveNote(phase: block.members.lazy.compactMap { model.photoSave.phases[$0.id] }.first)
             }
             if !grouped || open {
                 BatchLayout { ForEach(block.members) { message in row(message, grouped).id(message.id) } }

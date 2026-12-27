@@ -652,7 +652,10 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 } else if (message is FerryMessage.File) {
                     if (copyableImages(listOf(message)).isNotEmpty()) DropdownMenuItem({ Text("Copy image") },
                         { menu = null; model.copyImages(listOf(message), message.id, actionContext) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
-                    DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
+                    val photo = message.file.canPreviewInline && model.systemDownloads
+                    if (photo) DropdownMenuItem({ Text("Save to Photos") }, { menu = null; model.saveToPhotos(message) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
+                    DropdownMenuItem({ Text(if (photo) "Save to Files" else "Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy,
+                        leadingIcon = { ActionMenuIcon(if (photo) folderIconPaths else saveIconPaths) })
                 }
                 if (model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message, actionContext) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
                 if (state.search != null) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })

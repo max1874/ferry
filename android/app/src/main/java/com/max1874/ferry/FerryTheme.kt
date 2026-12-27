@@ -42,6 +42,10 @@ internal data class FerryColors(
     val queueOutline: Color get() = divider
 }
 
+/** Buttons over a photo, the same in either appearance: solid, so they hold over any image. */
+internal val viewerControl = Color(0xFF3E3F44)
+internal val viewerControlPressed = Color(0xFF57585E)
+
 private val lightColors = FerryColors(
     canvas = Color(0xFFF5F5F7),
     navigation = Color(0xFFEBECEF),

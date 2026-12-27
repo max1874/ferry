@@ -775,10 +775,11 @@ class FerryViewModelTest {
         FerryFile("notes.md", "text/plain", 400, "/api/v1/files/0123456789abcdef0123456789abcdef"),
     )
 
-    private fun TestScope.systemDownloadModel(service: FakeService, host: TestDownloadHost, content: ContentStore = MemoryContentStore()): FerryViewModel {
+    private fun TestScope.systemDownloadModel(service: FakeService, host: TestDownloadHost, content: ContentStore = MemoryContentStore(),
+        file: FerryMessage.File = systemDownloadFile): FerryViewModel {
         service.joinResult = { AccessClaim(device(), "token") }
         service.messagesResult = { after, retraction ->
-            MessagesPage(if (after < 1) listOf(systemDownloadFile) else emptyList(), maxOf(after, 1), nextRetractionCursor = retraction)
+            MessagesPage(if (after < 1) listOf(file) else emptyList(), maxOf(after, 1), nextRetractionCursor = retraction)
         }
         val model = FerryViewModel(service, MemoryCredentials(), MemorySettings(), content, "Android", this,
             StandardTestDispatcher(testScheduler), elapsedMillis = { 0L }, downloads = host)
@@ -838,6 +839,21 @@ class FerryViewModelTest {
         assertNull(model.state.value.downloadProgress)
         model.openDownload(saved)
         assertTrue(host.events.contains("open notes.md ${saved.uri}"))
+        model.disconnect()
+    }
+
+    @Test fun aPhotoIsPublishedInThePhotoCollectionWithoutNotifications() = runTest {
+        val host = TestDownloadHost()
+        val photo = systemDownloadFile.copy(file = systemDownloadFile.file.copy(name = "IMG_4821.HEIC", mediaType = "image/heic"))
+        val model = systemDownloadModel(FakeService(), host, MemoryContentStore(), photo)
+        assertTrue(model.saveToPhotos(photo))
+        runCurrent()
+        val uri = "content://media/images/1"
+        assertEquals(listOf("create photo IMG_4821.HEIC image/heic $uri", "publish $uri"),
+            host.events.filter { it.startsWith("create") || it.startsWith("publish") })
+        assertFalse(host.events.any { it.startsWith("progress") || it.startsWith("finished") })
+        assertEquals(SavedDownload("IMG_4821.HEIC", uri, photo = true), model.state.value.savedDownload)
+        assertEquals(MessageSave(photo.id, photo = true), model.state.value.lastSave)
         model.disconnect()
     }
 
