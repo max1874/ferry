@@ -3,7 +3,6 @@
 function createTimelineInteractions({quote: suppliedQuote, context, input, send, prefill, accepted, captureDraft = () => null, captureFiles, upload, fileError = () => '', recalled, currentRow, changed, request, lostSession, recheck}) {
   const $ = id => document.getElementById('interaction-' + id);
   const bar = $('bar'), opener = $('commands'), menu = $('menu'), check = $('check'), fresh = $('new');
-  const normalHint = input.placeholder;
   let abandonReview = 0, pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
   // A settled notice describes one draft (or a reply button and an empty draft).
   // Pending/uncertain work owns feedback independently of edits in the textarea.
@@ -163,8 +162,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     menus.set(m.id, entry); updateGroup(row, c);
   }
   function syncHint(c = context()) {
-    input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint :
-      input.form?.classList.contains('is-compact') ? '' : normalHint;
+    input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : '';
   }
   function sync() {
     const c = context(), ready = canSend(c), validQuote = quote.sync(c, !!pending);

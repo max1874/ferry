@@ -261,7 +261,7 @@ test('background taps and Escape dismiss focus without modifying the draft', asy
   await input.press('Escape');
   const wide = await geometry(page);
   assertInline(wide);
-  assert.equal(wide.placeholder, 'Send to other devices');
+  assert.equal(wide.placeholder, '');
   assert.equal(wide.send.visible, true);
   assert.deepEqual(writes, [], 'Dismissing the editor never sends');
   assert.deepEqual(errors, []);
@@ -494,7 +494,7 @@ test('Light and Dark show the resting, focused, draft, attachment and wide compo
     assertInline(wide);
     assert.equal(wide.send.visible, true);
     assert.equal(wide.send.disabled, true);
-    assert.equal(wide.placeholder, 'Send to other devices');
+    assert.equal(wide.placeholder, '');
     await screenshot(page, 'composer-' + theme + '-wide.png');
   }
   assert.deepEqual(errors, []);

@@ -9,7 +9,7 @@
 ## The row
 
 - **+** opens Photos, Files, the camera choices where the platform has them, and **Message expiry**. It stays at the field's lower left as the field grows.
-- **Decided (Max, 2026-12-27)**, replacing the **Message** hint: an empty field shows no text of its own; screen readers still call it Message. Replies, the Agent timeline and captions keep their hints: in the middle at rest, beside the caret while editing, and where the text starts while files are queued.
+- **Decided (Max, 2026-12-27)**, replacing the **Message** hint and, in the wide Web bar, "Send to other devices": an empty field shows no text of its own; screen readers still call it Message. Replies, the Agent timeline and captions keep their hints: in the middle at rest, beside the caret while editing, and where the text starts while files are queued.
 - The field's trailing end holds one action: the microphone, or Send once the draft has something other than whitespace or any attachment is queued or being prepared. Both take the same room, so changing one for the other never rewraps the text.
 - Opening the keyboard moves the row up and the hint to the caret, and changes nothing else. The caret shows the focus; the field has no focus outline.
 - The field grows upward to five lines, then scrolls.
@@ -33,7 +33,7 @@ Touch targets are at least 44 CSS pixels on Web, 48 dp on Android and 44 pt on i
 
 ## Wide Web composer
 
-The wide bar keeps **+**, the timer, the editor, the microphone and Send side by side, with the hint "Send to other devices". Web chooses between the two arrangements from the composer's own width, not the viewport's, so an expanded sidebar counts: the wide bar needs room for its controls plus the larger of 200 px and 12 times the editor's font size. The rule does not depend on which controls are showing, so choosing an expiry or typing never switches the arrangement.
+The wide bar keeps **+**, the timer, the editor, the microphone and Send side by side. Web chooses between the two arrangements from the composer's own width, not the viewport's, so an expanded sidebar counts: the wide bar needs room for its controls plus the larger of 200 px and 12 times the editor's font size. The rule does not depend on which controls are showing, so choosing an expiry or typing never switches the arrangement.
 
 ## Editing continuity
 
