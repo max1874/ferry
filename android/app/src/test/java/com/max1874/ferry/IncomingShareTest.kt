@@ -106,6 +106,8 @@ class IncomingShareTest {
         val titled = Intent(Intent.ACTION_SEND, Uri.parse(link)).putExtra(Intent.EXTRA_TEXT, "Paid")
         assertEquals(IncomingShare(text = "Paid\n$link"), incomingShare(titled) { false })
         assertEquals(IncomingShare(text = "Paid $link"), incomingShare(titled.putExtra(Intent.EXTRA_TEXT, "Paid $link")) { false })
+        val typed = Intent(Intent.ACTION_SEND).setDataAndType(Uri.parse(link), "text/plain").putExtra(Intent.EXTRA_TEXT, "Paid")
+        assertEquals(IncomingShare(text = "Paid\n$link"), incomingShare(typed) { false })
         val rich = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_HTML_TEXT, "<b>Bold</b> text")
         assertEquals(IncomingShare(text = "Bold text"), incomingShare(rich) { false })
         val texts = Intent(Intent.ACTION_SEND_MULTIPLE).apply {

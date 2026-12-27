@@ -50,17 +50,18 @@ internal fun incomingShare(intent: Intent, canRead: (Uri) -> Boolean): ShareInpu
             ?: intent.sharedText(Intent.EXTRA_HTML_TEXT)?.let {
                 Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString().takeUnless(String::isBlank)
             }
+        val uris = streams.ifEmpty { items.mapNotNull { it.uri } }.ifEmpty { listOfNotNull(intent.data) }
+        fun withLinks(text: String?): IncomingShare {
+            val links = uris.filter { it.isWebLink() }.map(Uri::toString).filterNot { text.orEmpty().contains(it) }
+            return IncomingShare(text = (listOfNotNull(text) + links).joinToString("\n"))
+        }
         // ClipData can carry permission grants, captions or a link preview. It is not a
         // second attachment list to append to, or an exact copy of EXTRA_STREAM.
         if (streams.isEmpty() && intent.type?.startsWith("text/", ignoreCase = true) == true) {
-            (text ?: clipText)?.let { return IncomingShare(text = it) }
+            (text ?: clipText)?.let { return withLinks(it) }
         }
-        val uris = streams.ifEmpty { items.mapNotNull { it.uri } }.ifEmpty { listOfNotNull(intent.data) }
         if (uris.isNotEmpty()) {
-            if (uris.all { it.isWebLink() }) {
-                val links = uris.map(Uri::toString).filterNot { text.orEmpty().contains(it) }
-                return IncomingShare(text = (listOfNotNull(text) + links).joinToString("\n"))
-            }
+            if (uris.all { it.isWebLink() }) return withLinks(text)
             val readable = try {
                 uris.all { it.scheme == "content" && !it.authority.isNullOrBlank() && canRead(it) }
             } catch (_: SecurityException) {
