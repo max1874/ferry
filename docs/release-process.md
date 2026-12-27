@@ -7,7 +7,8 @@ This document owns Ferry's release identity, how a CI candidate becomes a publis
 ## Release identity
 
 - **Decided (Max, 2026-09-14)**: the first version is `1.0.0`, tagged `v1.0.0`. Versions are fixed and published by hand; there is no rolling `edge` or `latest` tag.
-- **Decided (Max, 2026-11-01)**, extending the original Server + Web release: publish the image, deployment bundle and a signed Android APK. iOS distribution stays separate through TestFlight/App Store; no IPA is attached to GitHub Releases. Android and iOS keep their own app version/build numbers.
+- **Decided (Max, 2026-11-01)**, extending the original Server + Web release: publish the image, deployment bundle and a signed Android APK. iOS distribution stays separate through TestFlight/App Store; no IPA is attached to GitHub Releases.
+- **Decided (Max, 2026-12-27)**, replacing the separate app version numbers: one version number for everything. A release that ships an app ships both apps, and both take the Ferry release's own number, skipping the ones in between: after Ferry 1.0.15 with apps at 1.0.10, the next such release is Ferry, Android and iOS 1.0.16. A release that changes only the Server or Web app leaves the apps as they are. Build numbers (`versionCode`, `CURRENT_PROJECT_VERSION`) keep counting up on their own.
 - Image: `ghcr.io/max1874/ferry:<version>` for `linux/amd64` and `linux/arm64`, one multi-architecture index. The image carries `org.opencontainers.image.revision` with the source commit.
 - Compose download: `ferry-<version>-docker-compose.tar.gz`: a `ferry/` directory holding `compose.yaml`, `.env.example` and `scripts/ferry-data.sh`. It is configuration, not the program; the runnable program is the image. GitHub shows each asset's SHA-256, so there is no separate checksum file.
 - **Decided (Max, 2026-09-14)**: the GitHub Release body is English: `docs/releases/<version>.md` without its title and language line, then a link to the Chinese notes and one small line with the image digest, commit and CI run. The notes open by saying which file to download.
@@ -22,7 +23,7 @@ Provision `com.max1874.ferrydrop.Share` alongside the app. Enable App Group `gro
 ## From candidate to release
 
 1. **CI builds the candidate.** Start CI on `main` by hand with `gh workflow run ci.yml --ref main`. Its `image` job builds both architectures once, checks that the local registry and the OCI archive hold the same index digest, starts each architecture through `compose.yaml`, keeps a device, text, file and password across a restart, and moves a source-built deployment to the image without losing that data. It uploads `ferry-candidate`: the OCI archive, the bundle, `candidate.json` (commit, ref, run, digest, platforms) and `SHA256SUMS`.
-2. **The version files already name the version.** `compose.yaml` and `.env.example` default to `ghcr.io/max1874/ferry:<version>`, and `scripts/check-repo.sh` keeps the two equal. Bump both, and add the release notes, in a commit before choosing a candidate.
+2. **The version files already name the version.** `compose.yaml` and `.env.example` default to `ghcr.io/max1874/ferry:<version>`, and `scripts/check-repo.sh` keeps the two equal. Bump both, set the same version in `android/app/build.gradle.kts` and `ios/Ferry/Ferry.xcodeproj/project.pbxproj` when the release ships the apps, and add the release notes, in a commit before choosing a candidate.
 3. **Acceptance evidence is recorded** in the release record below; the merge to `main` already authorizes the release.
 4. **Run the workflow** with the version and the successful CI run on `main`:
 
