@@ -7,7 +7,8 @@
 ## 发布身份
 
 - **Decided（Max，2026-09-14）**：首个版本是 `1.0.0`，标签 `v1.0.0`。版本号固定、手动发布；不发布滚动的 `edge` 或 `latest` 标签。
-- **Decided（Max，2026-11-01）**：在原有 Server + Web 发布基础上，包含镜像、部署包和正式签名的 Android APK。iOS 继续通过 TestFlight/App Store 单独分发，不在 GitHub Release 附加 IPA。Android 和 iOS 保持各自的 App 版本号和构建号。
+- **Decided（Max，2026-11-01）**：在原有 Server + Web 发布基础上，包含镜像、部署包和正式签名的 Android APK。iOS 继续通过 TestFlight/App Store 单独分发，不在 GitHub Release 附加 IPA。
+- **Decided（Max，2026-12-27）**，取代 App 各用各的版本号：所有部分共用一个版本号。发布时只要包含 App，就两个 App 一起发，并直接使用这次 Ferry 发布的版本号，跳过中间的号：Ferry 是 1.0.15、App 是 1.0.10 时，下一次这样的发布，Ferry、Android 和 iOS 都是 1.0.16。只改 Server 或 Web 应用的发布不动 App。构建号（`versionCode`、`CURRENT_PROJECT_VERSION`）仍各自递增。
 - 镜像：`ghcr.io/max1874/ferry:<version>`，支持 `linux/amd64` 和 `linux/arm64`，是同一个多架构索引。镜像通过 `org.opencontainers.image.revision` 记录源码提交。
 - Compose 下载包：`ferry-<version>-docker-compose.tar.gz`，内含 `ferry/` 目录，里面是 `compose.yaml`、`.env.example` 和 `scripts/ferry-data.sh`。它是配置文件，不是程序本身；可以运行的程序是镜像。GitHub 会显示每个附件的 SHA-256，所以不再单独提供校验值文件。
 - **Decided（Max，2026-09-14）**：GitHub Release 正文使用英文：`docs/releases/<version>.md` 去掉标题和语言切换行，后面附上中文说明的链接，以及一行写有镜像摘要、提交和 CI run 的小字。说明开头先讲清楚该下载哪个文件。
@@ -22,7 +23,7 @@
 ## 从候选到正式发布
 
 1. **CI 构建候选。** 用 `gh workflow run ci.yml --ref main` 在 `main` 上手动启动 CI。它的 `image` job 会一次构建两个架构，检查本地 registry 和 OCI 归档里是同一个索引摘要，通过 `compose.yaml` 分别启动两个架构，让设备、文字、文件和密码挺过一次重启，并把源码构建的部署切换到镜像而不丢数据。它上传 `ferry-candidate`：OCI 归档、部署包、`candidate.json`（提交、ref、run、摘要、平台）和 `SHA256SUMS`。
-2. **版本文件已经写好版本号。** `compose.yaml` 和 `.env.example` 默认使用 `ghcr.io/max1874/ferry:<version>`，`scripts/check-repo.sh` 保证两者一致。选定候选之前，先用一个提交更新两者并加入发布说明。
+2. **版本文件已经写好版本号。** `compose.yaml` 和 `.env.example` 默认使用 `ghcr.io/max1874/ferry:<version>`，`scripts/check-repo.sh` 保证两者一致。选定候选之前，先用一个提交更新两者并加入发布说明；这次发布包含 App 时，同时把 `android/app/build.gradle.kts` 和 `ios/Ferry/Ferry.xcodeproj/project.pbxproj` 改成同一个版本号。
 3. **在下方发布记录里记录验收证据**；合入 `main` 本身就是发版授权。
 4. **运行 workflow**，传入版本号和 `main` 上成功的 CI run：
 
