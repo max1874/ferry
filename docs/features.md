@@ -169,7 +169,7 @@ Navigation keeps the active playback position and does not send or replace your 
 
 Use the microphone to record a voice message and grant access when the system asks. **Stop** finishes the take and places it in the outgoing queue; **Discard** removes it. The built-in recorder stops after ten minutes. Review the queued recording, remove it if unwanted, and press **Send** only when ready. Recording, stopping, permission approval and camera confirmation never send your text or other queued files.
 
-Web offers a local preview of the queued recording. Live browser recording requires microphone access, MediaRecorder support and a secure context such as loopback or HTTPS. On an unsupported or plain HTTP LAN origin, the audio picker is used instead; the device may offer a recording option or existing files. Web **Photos** accepts images and videos through the operating system picker, which may offer capture. Ferry does not add a custom Web camera or video recorder.
+A queued recording can be played before it is sent. Live browser recording requires microphone access, MediaRecorder support and a secure context such as loopback or HTTPS. On an unsupported or plain HTTP LAN origin, the audio picker is used instead; the device may offer a recording option or existing files. Web **Photos** accepts images and videos through the operating system picker, which may offer capture. Ferry does not add a custom Web camera or video recorder.
 
 On Android and iOS, open **+**, choose to take a photo or record a video, and confirm the capture in the system camera. Back in Ferry, it is still an unsent queued file. Cancel or denied permission keeps the text draft and other attachments. iOS video capture is capped at ten minutes. The server's ordinary per-file size limit applies to every capture; record a shorter clip if it is too large.
 
@@ -177,9 +177,11 @@ Capture is foreground-only. Leaving its flow, locking, changing session or movin
 
 ## Upload progress and cancellation
 
-A file Send locks the selected queue and shows the filename, item count and total byte progress. **Cancel** stops the active upload and leaves that file and the unsent tail queued for another explicit Send. Files already acknowledged remain sent and are refreshed immediately. If all bytes left the device before cancellation, the server may already have accepted the file: check the timeline before sending it again. Losing the session also cancels the active request. Native clients display the queue separately; keep the app in the foreground while sending.
+Queued photos, videos, recordings and files show as tiles inside the message field, and text can be typed beside them. One **Send** publishes the files in order, then the text as its own message. If only the text fails, it stays in the field and the next Send sends only the text. Text over 64 KiB holds the whole Send back.
 
-On desktop Web, queued attachments and active upload progress have a contrasting background and a visible border in both themes. Long queues scroll inside their bounded panel; scrolling at the queue edge does not move the timeline. The composer and Cancel remain outside that scrolling area.
+While sending, the field and queue are locked and the file in flight shows a progress ring. **Stop**, in Send's place, stops the active upload and leaves that file and the unsent tail queued for another explicit Send, together with the text. Files already acknowledged remain sent and are refreshed immediately. If all bytes left the device before cancellation, the server may already have accepted the file: check the timeline before sending it again. Losing the session also cancels the active request. In the native apps, keep the app in the foreground while sending.
+
+A long queue scrolls sideways inside the field; the text, Send and Stop stay in place. In the native apps, hold a tile to remove all of them.
 
 ## Message bubbles and metadata
 

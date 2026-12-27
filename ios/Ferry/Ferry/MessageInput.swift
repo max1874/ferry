@@ -42,10 +42,12 @@ nonisolated struct PastedImage: Equatable, Sendable {
 /// This text view also accepts an image and hands it to `onPasteImage`; text
 /// pastes as before.
 struct MessageInput: UIViewRepresentable {
-    var hint = "Message"
+    var hint = ""
     @Binding var text: String
     @Binding var isFocused: Bool
     var isEnabled: Bool
+    /// Queued files stand above the text, so the hint starts where the text will.
+    var hasFiles = false
     var onPasteImage: (PastedImage) -> Void
     var onLongPaste: ((LongTextPaste) -> Void)?
     var onPasteImageProvider: ((NSItemProvider) -> Void)? = nil
@@ -81,6 +83,7 @@ struct MessageInput: UIViewRepresentable {
         }
         view.placeholder.text = hint
         view.placeholder.isHidden = !view.text.isEmpty
+        view.placeHint(atCaret: hasFiles || view.isFirstResponder)
         // Focus is applied after the current update so a field that has just
         // become editable can take the keyboard.
         if isFocused != view.isFirstResponder {
@@ -119,7 +122,7 @@ struct MessageInput: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
-            (textView as? PastingTextView)?.placeHint(atCaret: false)
+            (textView as? PastingTextView)?.placeHint(atCaret: parent.hasFiles)
             if parent.isFocused { parent.isFocused = false }
         }
     }
@@ -137,7 +140,7 @@ final class PastingTextView: UITextView {
     let placeholder = UILabel()
     /// One line of body text stands in the middle of the composer's 48 pt field.
     static let insets = UIEdgeInsets(top: 13.5, left: 4, bottom: 13.5, right: 4)
-    /// The hint rests in the middle of the field and stands beside the caret while editing.
+    /// The hint rests in the middle of an empty field, and stands where the text starts while editing or under queued files.
     private lazy var hintAtRest = placeholder.centerXAnchor.constraint(equalTo: frameLayoutGuide.centerXAnchor)
     private lazy var hintAtCaret = placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: Self.insets.left)
 
@@ -166,6 +169,7 @@ final class PastingTextView: UITextView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func placeHint(atCaret: Bool) {
+        guard hintAtCaret.isActive != atCaret else { return }
         hintAtRest.isActive = false; hintAtCaret.isActive = false
         (atCaret ? hintAtCaret : hintAtRest).isActive = true
     }

@@ -135,19 +135,16 @@ let attachmentError = "";
 // The ordered list owns its entries. Equal filenames (even the same File
 // picked twice) are independent, and removing a chip releases that entry.
 const queuedFiles = new WeakMap();
-const voiceFiles = new WeakSet();
-const voicePreview = document.querySelector('#voice-preview');
+const voiceFiles = new WeakMap(); // Recorded file → its duration, which its own bytes may not state.
 const queuedBatchIDs = new WeakMap();
 const queuedImageResults = new WeakMap(); // A partial batch keeps only its confirmed downgrade IDs.
 const queuedExpiry = new WeakMap(); // Freeze the expiry with each queued send, including its retry.
 const EXPIRY_IGNORED = 'This Ferry server did not apply the expiry, so the last message was sent without one. Update the server to send expiring messages.';
-let previewChip = null;
-let previewURL = "";
+const tilePreviews = new Map(); // Queued file's tile → what releases its preview.
 // A file Send locks the composer to its queue; a text Send only disables Send,
 // so the message field keeps focus and can take the next message.
 let uploadState = null, sendCancel = null;
 const sendProgressBox = document.querySelector('#send-progress'), sendProgressLabel = document.querySelector('#send-progress-label');
-const sendProgressBar = document.querySelector('#send-progress-bar'), sendProgressPercent = document.querySelector('#send-progress-percent');
 const sendCancelButton = document.querySelector('#send-cancel');
 let sendProgress = "";
 let sendingText = false;
@@ -378,14 +375,17 @@ function voiceSession() {
 const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
   beforeStart() {
     setAttachmentMenuOpen(false);
-    FerryMedia.stop(); voicePreview.pause();
+    FerryMedia.stop(); pauseTiles();
   },
-  stage(file) { voiceFiles.add(file); stageAttachments([file]); sendButton.focus({preventScroll:true}); },
+  stage(file, duration = '') { voiceFiles.set(file, duration); stageAttachments([file]); sendButton.focus({preventScroll:true}); },
 });
 
-// Include the local-only preview in the same one-player handoff as sent attachments.
-voicePreview.addEventListener('play', () => FerryMedia.stop());
-document.addEventListener('play', event => { if (event.target.closest?.('ferry-media')) voicePreview.pause(); }, true);
+// Include the unsent recordings in the same one-player handoff as sent attachments.
+document.addEventListener('play', event => {
+  const chip = event.target.closest?.('.file-chip');
+  if (chip) { FerryMedia.stop(); pauseTiles(event.target); }
+  else if (event.target.closest?.('ferry-media')) pauseTiles();
+}, true);
 
 
 const activeWrites = new Set(), recoveryURLs = [];
@@ -739,13 +739,11 @@ function setAttachmentError(message) {
 }
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
-function stageAttachments(files, { fromDrop = false } = {}) {
+function stageAttachments(files) {
   if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || interactions.attachmentsLocked || voice.busy || !chatVisible() || !files.length) return;
-  if (fromDrop && localAI.ordinary && !attachmentQueue.childElementCount && textInput.value.length) {
-    return setAttachmentError("Send or clear your text draft before dropping files.");
-  }
   let firstError = "";
   let rejected = 0;
+  const joining = attachmentQueue.childElementCount > 0;
   for (const file of files) {
     const error = localAI.ordinary && fileSizeError(file);
     if (error) {
@@ -755,8 +753,8 @@ function stageAttachments(files, { fromDrop = false } = {}) {
     }
     const chip = attachmentTemplate.content.firstElementChild.cloneNode(true);
     const name = chip.querySelector(".file-name");
-    if(voiceFiles.has(file))chip.querySelector(".file-kind-icon").replaceChildren(document.querySelector("#voice-record svg").cloneNode(true));
-    name.textContent = name.title = file.name;
+    name.textContent = chip.title = file.name;
+    chip.querySelector(".file-size").textContent = voiceFiles.has(file) ? "Voice" : formatSize(file.size);
     chip.querySelector(".remove-file").setAttribute("aria-label", `Remove ${file.name}`);
     queuedFiles.set(chip, file);
     attachmentQueue.append(chip);
@@ -764,6 +762,7 @@ function stageAttachments(files, { fromDrop = false } = {}) {
   setAttachmentError(firstError + (rejected > 1 ? ` ${rejected} files were not added.` : ""));
   setAttachmentMenuOpen(false);
   updateComposer();
+  if (joining) attachmentQueue.scrollLeft = attachmentQueue.scrollWidth;
 }
 
 function pastedImage(event) {
@@ -1138,15 +1137,17 @@ function captureImageSendResults(chips) {
   };
 }
 
-// Progress is the bytes of the whole queue this Send locked, not of one file.
+// The file in flight is the first tile, and the ring on it is that file's own progress.
 function renderUpload() {
   const upload = uploadState;
-  sendProgressBox.hidden = !upload;
+  composer.classList.toggle("is-uploading", !!upload);
+  sendProgressBox.hidden = sendCancelButton.hidden = !upload;
   if (!upload) return;
   const label = `Sending ${upload.index + 1} of ${upload.total}: ${upload.name}`;
   if (sendProgressLabel.textContent !== label) sendProgressLabel.textContent = label;
-  const part = upload.bytes ? Math.min(1, (upload.sent + upload.loaded) / upload.bytes) : 0;
-  sendProgressBar.value = part; sendProgressPercent.textContent = `${Math.floor(part * 100)}%`;
+  const ring = attachmentQueue.querySelector(".file-progress"), percent = Math.floor(upload.part * 100);
+  ring?.setAttribute("aria-valuenow", percent);
+  ring?.lastElementChild.setAttribute("stroke-dasharray", `${upload.part} 1`);
   sendCancelButton.disabled = Boolean(sendCancel?.signal.aborted);
 }
 sendCancelButton.addEventListener('click', () => {
@@ -1154,36 +1155,59 @@ sendCancelButton.addEventListener('click', () => {
   sendCancel.abort(); renderUpload();
 });
 
-function releasePreview() {
-  if (!previewURL) return;
-  if (!voicePreview.hidden) {
-    voicePreview.pause(); voicePreview.removeAttribute('src'); voicePreview.load(); voicePreview.hidden = true;
+// A photo or video fills its tile once the browser can show it, and a recording
+// can be played there. Anything else, or a picture it cannot read, stays a name.
+function previewTile(chip) {
+  const file = queuedFiles.get(chip), recorded = voiceFiles.has(file);
+  const kind = recorded ? "audio" : canPreviewImage(file.type, file.size) ? "img" : file.type.toLowerCase().startsWith("video/") ? "video" : "";
+  if (!kind) return tilePreviews.set(chip, () => {});
+  const media = document.createElement(kind), url = URL.createObjectURL(file);
+  media.className = "file-preview";
+  if (recorded) {
+    const play = chip.querySelector(".file-play"), time = play.querySelector(".file-time"), length = voiceFiles.get(file);
+    const show = () => {
+      play.classList.toggle("is-playing", !media.paused);
+      play.setAttribute("aria-label", `${media.paused ? "Play" : "Pause"} ${file.name}`);
+      time.textContent = media.error ? "Can’t play" : !media.paused || !(length || Number.isFinite(media.duration)) ? FerryMedia.clock(media.currentTime) : length || FerryMedia.clock(media.duration);
+    };
+    for (const type of ["loadedmetadata", "play", "pause", "timeupdate", "error"]) media.addEventListener(type, show);
+    media.preload = "metadata";
+    play.onclick = () => { if (media.paused) media.play().catch(show); else media.pause(); };
+    play.hidden = false; show();
+  } else if (kind === "video") {
+    media.preload = "auto"; media.muted = media.playsInline = true;
+    media.addEventListener("loadeddata", () => {
+      chip.classList.add("is-picture");
+      if (Number.isFinite(media.duration)) chip.dataset.length = FerryMedia.clock(media.duration);
+    });
+  } else {
+    media.alt = ""; media.decoding = "async";
+    media.addEventListener("load", () => chip.classList.add("is-picture"));
   }
-  const image = previewChip.querySelector(".file-preview");
-  image.onerror = null;
-  image.removeAttribute("src");
-  previewChip.classList.remove("is-image");
-  URL.revokeObjectURL(previewURL);
-  previewURL = "";
+  media.src = url;
+  chip.prepend(media);
+  tilePreviews.set(chip, () => {
+    if (kind !== "img") media.pause();
+    media.remove(); media.removeAttribute("src");
+    if (kind !== "img") media.load();
+    chip.classList.remove("is-picture"); delete chip.dataset.length; chip.querySelector(".file-play").hidden = true;
+    URL.revokeObjectURL(url);
+  });
 }
 
-function updatePreview(chip) {
-  if (previewChip === chip) return;
-  releasePreview();
-  previewChip = chip;
-  const file = queuedFiles.get(chip);
-  if (file && voiceFiles.has(file)) {
-    previewURL = URL.createObjectURL(file); voicePreview.src = previewURL; voicePreview.hidden = false;
-    return;
-  }
-  if (!file || !canPreviewImage(file.type, file.size)) return;
-  const image = chip.querySelector(".file-preview");
-  previewURL = URL.createObjectURL(file);
-  image.onerror = () => {
-    if (previewChip === chip && image.currentSrc === previewURL) releasePreview();
-  };
-  image.src = previewURL;
-  chip.classList.add("is-image");
+function releaseTile(chip) {
+  tilePreviews.get(chip)?.();
+  tilePreviews.delete(chip);
+}
+
+// Previews exist only while the chat is on screen, so a lock or another view drops them.
+function syncTiles(shown) {
+  for (const chip of tilePreviews.keys()) if (!shown || !chip.isConnected) releaseTile(chip);
+  if (shown) for (const chip of attachmentQueue.children) if (!tilePreviews.has(chip)) previewTile(chip);
+}
+
+function pauseTiles(except = null) {
+  for (const audio of attachmentQueue.querySelectorAll("audio")) if (audio !== except) audio.pause();
 }
 
 function updateComposer() {
@@ -1192,21 +1216,20 @@ function updateComposer() {
   document.getElementById('voice-record').disabled=!voiceSession();
   const count = attachmentQueue.childElementCount;
   attachmentQueue.hidden = !count;
-  composer.classList.toggle("has-attachment", count > 0);
   composer.classList.toggle("offers-send", count > 0 || !!textInput.value.trim());
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
-  const typing = document.activeElement === textInput;
-  textInput.disabled = (count > 0 && localAI.ordinary) || voice.busy;
+  textInput.disabled = voice.busy;
   sendButton.disabled = Boolean(sendProgress) || sendingText || voice.busy || (!count && !textInput.value.trim());
-  // A paste that queues a file disables the field it came from; Send is the next step.
-  if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
-  updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
+  syncTiles(!!currentDevice && activeView === 'timeline' && chatVisible() && !document.hidden);
   expiryComposer.sync(selectingMessages || !localAI.ordinary);
   syncFilterDisabled();
   // A reply takes no files, but on a narrow composer "+" also sets its expiry.
   choosePhotosButton.disabled = chooseFilesButton.disabled = interactions.attachmentsLocked;
   attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked &&
     (chooseExpiryButton.hidden || !composer.classList.contains('is-compact')));
+  const locked = !!sendProgress || voice.busy || interactions.attachmentsLocked;
+  if (locked) pauseTiles();
+  for (const button of attachmentQueue.querySelectorAll('.file-play')) button.disabled = locked;
   for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
   interactions.sync(); agentProgress.sync();
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
@@ -2741,8 +2764,6 @@ function rememberSent(place, message) {
 }
 
 async function sendText(text, expiresIn = 0, replyTo = '', replyGroup = false) {
-  // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
-  if (new Blob([text]).size > 65536) throw new Error("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept.");
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
@@ -3338,9 +3359,18 @@ composer.addEventListener("submit", async (event) => {
   }
 });
 
+// One Send publishes the queued files in order, then the words as the message after them.
 async function sendOrdinary(total, text, place) {
+  const words = !!text.trim();
+  // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
+  if (words && new Blob([text]).size > 65536) {
+    attachmentError = sendResult = "";
+    sendError = "Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept.";
+    return renderStatus();
+  }
   const generation = authGeneration, expiry = expiryComposer.seconds;
-  const draftSnapshot = total ? null : composerDraft.capture();
+  const draftSnapshot = words ? composerDraft.capture() : null;
+  const typing = document.activeElement === textInput;
   let expiryIgnored = false;
   const cancel = new AbortController(), identity = authController.signal, relay = () => cancel.abort();
   identity.addEventListener('abort', relay, {once: true});
@@ -3364,29 +3394,31 @@ async function sendOrdinary(total, text, place) {
       const fresh = [...attachmentQueue.children].filter(chip => !queuedBatchIDs.has(chip));
       const batchID = fresh.length > 1 ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('') : '';
       for (const chip of fresh) { queuedBatchIDs.set(chip, batchID); queuedExpiry.set(chip, expiry); }
-      const bytes = Array.from(attachmentQueue.children).reduce((sum, chip) => sum + (queuedFiles.get(chip)?.size || 0), 0);
-      let sent = 0;
+      attachmentQueue.scrollLeft = 0; // The file in flight is the first tile.
       for (let i = 0; i < total; i++) {
         const chip = attachmentQueue.firstElementChild;
         const file = queuedFiles.get(chip), expiresIn = queuedExpiry.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
-        const upload = uploadState = {index: i, total, name: file.name, sent, loaded: 0, bytes};
+        const upload = uploadState = {index: i, total, name: file.name, part: 0};
         renderStatus();
         const message = await sendFile(file, queuedBatchIDs.get(chip), cancel.signal, part => {
           if (uploadState !== upload) return;
-          upload.loaded = part * file.size; renderUpload();
+          upload.part = part; renderUpload();
         }, expiresIn);
         if (!message || generation !== authGeneration) return;
         rememberSent(place, message);
-        sent += file.size;
         images.confirm(chip, message);
-        chip.remove();
+        chip.remove(); releaseTile(chip);
         confirmed++;
         // Stop the tail if an older server did not honor this send's requested expiry.
         if (expiresIn && typeof message.expires_at !== 'string') { expiryIgnored = true; break; }
       }
+      uploadState = null;
+      if (words && !expiryIgnored) cancel.signal.throwIfAborted();
       if (total > 1 && !expiryIgnored) sendResult = `Sent ${total} files.`;
-    } else {
+      sendProgress = "Sending…"; renderStatus();
+    }
+    if (words && !expiryIgnored) {
       const quote = replyQuote.state;
       if (quote && !quote.row) return;
       const message = await sendText(text, expiry, quote?.message.id, !!quote?.group);
@@ -3401,16 +3433,19 @@ async function sendOrdinary(total, text, place) {
     else expiryComposer.sent();
   } catch (error) {
     if (generation !== authGeneration) return;
-    if (total && cancel.signal.aborted) {
-      const remaining = attachmentQueue.childElementCount, file = queuedFiles.get(attachmentQueue.firstElementChild);
+    const remaining = attachmentQueue.childElementCount, file = queuedFiles.get(attachmentQueue.firstElementChild);
+    // A network failure leaves unknown whether the server stored it.
+    const unsure = error instanceof TypeError ? `${/[.!?]$/.test(error.message) ? "" : "."} Check your timeline before retrying.` : "";
+    if (total && !remaining && cancel.signal.aborted) {
+      sendResult = "Sending cancelled. The files were sent; your text was not.";
+    } else if (total && !remaining) {
+      sendResult = "";
+      sendError = `The files were sent, but not your text: ${error.message}${unsure}`;
+    } else if (total && cancel.signal.aborted) {
       sendResult = `Sending cancelled. Sent ${total - remaining} of ${total}; ${remaining} still queued.`;
-      if (file && uploadState && uploadState.loaded >= file.size) sendResult += ` “${file.name}” may have arrived: check your timeline before sending it again.`;
+      if (file && uploadState?.part >= 1) sendResult += ` “${file.name}” may have arrived: check your timeline before sending it again.`;
     } else if (total) {
-      const remaining = attachmentQueue.childElementCount;
-      const file = queuedFiles.get(attachmentQueue.firstElementChild);
-      attachmentError = `Sent ${total - remaining} of ${total}; ${remaining} still queued. Stopped on “${file.name}”: ${error.message}`;
-      // A network failure leaves unknown whether the server stored the file.
-      if (error instanceof TypeError) attachmentError += `${/[.!?]$/.test(error.message) ? "" : "."} Check your timeline before retrying.`;
+      attachmentError = `Sent ${total - remaining} of ${total}; ${remaining} still queued. Stopped on “${file.name}”: ${error.message}${unsure}`;
     } else {
       sendError = error.message;
     }
@@ -3427,7 +3462,9 @@ async function sendOrdinary(total, text, place) {
       images?.show();
       updateComposer();
       renderStatus();
-      if (cancelFocused) composer.focus({preventScroll: true});
+      // Enter sent it from the field the Send had to lock: typing goes on there.
+      if (total && typing && (cancelFocused || document.activeElement === document.body)) textInput.focus({preventScroll: true});
+      else if (cancelFocused) composer.focus({preventScroll: true});
     } else renderUpload();
   }
   // A poll already in flight may have read before the POST was confirmed.
@@ -3464,7 +3501,7 @@ textInput.addEventListener("paste", async (event) => {
       isCurrent: () => live() && textInput.value === value && textInput.selectionStart === start && textInput.selectionEnd === end,
     });
     if ((accepted !== true && accepted !== false) || !live() || document.activeElement !== textInput ||
-        attachmentQueue.childElementCount || textInput.value !== value || !preferences["offer-long-paste"] || preferences["long-paste"] !== "ask") return;
+        textInput.value !== value || !preferences["offer-long-paste"] || preferences["long-paste"] !== "ask") return;
     textInput.setSelectionRange(start, end, direction);
     if (!accepted) {
       textInput.setRangeText(text.replace(/\r\n?/g, "\n"), start, end, "end");
@@ -3601,7 +3638,7 @@ window.addEventListener("drop", event => {
   if (!transfer.files.length || items.length > transfer.files.length || items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
     setAttachmentError("Drop files, not folders. Nothing was added.");
   } else {
-    stageAttachments(transfer.files, { fromDrop: true });
+    stageAttachments(transfer.files);
   }
 });
 
@@ -3708,7 +3745,7 @@ const localGate = createLocalGate({
     if (interrupted) sendError = "A send was interrupted. Check the timeline before sending the remaining draft or files again.";
     document.querySelectorAll(".viewer").forEach(viewer => viewer.dispatchEvent(new Event("click")));
     resetTimeline();
-    releasePreview(); previewChip = null;
+    syncTiles(false);
     deviceList.replaceChildren();
     currentDeviceElement.textContent = "";
   },

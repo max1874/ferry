@@ -334,10 +334,11 @@ test('media: picker and drop stay local; explicit Send leases exactly the ordere
   const second = await claim(); assert.notEqual(first.job.id,second.job.id); assert.equal(sent[1].text,'');
   assert.equal(second.job.attachments.length,1); assert.deepEqual(await readAttachment(second,sent[1].file_ids[0]),files[0].buffer);
   await result(second,'Single received.'); assert.equal((await claim()).job,null);
-  // An ordinary timeline still uploads files without submitting or erasing its text draft.
-  const ordinary = writes(peer); await peer.locator('#text').fill('keep on Default'); await peer.locator('#file').setInputFiles(files[0]);
+  // An ordinary timeline sends the text as its own message after the files, never as a turn.
+  const ordinary = writes(peer); await peer.locator('#text').fill('after it on Default'); await peer.locator('#file').setInputFiles(files[0]);
   await peer.locator('#send').click(); await peer.locator('#messages .file-title').filter({hasText:'same.bin'}).waitFor();
-  assert.equal(await peer.locator('#text').inputValue(),'keep on Default'); assert.deepEqual(ordinary,['/api/v1/messages/file']);
+  await peer.locator('#messages .message-text').filter({hasText:'after it on Default'}).waitFor();
+  assert.equal(await peer.locator('#text').inputValue(),''); assert.deepEqual(ordinary,['/api/v1/messages/file','/api/v1/messages/text']);
   assert.equal((await claim()).job,null); assert.deepEqual(errors,[]);
 });
 

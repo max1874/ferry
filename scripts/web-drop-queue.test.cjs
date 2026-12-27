@@ -110,7 +110,7 @@ test('a dropped file waits for Send and arrives with its bytes', async t => {
   const file = {name: 'drop.txt', text: 'Ferry drag test\n'};
   assert.equal(await dropFiles(page, [file]), true);
   await queued(page).filter({hasText: file.name}).waitFor();
-  assert.equal(await page.locator('#text').isDisabled(), true);
+  assert.equal(await page.locator('#text').isEnabled(), true, 'Text can be added to it');
   await page.locator('#attachment-queue .remove-file').click();
   assert.equal(await queued(page).count(), 0);
   assert.equal(await page.locator('#send').isDisabled(), true);
@@ -164,11 +164,11 @@ test('picks and drops queue in order; a failed upload stays queued with the rest
   await page.locator('#file-limit-save').click();
   await page.locator('#file-limit-status').filter({hasText: 'Saved.'}).waitFor();
   await page.locator('#timeline-button').click();
-  // A drop never replaces a text draft; a picked file joins the queue and keeps it.
-  await page.locator('#text').fill('unsent text draft');
+  // Dropped and picked files join the text draft and leave it as it is.
+  await page.locator('#text').fill('text for the files');
   await dropFiles(page, [{name: 'no.txt'}]);
-  assert.equal(await queued(page).count(), 0);
-  assert.match(await page.locator('#status').innerText(), /Send or clear your text draft before dropping files/);
+  assert.deepEqual(await queued(page).allTextContents(), ['no.txt']);
+  await page.getByRole('button', {name: 'Remove no.txt'}).click();
   await page.locator('#file').setInputFiles([text('dup.txt', 'removed'), text('dup.txt', 'kept')]);
   await page.locator('#photo').setInputFiles([text('2.txt'), text('3.txt')]);
   assert.equal(await dropFiles(page, [{name: '4.txt'}, {name: '5.txt'}]), true);
@@ -178,14 +178,14 @@ test('picks and drops queue in order; a failed upload stays queued with the rest
   assert.deepEqual(await queued(page).allTextContents(), ['dup.txt', 'dup.txt', '2.txt', '3.txt', '4.txt', '5.txt', 'limit.bin']);
   await page.getByRole('button', {name: 'Remove limit.bin'}).click();
   await page.getByRole('button', {name: 'Remove dup.txt'}).first().click();
-  assert.equal(await page.locator('#text').inputValue(), 'unsent text draft');
+  assert.equal(await page.locator('#text').inputValue(), 'text for the files');
   assert.deepEqual(attempts, [], 'nothing is uploaded before Send');
 
   const started = page.waitForRequest('**/api/v1/messages/file');
   await page.locator('#send').click();
   await started;
   await page.locator('#send-progress-label').filter({hasText: 'Sending 1 of 5: dup.txt'}).waitFor();
-  assert.equal(await page.locator('#status').innerText(), '', 'Upload progress belongs to the progress bar');
+  assert.equal(await page.locator('#status').innerText(), '', 'Upload progress belongs to the tiles');
   assert.equal(await page.locator('#attachment-queue .remove-file').first().isDisabled(), true);
   assert.equal(await page.locator('#send').isDisabled(), true);
   // Nothing joins a Send in progress, and a second submit does not start another.
@@ -205,8 +205,9 @@ test('picks and drops queue in order; a failed upload stays queued with the rest
   await page.locator('#status').filter({hasText: 'Sent 4 files.'}).waitFor();
   assert.deepEqual(attempts, ['kept', '2.txt', '2.txt', '3.txt', '4.txt', '5.txt']);
   assert.equal(await queued(page).count(), 0);
-  assert.equal(await page.locator('#text').inputValue(), 'unsent text draft');
+  assert.equal(await page.locator('#text').inputValue(), '', 'The text went out after the last file');
   assert.equal(await page.locator('#text').isEnabled(), true);
+  await row(peer, 'text for the files').waitFor();
   await row(peer, '5.txt').waitFor();
   assert.deepEqual(await peer.locator('.file-title').allTextContents(), ['dup.txt', '2.txt', '3.txt', '4.txt', '5.txt']);
   assert.deepEqual(errors, []);
@@ -294,7 +295,8 @@ test('long Paste asks or queues a .txt without sending and preserves Keep as tex
   const saved = await downloading;
   assert.equal(await readFile(await saved.path(), 'utf8'), long);
   assert.equal(uploads, 1);
-  assert.equal(await page.locator('#text').inputValue(), 'Keep the existing draft');
+  await row(peer, 'Keep the existing draft').waitFor();
+  assert.equal(await page.locator('#text').inputValue(), '');
 
   await page.locator('#settings-button').click();
   await page.locator('#long-paste').selectOption('queue');

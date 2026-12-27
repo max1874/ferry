@@ -755,15 +755,18 @@ struct TimelineView: View {
             }
             if model.timeline.protected { AgentBar(model: model) }
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
-            if !model.files.isEmpty { sendQueue }
-            HStack(alignment: .bottom, spacing: 0) {
-                attachMenu
-                MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
-                             isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                             onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
-                             onPasteImageProvider: { model.pasteImageProvider($0) })
-                // Both actions take the same room, so swapping them never rewraps the text.
-                if composerOffersSend { sendButton } else { microphoneButton }
+            VStack(spacing: 0) {
+                if !model.files.isEmpty { queuedFiles }
+                HStack(alignment: .bottom, spacing: 0) {
+                    attachMenu
+                    MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
+                                 isEnabled: !model.sendingFiles && !captureBusy && model.recallSelection == nil,
+                                 hasFiles: !model.files.isEmpty,
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                                 onPasteImageProvider: { model.pasteImageProvider($0) })
+                    // The actions take the same room, so swapping them never rewraps the text.
+                    if model.sendingFiles { stopButton } else if composerOffersSend { sendButton } else { microphoneButton }
+                }
             }
             // Not `.interactive()`: the attachment menu opens over this surface, and interactive glass
             // swallowed the first tap on the menu item above it (+ then Photos needed several taps).
@@ -817,6 +820,14 @@ struct TimelineView: View {
             .disabled(!model.canSend).accessibilityIdentifier("send-message")
     }
 
+    private var stopButton: some View {
+        Button("Stop sending", systemImage: "stop.fill") { model.cancelUpload() }
+            .labelStyle(.iconOnly).buttonStyle(ComposerActionStyle(filled: true))
+            .disabled(!model.uploadingFile) // Only the text is left, and it is on its way.
+            .accessibilityValue(model.upload?.label ?? "")
+            .accessibilityIdentifier("stop-sending")
+    }
+
     private func openCamera(_ kind: CameraKind) {
         dismissComposer()
         model.camera.begin(kind, in: model) { composerUncovered && !model.preparingFiles }
@@ -848,58 +859,30 @@ struct TimelineView: View {
         }.font(.footnote)
     }
 
-    /// The files waiting for Send, in upload order, each with its own remove button.
-    private var sendQueue: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let upload = model.upload {
-                UploadBar(upload: upload) { model.cancelUpload() }
-            } else {
-                HStack {
-                    Text(model.isSending ? "Sending…" : model.files.count == 1 ? "1 file ready to send" : "\(model.files.count) files ready to send")
-                        .font(.caption.weight(.semibold))
-                    Spacer()
-                    if !model.isSending {
-                        Button("Clear queue") { model.clearFiles() }.disabled(model.preparingFiles)
-                    }
-                }.font(.caption)
-            }
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(model.files) { file in
-                        queuedFile(file)
-                    }
+    @State private var queuePosition = ScrollPosition()
+
+    /// The files waiting for Send, in upload order, inside the field above the text.
+    private var queuedFiles: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 6) {
+                ForEach(model.files) { file in
+                    QueuedFileTile(model: model, file: file,
+                                   canPlay: composerUncovered && model.isActive && !model.localLock.locked && !captureBusy && !model.isSending)
                 }
             }
-            if !model.draft.isEmpty { Text(model.timeline.protected && !model.timeline.isDefault ? "Your text will be sent as the file caption." : "Send publishes the queued files first. Your text draft stays here.").font(.caption) }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(FerryTheme.inset, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(FerryTheme.divider, lineWidth: 1).allowsHitTesting(false) }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, 8, for: .scrollContent)
+        .scrollPosition($queuePosition)
+        .onChange(of: model.files.count) { old, new in
+            if new > old { withAnimation { queuePosition.scrollTo(edge: .trailing) } }
+        }
+        // The file in flight is the first one.
+        .onChange(of: model.sendingFiles) { if model.sendingFiles { withAnimation { queuePosition.scrollTo(edge: .leading) } } }
+        .padding(.top, 8)
+        .clipShape(.rect(topLeadingRadius: 24, topTrailingRadius: 24))
         .accessibilityElement(children: .contain).accessibilityIdentifier("send-queue")
-    }
-
-    /// One queued file: a chip on the plain background with a hairline edge, its type icon, size and a visible remove
-    /// button.
-    private func queuedFile(_ file: SelectedFile) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Label(file.name, systemImage: file.voicePreviewURL != nil ? "waveform" : file.mediaType.hasPrefix("image/") ? "photo" : "doc").lineLimit(1)
-                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(FerryTheme.secondaryText)
-                Button("Remove \(file.name)", systemImage: "xmark.circle.fill") { model.removeFile(file.id) }.labelStyle(.iconOnly)
-                    .font(.body).foregroundStyle(FerryTheme.secondaryText).buttonStyle(.borderless)
-                    .disabled(model.isSending)
-            }
-            if let url = file.voicePreviewURL {
-                AttachmentPlayer(playback: model.playback, messageID: file.id.uuidString, name: file.name, kind: .audio,
-                                 active: composerUncovered && model.recallSelection == nil && model.isActive && !model.localLock.locked && !captureBusy && !model.isSending,
-                                 ticket: { url }, localPreview: true)
-                    .frame(maxWidth: 240, alignment: .leading)
-            }
-        }
-        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
-        .background(FerryTheme.panel, in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FerryTheme.divider, lineWidth: 1).allowsHitTesting(false) }
-        .accessibilityIdentifier("selected-file")
     }
 }
 
@@ -908,24 +891,6 @@ private extension View {
     func composerNotice() -> some View {
         font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
             .background(.regularMaterial, in: .rect(cornerRadius: 12))
-    }
-}
-
-private struct UploadBar: View {
-    let upload: UploadProgress
-    let cancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(verbatim: upload.label).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 6)
-                Text(verbatim: "\(upload.percent)%").monospacedDigit()
-                Button("Cancel", action: cancel).buttonStyle(.borderless).accessibilityLabel("Cancel upload")
-            }.font(.caption)
-            ProgressView(value: upload.fraction).accessibilityLabel("Upload progress")
-        }
-        .accessibilityElement(children: .contain).accessibilityIdentifier("upload-bar")
     }
 }
 

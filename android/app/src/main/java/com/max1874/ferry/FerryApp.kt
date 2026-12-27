@@ -56,7 +56,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
@@ -821,67 +820,6 @@ private fun CopyButton(value: String, enabled: Boolean = true) {
     }
 }
 
-@Composable
-private fun SendQueue(state: FerryUiState, model: FerryViewModel) {
-    val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().padding(bottom = 6.dp), shape = RoundedCornerShape(16.dp),
-        color = LocalFerryColors.current.queue, contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, LocalFerryColors.current.queueOutline)) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            val upload = state.upload
-            if (upload != null) UploadBar(upload, state.stoppingUploads, model::cancelUploads)
-            else Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (state.isSending) "Sending ${state.files.first().file.name}…" else readyLabel(state.files.size),
-                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!state.isSending) TextButton(onClick = model::clearFiles, enabled = !state.preparingFile && state.cameraTicket == null) { Text("Clear all") }
-            }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 168.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(state.files, key = { it.id }) { entry ->
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outlineVariant)) {
-                        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            StrokeIcon(fileIconPaths, colors.onSurfaceVariant, size = 20.dp)
-                            Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                Text(entry.file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(entry.file.size?.let(::byteCount) ?: "Unknown size", style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant)
-                                entry.error?.let { ErrorText(it) }
-                            }
-                            entry.file.droppedFile?.voicePreview?.let { fd ->
-                                if (!state.isSending && !state.capturing && state.activePreviewSurface == PreviewSurface.Timeline) {
-                                    VoicePreviewButton(entry.file.name, fd)
-                                }
-                            }
-                            IconButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile && state.cameraTicket == null,
-                                modifier = Modifier.semantics { contentDescription = "Remove ${entry.file.name}" }) {
-                                StrokeIcon(listOf("m6 6 12 12", "M18 6 6 18"), LocalContentColor.current, size = 18.dp)
-                            }
-                        }
-                    }
-                }
-            }
-            if (state.draft.isNotEmpty()) Text(if (state.timelineProtected && !state.timeline.isDefault) "Your text will be sent as the file caption." else "Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-internal fun readyLabel(count: Int) = if (count == 1) "1 file ready to send" else "$count files ready to send"
-
-/** The Web's upload bar: "Sending 2 of 3: <name>", the bytes of the whole queue, the percentage and Cancel. */
-@Composable
-private fun UploadBar(upload: UploadProgress, stopping: Boolean, cancel: () -> Unit) {
-    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (stopping) "Stopping after this file…" else upload.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            upload.percent?.let { Text("$it%", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.labelMedium) }
-            TextButton(onClick = cancel) { Text("Cancel") }
-        }
-        val percent = upload.percent
-        if (percent == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-    }
-}
-
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 /** Android's non-touch mode otherwise restores default focus to the EditText after clearFocus. */
@@ -940,7 +878,11 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         state.statusMessage?.let {
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) LocalFerryColors.current.warning else MaterialTheme.colorScheme.primary)
         }
-        state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
+        val fileError = state.files.firstOrNull()?.error
+        if (state.sendError != null || fileError != null) Column(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) {
+            state.sendError?.let { ErrorText(it) }
+            fileError?.let { ErrorText(it) }
+        }
         state.photosAsFilesNotice?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -953,7 +895,6 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         }
         if (state.timelineProtected) AgentBar(state, model)
         if (state.reply != null) ReplyPreview(state, model)
-        if (state.files.isNotEmpty()) SendQueue(state, model)
         val canCapture = state.captureEligible && !state.capturing
         // Every intake eventually joins files; copies and captures being prepared come first.
         val offersSend = state.draft.isNotBlank() || state.files.isNotEmpty() || state.preparingFile ||
@@ -962,7 +903,9 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         val edge = Brush.verticalGradient(0f to Color.White.copy(alpha = .26f), .3f to Color.Transparent, .7f to Color.Transparent, 1f to Color.White.copy(alpha = .26f))
         Surface(Modifier.onFocusChanged { controlsFocused = it.hasFocus }, shape = RoundedCornerShape(24.dp),
             color = LocalFerryColors.current.elevated, contentColor = MaterialTheme.colorScheme.onSurface,
-            shadowElevation = 3.dp, border = BorderStroke(.67.dp, edge)) { Row(verticalAlignment = Alignment.Bottom) {
+            shadowElevation = 3.dp, border = BorderStroke(.67.dp, edge)) { Column {
+            if (state.files.isNotEmpty()) QueuedFiles(state, model)
+            Row(verticalAlignment = Alignment.Bottom) {
             // A reply takes no files, but it can still expire.
             val offersMore = state.canAddFiles || canCapture || state.showsExpiry && !state.isSending
             Box {
@@ -998,9 +941,10 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                 ExpiryMenu(state, model, expiryOpen) { expiryOpen = false }
             }
             MessageInput(state, model, Modifier.weight(1f).heightIn(min = 48.dp), onFocus = { editorFocused = it })
-            // Both actions take the same room, so swapping them never rewraps the text.
-            if (offersSend) SendButton(state, model::send) else VoiceButton(canCapture, model::requestVoice)
-        } }
+            // The actions take the same room, so swapping them never rewraps the text.
+            if (state.upload != null) StopButton(state.files.isNotEmpty(), model::cancelUploads)
+            else if (offersSend) SendButton(state, model::send) else VoiceButton(canCapture, model::requestVoice)
+        } } }
     }
 }
 
@@ -1021,6 +965,19 @@ private fun SendButton(state: FerryUiState, send: () -> Unit) {
             .background(if (state.canSend) colors.inverseSurface else colors.onSurface.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center) {
             StrokeIcon(if (retry) retryIcon else sendIcon, content, size = if (retry) 16.dp else 20.dp)
+        }
+    }
+}
+
+/** Not [enabled] once only the text is left: it is on its way. */
+@Composable
+private fun StopButton(enabled: Boolean, stop: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = stop)
+        .semantics { contentDescription = "Stop sending" }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(36.dp).background(if (enabled) colors.inverseSurface else colors.onSurface.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(13.dp).background(if (enabled) colors.inverseOnSurface else colors.onSurface.copy(alpha = 0.38f), RoundedCornerShape(3.dp)))
         }
     }
 }

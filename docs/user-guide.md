@@ -59,7 +59,7 @@ History, search, favorites, downloads and exports stay in the selected timeline.
 
 ## Chat and export
 
-Choose files, paste an image or drop files to stage them; nothing is sent before **Send**. Files travel in order and confirmed files are not retried. Cancel keeps the remaining queue; an ambiguous upload is not called successful. The server's file limit is configurable from 1 byte to 56 GiB, default 512 MiB. Android keyboard images retain a separate 16 MiB limit.
+Choose files, paste an image or drop files to stage them; nothing is sent before **Send**. Files travel in order, then any text beside them as its own message; confirmed files are not retried. **Stop** keeps the remaining queue and the text; an ambiguous upload is not called successful. The server's file limit is configurable from 1 byte to 56 GiB, default 512 MiB. Android keyboard images retain a separate 16 MiB limit.
 
 Use a message's context menu to copy its text or image, edit, reply, favorite, tag or delete it. Selection is a separate mode. **Stop** finishes the request already sent and starts no further deletion; **Retry** handles only failed or unsent items. New messages preserve your reading position when away from the bottom, including your own sends. The down-arrow returns to the latest message without sending a draft.
 

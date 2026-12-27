@@ -483,12 +483,11 @@ class FerryViewModel(
     }
 
     /**
-     * Snapshot a pasted image to private disk while its read grant is valid. The existing
-     * empty-queue admission stays unchanged. Missing provider MIME falls back to the clip's
-     * declared image type; the server decides photo/file presentation from the actual size.
+     * Snapshot a pasted image to private disk while its read grant is valid; it joins the
+     * queue. Missing provider MIME falls back to the clip's declared image type; the server decides photo/file presentation from the actual size.
      */
     fun pasteContent(uri: String, declaredType: String? = null, lease: Closeable? = null) {
-        if (mutableState.value.files.isNotEmpty() || !canPrepare(1)) { lease?.close(); return }
+        if (!canPrepare(1)) { lease?.close(); return }
         val limit = state.value.maxFileBytes
         prepare(listOf(uri)) {
             val file = lease.use { _ -> contentStore.snapshot(it, pasteCacheDir, limit) }
@@ -647,15 +646,15 @@ class FerryViewModel(
         mutableState.update { if (it.isSending && it.files.isNotEmpty()) it.copy(stoppingUploads = true) else it }
     }
 
-    /** The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the
-     * interrupted one included, stay queued for another Send. */
+    /** Stops the file in flight now. Confirmed files stay sent; the rest, the interrupted one included,
+     * and the text stay for another Send. */
     fun cancelUploads() {
         if (state.value.timelineProtected && state.value.agent.pending?.id == "") {
             interruptAgent(); refreshAgentIfDue(force = true); return
         }
         val s = state.value
         val upload = s.upload ?: return
-        if (!s.isSending) return
+        if (!s.isSending || s.files.isEmpty()) return
         sendTicket++
         sendJob?.cancel(); sendJob = null
         mutableState.update { state ->
@@ -676,6 +675,10 @@ class FerryViewModel(
         var snapshot = mutableState.value
         if (!snapshot.canSend) return
         if (snapshot.timelineProtected) { sendAgent(); return }
+        val hasText = snapshot.draft.any { !it.isWhitespace() }
+        if (hasText && exceedsMessageLimit(snapshot.draft)) {
+            rejectDrop("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."); return
+        }
         val continuingPhotoSummary = snapshot.files.any { it.assigned }
         val expiry = snapshot.expiryChoice.takeIf { it > 0 }
         val newCount = snapshot.files.count { !it.assigned }
@@ -684,9 +687,6 @@ class FerryViewModel(
             if (!file.assigned) file.copy(assigned = true, batchId = batch, expiresIn = expiry) else file
         }) }
         snapshot = mutableState.value
-        if (snapshot.files.isEmpty() && exceedsMessageLimit(snapshot.draft)) {
-            rejectDrop("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."); return
-        }
         val current = generation
         val sentDraftRevision = draftRevision
         val ticket = ++sendTicket
@@ -698,41 +698,44 @@ class FerryViewModel(
         sendJob?.cancel()
         sendJob = scope.launch {
             try {
-                if (snapshot.files.isEmpty()) {
-                    val reply = snapshot.reply
-                    val message = if (reply == null) service.sendText(parsed, credential, snapshot.draft, expiry)
-                        else service.sendReply(parsed, credential, snapshot.draft, expiry, reply.id, reply.group > 0)
+                // The queue as it was when Send was pressed, in order, then the text as the message after it.
+                for ((index, entry) in snapshot.files.withIndex()) {
+                    if (current != generation || ticket != sendTicket) return@launch
+                    if (mutableState.value.stoppingUploads) {
+                        mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
+                        return@launch
+                    }
+                    if (index > 0) mutableState.update { state -> state.copy(upload = state.upload?.next(entry.file.name, entry.file.size)) }
+                    val progress: (Long) -> Unit = { written ->
+                        mutableState.update { state ->
+                            val bar = state.upload
+                            if (current != generation || ticket != sendTicket || bar?.ticket != ticket) state
+                            else state.copy(upload = bar.copy(written = maxOf(bar.written, written)))
+                        }
+                    }
+                    val message = service.sendExpiringFile(parsed, credential, entry.file, mutableState.value.maxFileBytes, entry.batchId, entry.expiresIn, progress)
                     if (current != generation || ticket != sendTicket) return@launch
                     append(ownReceipt(message))
-                    if (sentDraftRevision == draftRevision && state.value.draft == snapshot.draft) updateDraft("")
-                    mutableState.update { if (it.reply == snapshot.reply) it.copy(reply = null) else it }
-                    resetExpiryChoice()
-                    if (expiry != null && message.expiresAt == null) { expiryIgnored(); return@launch }
-                } else {
-                    // The queue as it was when Send was pressed, in order. A queued text draft stays unsent.
-                    for ((index, entry) in snapshot.files.withIndex()) {
-                        if (current != generation || ticket != sendTicket) return@launch
-                        if (mutableState.value.stoppingUploads) {
-                            mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
-                            break
-                        }
-                        if (index > 0) mutableState.update { state -> state.copy(upload = state.upload?.next(entry.file.name, entry.file.size)) }
-                        val progress: (Long) -> Unit = { written ->
-                            mutableState.update { state ->
-                                val bar = state.upload
-                                if (current != generation || ticket != sendTicket || bar?.ticket != ticket) state
-                                else state.copy(upload = bar.copy(written = maxOf(bar.written, written)))
-                            }
-                        }
-                        val message = service.sendExpiringFile(parsed, credential, entry.file, mutableState.value.maxFileBytes, entry.batchId, entry.expiresIn, progress)
-                        if (current != generation || ticket != sendTicket) return@launch
-                        append(ownReceipt(message))
-                        confirmUploadedFile(entry, message)
-                        entry.file.droppedFile?.close()
-                        resetExpiryChoice()
-                        if (entry.expiresIn != null && message.expiresAt == null) { expiryIgnored(); return@launch }
-                    }
+                    confirmUploadedFile(entry, message)
+                    entry.file.droppedFile?.close()
+                    // The text still to come expires with its files, on a retry too.
+                    if (!hasText) resetExpiryChoice()
+                    if (entry.expiresIn != null && message.expiresAt == null) { expiryIgnored(); return@launch }
                 }
+                if (!hasText) return@launch
+                if (mutableState.value.stoppingUploads) {
+                    mutableState.update { it.copy(sendError = "Stopped. The files were sent; your text was not.") }
+                    return@launch
+                }
+                val reply = snapshot.reply
+                val message = if (reply == null) service.sendText(parsed, credential, snapshot.draft, expiry)
+                    else service.sendReply(parsed, credential, snapshot.draft, expiry, reply.id, reply.group > 0)
+                if (current != generation || ticket != sendTicket) return@launch
+                append(ownReceipt(message))
+                if (sentDraftRevision == draftRevision && state.value.draft == snapshot.draft) updateDraft("")
+                mutableState.update { if (it.reply == snapshot.reply) it.copy(reply = null) else it }
+                resetExpiryChoice()
+                if (expiry != null && message.expiresAt == null) expiryIgnored()
             } catch (_: CancellationException) {
                 return@launch
             } catch (error: Exception) {
@@ -741,7 +744,8 @@ class FerryViewModel(
                     else mutableState.update { state ->
                         // The head was not confirmed: it keeps its reason and the rest wait behind it.
                         val head = state.files.firstOrNull()
-                        if (head == null) state.copy(sendError = readable(error))
+                        if (head == null) state.copy(sendError = if (snapshot.files.isEmpty()) readable(error)
+                            else "The files were sent, but not your text: ${readable(error)} Check the timeline before retrying.")
                         else state.copy(files = listOf(head.copy(error = readable(error))) + state.files.drop(1),
                             sendError = "${snapshot.files.size - state.files.size} of ${snapshot.files.size} sent. " +
                                 "${head.file.name} was not confirmed. Check the timeline before retrying.")

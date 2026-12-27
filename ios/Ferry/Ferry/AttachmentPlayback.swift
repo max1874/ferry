@@ -43,6 +43,11 @@ import SwiftUI
         }
     }
 
+    nonisolated static func clock(_ seconds: Double) -> String {
+        let total = seconds.isFinite ? Int(max(0, seconds)) : 0
+        return "\(total / 60):" + String(format: "%02d", total % 60)
+    }
+
     func open(_ source: Owner, title: String = "", message: MessagePayload? = nil, ticket: @escaping @MainActor () async throws -> URL) {
         if owner == source { guard case .failed = phase else { return } }
         stop()
@@ -88,6 +93,8 @@ import SwiftUI
     func toggle() {
         guard case .playing(let player) = phase else { return }
         playing = player.timeControlStatus == .paused
+        // A player that reached its end stays there until it is moved.
+        if playing && ended { seek(to: 0) }
         if playing { player.play() } else { player.pause() }
     }
 
@@ -167,22 +174,21 @@ struct AttachmentPlayer: View {
     let kind: PlaybackKind
     /// Whether a tap here may start playback: the surface is shown and not covered, and the row isn't being
     /// selected or recalled. Once started, a sent attachment's player outlives this row and its surface; the
-    /// play bar carries it. Only a composer preview (`localPreview`) still ends when its row goes away.
+    /// play bar carries it.
     let active: Bool
     let ticket: @MainActor () async throws -> URL
-    var localPreview = false
     /// The sent message this row plays, so the bar can return to it.
     var message: MessagePayload? = nil
     /// The row's media bar, given the Play/Opening/Pause control to place at its trailing end. The control never
-    /// moves; the player's progress UI shows below the bar. Without a bar (the composer preview) Play stands alone.
+    /// moves; the player's progress UI shows below the bar. Without a bar Play stands alone.
     var bar: ((AnyView) -> AnyView)? = nil
     var prefs = LocalPreferences()
     @State private var visible = false
     @State private var row = UUID()
 
-    /// Without the bar (a preview, or the bar turned off), playback belongs to this row and ends with it.
-    private var rowBound: Bool { localPreview || !prefs.playBar }
-    private var source: AttachmentPlayback.Owner { .init(messageID: messageID, local: localPreview, row: rowBound ? row : nil) }
+    /// With the play bar turned off, playback belongs to this row and ends with it.
+    private var rowBound: Bool { !prefs.playBar }
+    private var source: AttachmentPlayback.Owner { .init(messageID: messageID, row: rowBound ? row : nil) }
     private var eligible: Bool { active && visible }
 
     var body: some View {
@@ -192,7 +198,7 @@ struct AttachmentPlayer: View {
             switch phase {
             case .idle: if bar == nil { playButton(retry: false) }
             case .failed:
-                Text(localPreview ? "Can’t preview this recording. Retry or remove it." : "Can’t play this file. Retry or save the original.").font(.caption).foregroundStyle(.secondary)
+                Text("Can’t play this file. Retry or save the original.").font(.caption).foregroundStyle(.secondary)
                 if bar == nil { playButton(retry: true) }
             case .opening:
                 if bar == nil { HStack { ProgressView("Opening…"); closeButton } } else { closeButton }
@@ -215,7 +221,7 @@ struct AttachmentPlayer: View {
     }
 
     private func playTitle(retry: Bool) -> String {
-        retry ? "Retry playback" : localPreview ? "Preview recording" : kind == .audio ? "Play audio" : "Play video"
+        retry ? "Retry playback" : kind == .audio ? "Play audio" : "Play video"
     }
 
     private func start() {
@@ -299,13 +305,13 @@ private struct SeekTrack: View {
                     })
             }
             .frame(height: 28)
-            Text(verbatim: "\(PlaybackBar.clock(shown)) / \(PlaybackBar.clock(duration))")
+            Text(verbatim: "\(AttachmentPlayback.clock(shown)) / \(AttachmentPlayback.clock(duration))")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 8)
         .accessibilityElement()
         .accessibilityLabel("Seek in \(name)")
-        .accessibilityValue("\(PlaybackBar.clock(shown)) of \(PlaybackBar.clock(duration))")
+        .accessibilityValue("\(AttachmentPlayback.clock(shown)) of \(AttachmentPlayback.clock(duration))")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: playback.seek(to: playback.elapsed + 10)
@@ -347,7 +353,7 @@ struct PlaybackBar: View {
                 }
             }
             if ready && playback.duration > 0 {
-                Text(verbatim: "\(Self.clock(scrubbing ?? playback.elapsed)) / \(Self.clock(playback.duration))")
+                Text(verbatim: "\(AttachmentPlayback.clock(scrubbing ?? playback.elapsed)) / \(AttachmentPlayback.clock(playback.duration))")
                     .font(.caption.monospacedDigit())
             }
             // Back to the playing message in the chat, from any screen or sheet.
@@ -370,10 +376,6 @@ struct PlaybackBar: View {
         .accessibilityIdentifier("play-bar")
     }
 
-    fileprivate static func clock(_ seconds: Double) -> String {
-        let total = seconds.isFinite ? Int(max(0, seconds)) : 0
-        return "\(total / 60):" + String(format: "%02d", total % 60)
-    }
 }
 
 extension View {
