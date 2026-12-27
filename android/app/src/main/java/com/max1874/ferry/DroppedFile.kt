@@ -6,6 +6,7 @@ import java.io.FileDescriptor
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -21,6 +22,17 @@ class DroppedFile internal constructor(private val channel: FileChannel, interna
         // The selection (not an individual upload attempt) owns the descriptor, including on retry.
         override fun close() = Unit
     }
+
+    /** A second reader with its own place in the file, so showing it never moves the upload's. */
+    fun peek(): InputStream = object : InputStream() {
+        private var at = 0L
+        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 0xff }
+        override fun read(target: ByteArray, offset: Int, length: Int): Int =
+            if (length == 0) 0 else read(at, target, offset, length).also { if (it > 0) at += it }
+    }.buffered()
+
+    fun read(position: Long, target: ByteArray, offset: Int, length: Int): Int = channel.read(ByteBuffer.wrap(target, offset, length), position)
+    fun size(): Long = channel.size()
 
     override fun close() = channel.close()
 }

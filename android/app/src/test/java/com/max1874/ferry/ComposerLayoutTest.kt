@@ -283,12 +283,27 @@ class ComposerLayoutTest {
         assertRow("Record voice message")
     }
 
+    @Test fun queuedFilesSitInsideTheFieldAndStopTakesSendsPlace() {
+        show(focused = false)
+        val first = queued("Harbour notes.txt", "text/plain")
+        compose.runOnIdle { state.value = state.value.copy(files = listOf(first, first.copy(id = 2, file = first.file.copy(name = "Tides.txt")))) }
+        assertRow("Send queued files")
+        val remove = action("Remove Harbour notes.txt")
+        assertTrue("Above the text, with a full touch target: $remove", remove.bottom <= editorBounds().top && remove.width >= 47 && remove.height >= 47)
+        assertTrue("Text can be added to queued files", compose.runOnIdle { editor().isEnabled })
+        compose.runOnIdle { state.value = state.value.copy(isSending = true, upload = UploadProgress(1, 1, 2, "Harbour notes.txt", 0, 1024, 2048, 4096)) }
+        assertRow("Stop sending")
+        compose.onNodeWithContentDescription("Sending 1 of 2: Harbour notes.txt").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Remove Harbour notes.txt").assertDoesNotExist()
+        assertTrue(compose.runOnIdle { !editor().isEnabled })
+    }
+
     @Test fun theHintNamesOnlyAnUnusualDestination() {
         show(focused = false)
         val message = FerryMessage.Text("original", 1, "Browser", DeviceKind.BROWSER,
             "2026-12-06T12:00:00Z", "A message to quote")
         val contexts = listOf(
-            state.value to "Message",
+            state.value to "",
             state.value.copy(reply = PendingReply(message.id, message, false, "default")) to "Write your reply",
             state.value.copy(timeline = TimelineInfo("agent", "Agent", protected = true)) to "Message the AI connector",
             state.value.copy(timeline = TimelineInfo("agent", "Agent", protected = true),
@@ -296,7 +311,10 @@ class ComposerLayoutTest {
         )
         for ((context, hint) in contexts) {
             compose.runOnIdle { state.value = context }
-            compose.runOnIdle { assertEquals(hint, editor().hint.toString()) }
+            compose.runOnIdle {
+                assertEquals(hint, editor().hint.toString())
+                assertEquals(hint.ifEmpty { "Message" }, editor().createAccessibilityNodeInfo().hintText.toString())
+            }
         }
     }
 

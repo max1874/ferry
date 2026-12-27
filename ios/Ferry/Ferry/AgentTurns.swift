@@ -130,9 +130,9 @@ extension AppModel {
         timeline.protected && files.isEmpty && agent.media == nil && draft.hasPrefix("/") && !AgentCommands.isCommand(agentStatus, draft)
     }
 
-    /// In the managed timeline the field is the prompt, or the optional caption of a file turn.
+    /// In the managed timeline the field is the prompt, or the optional caption of a file turn. An ordinary field says nothing.
     var agentHint: String {
-        guard timeline.protected else { return "Message" }
+        guard timeline.protected else { return "" }
         return !files.isEmpty || agent.media != nil ? "Optional caption" : "Message the AI connector"
     }
 
