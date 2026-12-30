@@ -20,7 +20,7 @@ Ordinary message and file transfers use the Server address you enter. Ferry does
 
 ## Sharing from other apps
 
-When you choose FerryDrop in the system share menu, it uses your saved connection to check the session and list timelines. It prepares the selected content in private temporary storage. Only **Send** uploads the reviewed items to the timeline you choose. The source app cannot choose a server or timeline. No share is submitted to the Agent connector.
+When you choose FerryDrop in the system share menu, it uses your saved connection to check the session and list timelines. It prepares the selected content in private temporary storage. If Default is the only ordinary timeline, it then uploads the content there. If there are several, nothing is uploaded until you choose one and tap **Send**. The source app cannot choose a server or timeline. No share is submitted to the Agent connector.
 
 On Android, FerryDrop uses the temporary read access the source app grants for the files you select. Sharing does not require access to your entire photo library or device storage.
 

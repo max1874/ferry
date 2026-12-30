@@ -82,14 +82,18 @@ private struct ShareView: View {
                     }
                 } else if let queue = model.queue {
                     Section {
-                        Picker("Timeline", selection: $model.selection) {
-                            Text("Choose a timeline").tag(String?.none)
-                            ForEach(model.timelines) { item in
-                                Text(verbatim: item.name).tag(Optional(item.id))
+                        if model.timelines.count == 1, let only = model.timelines.first {
+                            LabeledContent("Timeline", value: only.name)
+                        } else {
+                            Picker("Timeline", selection: $model.selection) {
+                                Text("Choose a timeline").tag(String?.none)
+                                ForEach(model.timelines) { item in
+                                    Text(verbatim: item.name).tag(Optional(item.id))
+                                }
                             }
+                            .pickerStyle(.menu)
+                            .disabled(model.busy || model.attempted)
                         }
-                        .pickerStyle(.menu)
-                        .disabled(model.busy || model.attempted)
                         if let expiry = model.connection?.expiresIn {
                             LabeledContent("Expires after", value: MessageExpiry.label(expiry))
                         }
@@ -125,23 +129,35 @@ private struct ShareView: View {
                     Button("Retry") { model.start() }
                 }
             }
+            .overlay {
+                if model.sent, let name = model.destination?.name {
+                    ContentUnavailableView {
+                        Label("Sent to \(name)", systemImage: "checkmark.circle.fill").foregroundStyle(.primary, .green)
+                    }
+                    .background(FerryTheme.canvas)
+                    .onAppear { AccessibilityNotification.Announcement("Sent to \(name)").post() }
+                }
+            }
             .navigationTitle("FerryDrop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let queue = model.queue, queue.finished {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { model.finish(queue.isEmpty) }
-                    }
-                } else {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") {
-                            if model.busy && model.attempted { model.interrupt() }
-                            else { model.finish(false) }
+                if !model.sent {
+                    if let queue = model.queue, queue.finished {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { model.finish(queue.isEmpty) }
                         }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(model.attempted ? "Retry" : "Send") { model.send() }
-                            .disabled(model.busy || model.selection == nil || model.queue == nil)
+                    } else {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") {
+                                if model.busy && model.attempted { model.interrupt() }
+                                else { model.finish(false) }
+                            }
+                        }
+                        if !model.busy, model.queue != nil {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(model.attempted ? "Retry" : "Send") { model.send() }.disabled(model.selection == nil)
+                            }
+                        }
                     }
                 }
             }

@@ -23,7 +23,8 @@ internal sealed interface ShareState {
                       val timelines: List<TimelineInfo>, val target: TimelineInfo? = null,
                       val expiresIn: Long? = null) : ShareState
     data class Sending(val target: TimelineInfo, val progress: UploadProgress? = null) : ShareState
-    data class Result(val message: String, val sent: Boolean = false) : ShareState
+    /** [closes] when everything arrived and there is nothing else to read. */
+    data class Result(val message: String, val sent: Boolean = false, val closes: Boolean = false) : ShareState
 }
 
 /** An independent, foreground-only transaction. Never opens, edits or submits a timeline's composer. */
@@ -125,7 +126,9 @@ internal class ShareViewModel(
                 token = credential
                 mutable.value = ShareState.Review(server.origin, files.map {
                     it.name + " · " + FileLimitFormat.formatLimit(checkNotNull(it.size))
-                }, message, catalog, expiresIn = expiry())
+                }, message, catalog, catalog.singleOrNull(), expiry())
+                // With one possible destination, choosing FerryDrop in the share sheet was the decision to send.
+                if (catalog.size == 1) send()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 ensureActive()
@@ -230,8 +233,8 @@ internal class ShareViewModel(
     }
 
     private fun finishSend(message: String, sent: Boolean = false) {
-        val notice = photosAsFilesNotice(downgraded)?.let { "\n$it" }.orEmpty()
-        mutable.value = ShareState.Result(message + notice, sent)
+        val notice = photosAsFilesNotice(downgraded)
+        mutable.value = ShareState.Result(listOfNotNull(message, notice).joinToString("\n"), sent, closes = sent && notice == null)
     }
 
     private fun uncertain(target: TimelineInfo) =

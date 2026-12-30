@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Process
 import android.provider.DocumentsContract
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +123,13 @@ class ShareActivity : ComponentActivity() {
                 if (state !is ShareState.Sending) finish()
             }
             BackHandler { cancel() }
+            LaunchedEffect(state) {
+                val result = state as? ShareState.Result ?: return@LaunchedEffect
+                if (result.closes) {
+                    Toast.makeText(applicationContext, result.message, Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+            }
             CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
                 FerryTheme(darkTheme = dark) {
                     ShareScreen(state, model::choose, model::send, model::unlock, cancel)
