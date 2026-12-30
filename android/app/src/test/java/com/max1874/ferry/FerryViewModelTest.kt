@@ -3249,6 +3249,7 @@ class FerryViewModelTest {
         override var display: DisplayOptions = DisplayOptions(),
         var lockRecord: String? = null,
     ) : SettingsStore {
+        override var shareDestinations: String? = null
         override fun read() = lockRecord
         override fun replace(record: String?) { lockRecord = record }
     }

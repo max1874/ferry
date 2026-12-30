@@ -30,16 +30,20 @@ The source timeline is excluded. Default and other ordinary timelines accept all
 
 Open FerryDrop and connect to your server first. On iOS, also open it once after updating so the share extension can use the connection. In the source app, open a receipt or select photos, then choose **Share → FerryDrop**. On iOS, look under **More** if needed.
 
-If Default is your only ordinary timeline, that is all: FerryDrop sends straight away, says **Sent to Default** and closes. If you use a local FerryDrop password, unlock first. With several timelines, choose one and tap **Send**.
+If Default is your only ordinary timeline, that is all: FerryDrop closes almost at once and the upload continues in the background. If you use a local FerryDrop password, unlock first. With several timelines, choose one and tap **Send**.
 
 - You can share files of any type, such as photos, documents or videos. FerryDrop splits a large selection into groups of up to 200 files so each group can be downloaded as a ZIP. For attachments with a caption, only the files are sent.
 - You can also share text and web links. Android converts HTML to plain text. If the text exceeds 64 KiB in UTF-8, FerryDrop sends it as `Shared text.txt`. The server's file size limit applies to this file too.
 - With several timelines, no destination is preselected. The Agent connector is unavailable here. The default message expiry applies, if enabled.
-- Keep the sheet open until it closes by itself. It stays open when there is something to read, such as an error or photos sent as files. The server's file and image limits apply. Each confirmed file keeps the bytes supplied by the source app. Sending does not switch the open conversation or touch its draft.
+- Let the sheet close by itself; until then the content is still being copied from the source app. The server's file and image limits apply. Each file keeps the bytes supplied by the source app. Sending does not switch the open conversation or touch its draft.
 
 If the source app does not grant read access to every selected file on Android, FerryDrop shows an error and sends nothing. Try sharing the files again from the source app or from a file manager.
 
-**Cancel** before sending starts leaves the server unchanged. Closing or backgrounding the sheet stops the remaining work. After an interruption, check the destination before sharing again because the last request may have arrived. On iOS, **Retry** skips confirmed items. On Android, share only missing items again from the source app.
+**Cancel**, or leaving the sheet before it closes, sends nothing. After that you can lock the phone or use another app. If the server cannot be reached, the phone keeps trying for about an hour (longer for very large files on iPhone).
+
+FerryDrop does not announce a successful share. If something was not sent, or a photo arrived as a file, you get a notification when you have allowed them, and FerryDrop shows it when you open it. **Try again** sends the item again, **Don't send** deletes it from the phone, and **Not now** asks again the next time you open the app. Trying again does not create a second message on a Server from 1.0.16 on; an older Server can store one twice if the connection dropped after it had received everything.
+
+Disconnecting from the server deletes shares that have not been sent. Force-stopping FerryDrop on Android pauses them until you open it again.
 
 ## Unsent text drafts
 

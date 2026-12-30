@@ -1,5 +1,15 @@
 import Foundation
 
+/// A timeline a share can go to.
+nonisolated struct ShareTimeline: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+}
+
+extension [TimelineInfo] {
+    var shareable: [ShareTimeline] { filter { !$0.protected }.map { ShareTimeline(id: $0.id, name: $0.name) } }
+}
+
 /// Installed by the app only after authentication. No token, draft or unlocked
 /// flag crosses the App Group. The extension reads the existing Keychain item.
 struct ShareConnection: Codable, Equatable {
@@ -7,12 +17,15 @@ struct ShareConnection: Codable, Equatable {
     let deviceID: String
     let lockRecord: Data
     let expiresIn: Int?
+    /// The ordinary timelines and file limit the app last read, so a share asks the server nothing before it is sent.
+    var timelines: [ShareTimeline]?
+    var fileLimit: Int64?
 
-    static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
+    nonisolated static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
     static let changed = TransferIssue("Your connection or settings changed. Close this sheet and share again.")
 
     static var location: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.max1874.ferrydrop.share")?
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ShareOutbox.group)?
             .appending(path: "Library/Caches/FerryShare.json")
     }
 

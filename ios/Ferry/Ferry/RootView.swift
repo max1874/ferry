@@ -31,9 +31,45 @@ struct RootView: View {
         .fullScreenCover(isPresented: Binding(get: { model.changingServer }, set: { if !$0 { model.cancelServerChange() } })) {
             ChangeServerView(model: model)
         }
+        .modifier(ShareOutcomeAlert(model: model))
         .task { await model.start() }
         .environment(\.timeZone, TimeDisplay.effective(custom: prefs.customTimeZone,
                                                       device: prefs.deviceTimeZone, system: systemTimeZone))
+    }
+}
+
+/// What became of shares after their sheet closed. Only a failure or something worth knowing appears.
+private struct ShareOutcomeAlert: ViewModifier {
+    let model: AppModel
+
+    private var failed: [OutboxItem] { model.shareOutcomes.filter(\.failed) }
+    private var title: String {
+        switch failed.count {
+        case 0: "Your share was sent"
+        case 1: "“\(failed[0].name)” wasn’t sent to \(failed[0].timelineName)"
+        default: "\(failed.count) shared items weren’t sent"
+        }
+    }
+    private var message: String {
+        var seen: Set<String> = []
+        return model.shareOutcomes.compactMap { item in
+            switch item.outcome {
+            case .failed(let text), .notice(let text): seen.insert(text).inserted ? text : nil
+            case nil: nil
+            }
+        }.joined(separator: "\n")
+    }
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: Binding(get: { !model.shareOutcomes.isEmpty && !model.localLock.locked }, set: { _ in })) {
+            if failed.isEmpty {
+                Button("OK") { model.removeShares() }
+            } else {
+                Button("Try Again") { model.retryShares() }
+                Button("Don’t Send", role: .destructive) { model.removeShares() }
+                Button("Not Now", role: .cancel) { model.postponeShares() }
+            }
+        } message: { Text(verbatim: message) }
     }
 }
 

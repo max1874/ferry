@@ -80,7 +80,8 @@ class ShareActivity : ComponentActivity() {
         viewModelFactory {
             initializer {
                 val store = AndroidContentStore(applicationContext.contentResolver)
-                ShareViewModel(settings, AndroidCredentialStore(applicationContext), FerryClient(store), store, cacheDir)
+                ShareViewModel(settings, AndroidCredentialStore(applicationContext), FerryClient(store), store, cacheDir,
+                    ShareOutbox(ShareOutbox.directory(noBackupFilesDir)), { ShareSendService.start(applicationContext) })
             }
         }
     }
@@ -118,10 +119,7 @@ class ShareActivity : ComponentActivity() {
                 }
             }
             val state by model.state.collectAsStateWithLifecycle()
-            val cancel = {
-                model.cancel()
-                if (state !is ShareState.Sending) finish()
-            }
+            val cancel = { model.cancel(); finish() }
             BackHandler { cancel() }
             LaunchedEffect(state) {
                 val result = state as? ShareState.Result ?: return@LaunchedEffect
@@ -183,14 +181,7 @@ internal fun ShareScreen(state: ShareState, choose: (String) -> Unit, send: () -
                             }
                         }
                     }
-                    is ShareState.Sending -> {
-                        Text("Sending to ${state.target.name}…")
-                        state.progress?.let { Text(it.label) }
-                        val percent = state.progress?.percent
-                        if (percent != null) LinearProgressIndicator({ percent / 100f }, Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                    is ShareState.Result -> Text(state.message, color = if (state.sent)
+                    is ShareState.Result -> Text(state.message, color = if (state.closes)
                         MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                 }
             }

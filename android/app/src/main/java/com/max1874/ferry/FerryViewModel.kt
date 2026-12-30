@@ -200,6 +200,8 @@ class FerryViewModel(
     private val draftStore: ComposerDraftStore = MemoryComposerDraftStore(),
     private val pasteCacheDir: File = File(System.getProperty("java.io.tmpdir")),
     private val copiedImages: CopiedImages? = null,
+    private val outbox: ShareOutbox? = null,
+    private val sendShares: () -> Unit = {},
 ) : ViewModel() {
     private fun hasOpeningLock(): Boolean = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -2188,6 +2190,7 @@ class FerryViewModel(
                 if (current != generation) return@launch
                 mutableState.update { it.copy(timelines = rows, timelinesMissing = false, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
                     timelineError = if (rows.none { row -> row.id == it.timelineId }) "This timeline no longer exists. Choose another timeline." else null) }
+                publishShareDestinations()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation) return@launch
@@ -4057,6 +4060,61 @@ class FerryViewModel(
                 if (disconnected) it.copy(statusMessage = listOfNotNull(it.statusMessage, warning).joinToString(" "))
                 else it.copy(credentialWarning = listOfNotNull(it.credentialWarning, warning).joinToString(" "))
             }
+        }
+    }
+
+    /** A share sent later reads these instead of asking the server. */
+    private fun publishShareDestinations() {
+        val s = state.value
+        val server = endpoint ?: return
+        val credential = token ?: return
+        if (s.sessionInfoLoaded && s.timelines.isNotEmpty())
+            settings.shareDestinations = ShareDestinations.of(shareOwner(server.origin, credential), s.timelines, s.maxFileBytes).encode()
+    }
+
+    private val mutableShares = MutableStateFlow<List<OutboxItem>>(emptyList())
+    /** Shares that failed, or arrived with something to say, after their screen closed. */
+    internal val shareOutcomes: StateFlow<List<OutboxItem>> = mutableShares.asStateFlow()
+
+    /** On every return to the app, whether or not a notification was allowed. Also restarts what Android stopped. */
+    internal fun refreshShares() {
+        val box = outbox ?: return
+        if (state.value.locked) { mutableShares.value = emptyList(); return }
+        scope.launch {
+            val items = try {
+                withContext(ioDispatcher) {
+                    box.sweep(System.currentTimeMillis())
+                    val owner = settings.origin?.let { origin -> credentials.token(origin)?.let { shareOwner(origin, it) } }
+                    // A share for another server or an earlier sign-in can no longer be sent.
+                    box.items().groupBy { it.owner == owner }.also { box.remove(it[false].orEmpty()) }[true].orEmpty()
+                }
+            } catch (error: CancellationException) { throw error } catch (_: Exception) { return@launch }
+            if (state.value.locked) return@launch
+            mutableShares.value = items.filter { it.outcome != null }
+            if (items.any { it.outcome == null }) sendShares()
+        }
+    }
+
+    /** Outcomes put off with Not now come back with the next return to the app. */
+    internal fun postponeShares() { mutableShares.value = emptyList() }
+
+    internal fun removeShares() = settleShares { box, items -> box.remove(items) }
+
+    internal fun retryShares() = settleShares { box, items ->
+        val (failed, told) = items.partition { it.outcome?.failed == true }
+        box.remove(told)
+        val deadline = System.currentTimeMillis() + OutboxItem.PATIENCE_MS
+        failed.forEach { box.update(it.copy(outcome = null, deadline = deadline)) }
+        sendShares()
+    }
+
+    private fun settleShares(action: (ShareOutbox, List<OutboxItem>) -> Unit) {
+        val box = outbox ?: return
+        val items = mutableShares.value
+        mutableShares.value = emptyList()
+        scope.launch {
+            try { withContext(ioDispatcher) { action(box, items) } }
+            catch (error: java.io.IOException) { mutableState.update { it.copy(statusMessage = readable(error)) } }
         }
     }
 

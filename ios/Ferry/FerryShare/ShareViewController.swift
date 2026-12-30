@@ -80,6 +80,8 @@ private struct ShareView: View {
                         SecureField("Local password", text: $password).onSubmit(unlock)
                         Button("Unlock", action: unlock).disabled(password.isEmpty || model.busy)
                     }
+                } else if model.busy {
+                    ProgressView("Sending…")
                 } else if let queue = model.queue {
                     Section {
                         if model.timelines.count == 1, let only = model.timelines.first {
@@ -92,7 +94,6 @@ private struct ShareView: View {
                                 }
                             }
                             .pickerStyle(.menu)
-                            .disabled(model.busy || model.attempted)
                         }
                         if let expiry = model.connection?.expiresIn {
                             LabeledContent("Expires after", value: MessageExpiry.label(expiry))
@@ -100,64 +101,26 @@ private struct ShareView: View {
                     } header: {
                         Text(verbatim: model.connection?.origin ?? "").textCase(nil)
                     }
-                    if let progress = model.progress {
-                        ProgressView(value: progress.fraction) { Text(verbatim: progress.label) }
-                    } else if model.busy {
-                        ProgressView("Sending…")
-                    }
-                    if queue.confirmed > 0 {
-                        Text("Sent: \(queue.confirmed)")
-                    }
-                    if queue.expiryIgnored {
-                        Text(verbatim: MessageExpiry.ignored).foregroundStyle(FerryTheme.warningText)
-                    }
-                    if queue.downgraded > 0 {
-                        Text("Photos sent as files: \(queue.downgraded). To keep larger photos as images, change Maximum image size in Settings → Timeline & sending.")
-                    }
                     if let text = queue.text {
                         Section("Message") { Text(verbatim: text) }
-                    } else if !queue.files.isEmpty {
-                        Section(queue.expiryIgnored ? "Not sent" : "Files") {
+                    } else {
+                        Section("Files") {
                             ForEach(queue.files) { file in
                                 LabeledContent(file.name, value: FileLimitFormat.formatLimit(file.size))
                             }
                         }
                     }
-                } else if model.busy {
-                    ProgressView("Preparing…")
                 } else {
                     Button("Retry") { model.start() }
-                }
-            }
-            .overlay {
-                if model.sent, let name = model.destination?.name {
-                    ContentUnavailableView {
-                        Label("Sent to \(name)", systemImage: "checkmark.circle.fill").foregroundStyle(.primary, .green)
-                    }
-                    .background(FerryTheme.canvas)
-                    .onAppear { AccessibilityNotification.Announcement("Sent to \(name)").post() }
                 }
             }
             .navigationTitle("FerryDrop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !model.sent {
-                    if let queue = model.queue, queue.finished {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { model.finish(queue.isEmpty) }
-                        }
-                    } else {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") {
-                                if model.busy && model.attempted { model.interrupt() }
-                                else { model.finish(false) }
-                            }
-                        }
-                        if !model.busy, model.queue != nil {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button(model.attempted ? "Retry" : "Send") { model.send() }.disabled(model.selection == nil)
-                            }
-                        }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.finish(false) } }
+                if !model.busy, model.queue != nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Send") { model.send() }.disabled(model.selection == nil)
                     }
                 }
             }

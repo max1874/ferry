@@ -733,7 +733,12 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text, an optional expires_in from 60 to 31536000 seconds and an optional reply_to message id")
 		return
 	}
-	message, err := s.store.createReplyForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn, replyTarget{string(request.ReplyTo), request.ReplyGroup})
+	ctx, err := withSendID(r)
+	if err != nil {
+		s.domainError(w, err)
+		return
+	}
+	message, err := s.store.createReplyForDevice(ctx, currentDevice(r), string(request.Text), request.ExpiresIn, replyTarget{string(request.ReplyTo), request.ReplyGroup})
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -761,6 +766,11 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, err := withSendID(r)
+	if err != nil {
+		s.domainError(w, err)
+		return
+	}
 	expiresIn, err := parseExpiresInHeader(r)
 	if err != nil {
 		writeError(w, 400, "invalid_request", "X-Ferry-Expires-In must be one decimal integer from 60 to 31536000")
@@ -781,7 +791,7 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Do not close the multipart Part: Close would drain an oversized file.
-	message, err := s.store.createExpiringBatchFile(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), expiresIn, limit, file)
+	message, err := s.store.createExpiringBatchFile(ctx, currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), expiresIn, limit, file)
 	if errors.Is(err, ErrTimelineNotFound) {
 		writeTimelineNotFound(w)
 		return
@@ -907,6 +917,8 @@ func (s *server) domainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrTimelineNotFound):
 		writeTimelineNotFound(w)
+	case errors.Is(err, errAlreadySent):
+		writeError(w, http.StatusConflict, "already_sent", errAlreadySent.Error())
 	case errors.Is(err, ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error())
 	case errors.Is(err, ErrInvalid):

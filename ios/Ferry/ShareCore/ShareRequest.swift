@@ -235,22 +235,12 @@ enum ShareRequest {
     }
 }
 
-/// A file leaves the queue only on its own receipt. A partial retry keeps the
-/// original destination and batch ID and resumes with the unconfirmed suffix.
+/// What one share sends. Files that belong together carry the same batch ID.
 struct ShareQueue {
     private(set) var files: [SelectedFile] = []
     private(set) var text: String?
-    private var receipts: Set<String> = []
-    var confirmed: Int { receipts.count }
-    private let expiresIn: Int?
-    private(set) var expiryIgnored = false
-    private(set) var downgraded = 0
-    private(set) var bytesSent: Int64 = 0
-    var isEmpty: Bool { files.isEmpty && text == nil }
-    var finished: Bool { isEmpty || expiryIgnored }
 
     init(_ request: ShareRequest, expiresIn: Int?) {
-        self.expiresIn = expiresIn
         switch request {
         case .text(let value): text = value
         case .files(let selection):
@@ -258,7 +248,7 @@ struct ShareQueue {
             files = selection.enumerated().map { index, file in
                 // Each group must fit in a downloadable ZIP. A trailing singleton stands alone.
                 if index.isMultiple(of: TimelineJSON.maxGroupFiles) {
-                    batch = selection.count - index > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
+                    batch = selection.count - index > 1 ? OutboxItem.newID() : nil
                 }
                 var entry = file
                 entry.batchID = batch
@@ -267,36 +257,6 @@ struct ShareQueue {
             }
         }
     }
-
-    func progress(for file: SelectedFile) -> UploadProgress {
-        UploadProgress(file: file.id, position: confirmed + 1, count: confirmed + files.count, name: file.name,
-                       done: bytesSent, size: file.size, total: bytesSent + files.reduce(0) { $0 + $1.size })
-    }
-
-    mutating func confirm(_ receipt: ShareReceipt) throws {
-        guard TimelineJSON.hex(receipt.id), receipt.sequence > 0, !receipts.contains(receipt.id) else { throw FerryClientError.invalidResponse }
-        if let first = files.first, receipt.kind == "file", let file = receipt.file, file.size == first.size {
-            if first.mediaType.hasPrefix("image/"), file.presentation == "file" { downgraded += 1 }
-            bytesSent += first.size
-            files.removeFirst()
-        } else if let text, receipt.kind == "text", receipt.text == text {
-            self.text = nil
-        } else {
-            throw FerryClientError.invalidResponse
-        }
-        if expiresIn != nil, MessageExpiry.instant(receipt.expires_at) == nil { expiryIgnored = true }
-        receipts.insert(receipt.id)
-    }
-}
-
-nonisolated struct ShareReceipt: Decodable {
-    nonisolated struct File: Decodable { let size: Int64; let presentation: String? }
-    let id: String
-    let sequence: Int64
-    let kind: String
-    let text: String?
-    let file: File?
-    let expires_at: String?
 }
 
 struct ShareClient: FileUploading {
@@ -319,40 +279,40 @@ struct ShareClient: FileUploading {
         guard try store.token(for: connection) == token else { throw ShareConnection.changed }
     }
 
-    func fileLimit() async throws -> Int64 {
-        struct Session: Decodable {
-            struct Device: Decodable { let id: String }
-            let device: Device
-            let max_file_bytes: Int64?
-        }
-        let request = SmallJSON.request(endpoint.url(path: "/api/v1/session"), method: "GET", token: token)
-        let data = try await SmallJSON.exchange(request, session: session, expecting: 200)
-        let info = try JSONDecoder().decode(Session.self, from: data)
-        guard info.device.id == connection.deviceID else { throw ShareConnection.changed }
-        let limit = info.max_file_bytes ?? SelectedFile.maximumBytes
-        guard FileLimitFormat.valid(limit) else { throw FerryClientError.invalidResponse }
-        return limit
-    }
-
-    func catalog() async throws -> [TimelineInfo] {
-        try validate()
+    /// What the app last read; the server only when an earlier version of the app wrote the record.
+    func timelines() async throws -> [ShareTimeline] {
+        if let known = connection.timelines, !known.isEmpty { return known }
         let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines"), method: "GET", token: token)
-        let data = try await SmallJSON.exchange(request, session: session, expecting: 200)
-        return try TimelineJSON.catalog(data).filter { !$0.protected }
+        return try TimelineJSON.catalog(try await SmallJSON.exchange(request, session: session, expecting: 200)).shareable
     }
 
-    func destination(_ selected: TimelineInfo) async throws -> ServerEndpoint {
-        guard !selected.protected, try await catalog().contains(selected) else {
-            throw TransferIssue("The timeline changed. Close this sheet and share again.")
+    /// Copies every body into the outbox, then hands them to the system together.
+    func send(_ queue: ShareQueue, to timeline: ShareTimeline, through outbox: ShareOutbox) async throws {
+        let target = try endpoint.scoped(timeline.id)
+        var items: [OutboxItem] = []
+        func add(_ name: String, path: String, type: String, body: TransferFile, size: Int64, file: SelectedFile? = nil) throws {
+            let item = OutboxItem(id: OutboxItem.newID(), origin: connection.origin, deviceID: connection.deviceID, timelineName: timeline.name,
+                                  name: name, url: target.content(path: path), contentType: type, size: size,
+                                  isImage: file?.mediaType.hasPrefix("image/") == true, batchID: file?.batchID, expiresIn: connection.expiresIn)
+            try outbox.add(item, body: body)
+            items.append(item)
         }
-        return try endpoint.scoped(selected.id)
-    }
-
-    func send(_ text: String, to target: ServerEndpoint) async throws -> ShareReceipt {
-        try validate()
-        let body = try MessageExpiry.textBody(text, expiresIn: connection.expiresIn)
-        let request = SmallJSON.request(target.content(path: "/api/v1/messages/text"), method: "POST", token: token, body: body)
-        let data = try await SmallJSON.exchange(request, session: session, expecting: 201, limit: 512 << 10)
-        return try JSONDecoder().decode(ShareReceipt.self, from: data)
+        do {
+            if let text = queue.text {
+                let bytes = try MessageExpiry.textBody(text, expiresIn: connection.expiresIn), body = try TransferFile()
+                try bytes.write(to: body.url)
+                try add("Message", path: "/api/v1/messages/text", type: "application/json", body: body, size: Int64(bytes.count))
+            }
+            for file in queue.files {
+                let boundary = "Ferry-\(UUID().uuidString)"
+                try add(file.name, path: "/api/v1/messages/file", type: "multipart/form-data; boundary=\(boundary)",
+                        body: await multipartBody(file, boundary: boundary), size: file.size, file: file)
+            }
+            try validate()
+            try outbox.send(items, token: token)
+        } catch {
+            outbox.remove(items)
+            throw error
+        }
     }
 }

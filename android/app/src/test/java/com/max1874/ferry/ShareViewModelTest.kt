@@ -2,7 +2,6 @@ package com.max1874.ferry
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.nio.channels.ClosedChannelException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -33,247 +32,189 @@ class ShareViewModelTest {
         override suspend fun openForDrop(uri: String) = ByteArrayInputStream(bytes.getValue(uri))
     }
     private val peer = FerryViewModelTest.FakeService().apply { timelinesResult = { listOf(home, work, agent) } }
-    private val writes = mutableListOf<SelectedContent>()
-    private val batches = mutableListOf<String?>()
-    private var receiptId: (Int) -> String = { it.toString(16).padStart(32, '0') }
-    private var action: suspend (SelectedContent) -> Unit = {}
+    private val outbox by lazy { ShareOutbox(java.io.File(temp.root, "outbox")) }
+    private var dispatched = 0
+    private val sent = mutableListOf<Triple<ServerEndpoint, String, String>>()
+    private var action: suspend (String) -> Unit = {}
+    private var presentation: FilePresentation? = null
     private val recording = object : FerryService by peer {
-        override suspend fun sendExpiringFile(endpoint: ServerEndpoint, token: String, file: SelectedContent,
-                                             limit: Long, batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage {
-            assertEquals(work.id, endpoint.timeline)
-            assertEquals(settings.display.defaultExpiry.takeIf { it > 0 }, expiresIn)
+        override suspend fun sendSharedText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, sendId: String): FerryMessage {
+            sent += Triple(endpoint, text, sendId)
+            action(text)
+            return FerryMessage.Text("1".repeat(32), 1, "Android", DeviceKind.ANDROID, "2026-12-22T12:00:00Z", text)
+        }
+        override suspend fun sendSharedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long,
+                                            batchId: String?, expiresIn: Long?, sendId: String): FerryMessage {
             assertEquals("saved", token)
-            writes += file
-            batches += batchId
-            action(file)
-            val id = receiptId(writes.size)
-            val presentation = FilePresentation.File.takeIf { file.mediaType.startsWith("image/") }
-            return FerryMessage.File(id, writes.size.toLong(), "Android", DeviceKind.ANDROID, "2026-12-22T12:00:00Z",
-                FerryFile(file.name, file.mediaType, file.size!!, "/api/v1/files/$id", presentation), batchId = batchId)
+            sent += Triple(endpoint, file.name, sendId)
+            action(file.name)
+            assertArrayEquals(originals.getValue(file.name), file.open(store).use { it.readBytes() })
+            return FerryMessage.File("2".repeat(32), 2, "Android", DeviceKind.ANDROID, "2026-12-22T12:00:00Z",
+                FerryFile(file.name, file.mediaType, file.size!!, "/api/v1/files/${"2".repeat(32)}", presentation), batchId = batchId)
         }
     }
+    private val originals = bytes.mapKeys { it.key.substringAfterLast('/') }
     private fun TestScope.model(input: IncomingShare = IncomingShare(listOf(pdf))): ShareViewModel =
-        ShareViewModel(settings, credentials, recording, store, temp.root,
+        ShareViewModel(settings, credentials, recording, store, temp.root, outbox, { dispatched++ }, { 0L },
             StandardTestDispatcher(testScheduler), this).apply { start(input) }
+    private suspend fun deliver(now: () -> Long = { 0L }, pause: suspend (Long) -> Unit = { fail("Nothing to wait for") }): Int {
+        var settled = 0
+        outbox.deliver(recording, { item -> credentials.token(item.origin)?.takeIf { shareOwner(item.origin, it) == item.owner } }, now, pause) { settled++ }
+        return settled
+    }
+    private fun only() { peer.timelinesResult = { listOf(home, agent) } }
 
-    @Test fun namedTimelineRequiresExplicitChoiceAndSendAndUsesReviewedBytesOnce() = runTest {
-        val model = model(IncomingShare(listOf(pdf, photo)))
-        runCurrent()
+    @Test fun severalTimelinesRequireAChoiceAndSendTheReviewedBytesOnce() = runTest {
+        val model = model(IncomingShare(listOf(pdf, photo))); runCurrent()
         val review = model.state.value as ShareState.Review
         assertEquals(listOf(home, work), review.timelines)
         assertEquals(listOf("receipt.pdf · 9 B", "lake.jpg · 3 B"), review.files)
         assertNull(review.target)
         model.choose(agent.id); model.send(); runCurrent()
-        model.choose(work.id); runCurrent()
-        assertTrue(writes.isEmpty())
-        val original = bytes.toMap()
+        assertTrue(outbox.items().isEmpty())
         bytes.clear()
-        action = { assertArrayEquals(original[it.uri], it.open(store).use { stream -> stream.readBytes() }) }
-        model.send(); model.send(); runCurrent()
-        assertEquals(listOf(pdf, photo), writes.map { it.uri })
-        assertNotNull(batches.first())
-        assertEquals(1, batches.distinct().size)
-        val result = model.state.value as ShareState.Result
-        assertTrue(result.sent && result.message.contains("1 photo sent as a file"))
-        writes.forEach { assertThrows(ClosedChannelException::class.java) { it.open(store) } }
-        assertTrue(temp.root.listFiles()!!.isEmpty())
+        model.choose(work.id); model.send(); model.send(); runCurrent()
+        assertTrue((model.state.value as ShareState.Result).closes)
+        assertEquals(1, dispatched)
+        val items = outbox.items()
+        assertEquals(listOf("receipt.pdf", "lake.jpg"), items.map { it.name })
+        assertNotNull(items[0].batchId)
+        assertEquals(items[0].batchId, items[1].batchId)
+        assertEquals(0, deliver())
+        assertEquals(listOf(work.id, work.id), sent.map { it.first.timeline })
+        assertEquals(items.map { it.id }, sent.map { it.third })
+        assertTrue(java.io.File(temp.root, "outbox").listFiles()!!.isEmpty())
     }
 
-    @Test fun theOnlyTimelineReceivesTheShareOnceWithoutAChoice() = runTest {
-        peer.timelinesResult = { listOf(work, agent) }
+    @Test fun theOnlyTimelineTakesTheShareWithoutAChoiceAndThenWithoutAskingTheServer() = runTest {
+        only()
+        val first = model(); runCurrent()
+        assertEquals(ShareState.Result("Sending to Default…", closes = true), first.state.value)
+        peer.timelinesResult = { throw IOException("unreachable") }
+        val again = model(IncomingShare(text = "https://example.org/read")); runCurrent()
+        assertTrue((again.state.value as ShareState.Result).closes)
+        assertEquals(2, dispatched)
+        assertEquals(listOf("receipt.pdf", "Message"), outbox.items().map { it.name }.sortedDescending())
+    }
+
+    @Test fun rememberedTimelinesOfAnotherSignInAreNotUsed() = runTest {
+        only()
+        settings.shareDestinations = ShareDestinations.of(shareOwner(origin, "old"), listOf(work), 1).encode()
         val model = model(); runCurrent()
-        val result = model.state.value as ShareState.Result
-        assertTrue(result.sent && result.closes)
-        assertEquals("Sent to Work.", result.message)
-        model.send(); runCurrent()
-        assertEquals(listOf(pdf), writes.map { it.uri })
+        assertEquals("Sending to Default…", (model.state.value as ShareState.Result).message)
+        assertEquals(listOf(home), ShareDestinations.decode(settings.shareDestinations)!!.timelines)
     }
 
-    @Test fun theOnlyTimelineReceivesNothingBeforeUnlock() = runTest {
+    @Test fun nothingLeavesBeforeUnlock() = runTest {
         settings.lockRecord = OpeningPassword.create("local")
-        peer.timelinesResult = { listOf(work, agent) }
+        only()
         val model = model(); runCurrent()
         model.unlock("wrong"); runCurrent()
-        assertTrue(writes.isEmpty())
+        assertNotNull((model.state.value as ShareState.Locked).error)
+        assertTrue(outbox.items().isEmpty())
         model.unlock("local"); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).sent)
-        assertEquals(1, writes.size)
+        assertEquals(1, outbox.items().size)
     }
 
-    @Test fun aNoticeAfterADirectSendStaysOpen() = runTest {
-        peer.timelinesResult = { listOf(work, agent) }
-        val model = model(IncomingShare(listOf(photo))); runCurrent()
-        val result = model.state.value as ShareState.Result
-        assertTrue(result.sent && result.message.contains("1 photo sent as a file"))
-        assertFalse(result.closes)
+    @Test fun aChangedSignInOrLockStopsAReviewedShare() = runTest {
+        val model = model(); runCurrent()
+        model.choose(work.id)
+        credentials.save(origin, "other")
+        model.send(); runCurrent()
+        assertFalse((model.state.value as ShareState.Result).closes)
+        assertTrue(outbox.items().isEmpty())
+        assertEquals(0, dispatched)
     }
 
-    @Test fun largeSelectionUsesMultipleDownloadableGroupsWithOneConfirmation() = runTest {
+    @Test fun largeSelectionUsesMultipleDownloadableGroups() = runTest {
+        only()
         val limit = TimelineJson.MAX_GROUP_FILES
-        val model = model(IncomingShare(List(limit + 2) { pdf })); runCurrent()
-        assertEquals(limit + 2, (model.state.value as ShareState.Review).files.size)
-        assertTrue(writes.isEmpty())
-        model.choose(work.id); model.send(); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).sent)
-        assertEquals(listOf(limit, 2), batches.groupingBy { it }.eachCount().values.toList())
-        assertFalse(batches.contains(null))
+        model(IncomingShare(List(limit + 2) { pdf })); runCurrent()
+        assertEquals(listOf(limit, 2), outbox.items().groupingBy { it.batchId }.eachCount().values.toList())
     }
 
-    @Test fun longShareBecomesOneReviewedUtf8FileWithTheOriginalBytes() = runTest {
-        val text = "é".repeat(32_769)
-        val model = model(IncomingShare(text = text)); runCurrent()
-        val review = model.state.value as ShareState.Review
-        assertNull(review.text)
-        assertNull(review.target)
-        assertTrue(review.files.single().startsWith("Shared text.txt"))
-        assertTrue(writes.isEmpty())
-        model.choose(work.id); model.send(); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).sent)
-        assertEquals("text/plain", writes.single().mediaType)
-        assertArrayEquals(text.toByteArray(), writes.single().open(store).use { it.readBytes() })
-    }
-
-    @Test fun generatedTextFileStillHonorsTheServerLimit() = runTest {
+    @Test fun longTextBecomesAFileAndHonorsTheServerLimit() = runTest {
+        only()
+        model(IncomingShare(text = "é".repeat(32_769))); runCurrent()
+        assertEquals("text/plain", outbox.items().single().mediaType)
+        settings.shareDestinations = null
         peer.sessionInfoResult = { SessionInfo(peer.sessionResult(), maxFileBytes = 1024) }
         val model = model(IncomingShare(text = "x".repeat(65_537))); runCurrent()
         assertTrue((model.state.value as ShareState.Result).message.contains("limit"))
-        assertTrue(writes.isEmpty())
+        assertEquals(1, outbox.items().size)
     }
 
-    @Test fun textShareDoesNotSendUntilConfirmed() = runTest {
-        val sent = mutableListOf<String>()
-        peer.sendTextResult = { text ->
-            sent += text
-            FerryMessage.Text("1".repeat(32), 1, "Android", DeviceKind.ANDROID, "2026-12-22T12:00:00Z", text)
-        }
-        val model = model(IncomingShare(text = "https://example.org/read")); runCurrent()
-        model.choose(home.id); runCurrent()
-        assertTrue(sent.isEmpty())
-        model.send(); runCurrent()
-        assertEquals(listOf("https://example.org/read"), sent)
-        assertTrue((model.state.value as ShareState.Result).sent)
-    }
-
-    @Test fun lockBlocksCatalogAndFileReadsUntilVerified() = runTest {
-        settings.lockRecord = OpeningPassword.create("local")
-        var reads = 0
-        peer.timelinesResult = { reads++; listOf(home, work) }
-        val model = model()
-        model.unlock("wrong"); runCurrent()
-        assertNotNull((model.state.value as ShareState.Locked).error)
-        assertEquals(0, reads)
-        model.unlock("local"); runCurrent()
-        assertEquals(1, reads)
-        model.choose(work.id)
-        settings.lockRecord = "changed"
-        model.send(); runCurrent()
-        assertTrue(writes.isEmpty())
-        assertFalse((model.state.value as ShareState.Result).sent)
-    }
-
-    @Test fun noConnectionAndReplacedCredentialCannotSend() = runTest {
-        credentials.remove(origin)
-        val missing = model(); runCurrent()
-        assertTrue((missing.state.value as ShareState.Result).message.contains("connect"))
-        credentials.save(origin, "saved")
-        val review = model(); runCurrent()
-        review.choose(work.id)
-        credentials.save(origin, "other")
-        review.send(); runCurrent()
-        assertFalse((review.state.value as ShareState.Result).sent)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test fun changedDestinationNeverFallsBackToDefault() = runTest {
-        val model = model(); runCurrent()
-        model.choose(work.id)
-        peer.timelinesResult = { listOf(home, work.copy(name = "Renamed")) }
-        model.send(); runCurrent()
-        assertFalse((model.state.value as ShareState.Result).sent)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test fun oversizedUnknownLengthOrMissingFileRejectsWholeShare() = runTest {
+    @Test fun anUnreadableOrOversizedFileRejectsTheWholeShare() = runTest {
+        only()
         peer.sessionInfoResult = { SessionInfo(peer.sessionResult(), maxFileBytes = 4) }
         val model = model(IncomingShare(listOf(photo, pdf))); runCurrent()
         assertTrue((model.state.value as ShareState.Result).message.contains("limit"))
-        assertTrue(temp.root.listFiles()!!.isEmpty())
         bytes.clear()
         val missing = model(); runCurrent()
-        assertFalse((missing.state.value as ShareState.Result).sent)
-        assertTrue(writes.isEmpty())
+        assertFalse((missing.state.value as ShareState.Result).closes)
+        assertTrue(outbox.items().isEmpty())
     }
 
-    @Test fun partialFailureReportsConfirmedCountAndNeverReplays() = runTest {
-        val model = model(IncomingShare(listOf(pdf, photo))); runCurrent()
-        action = { if (it.uri == photo) throw IOException("lost response") }
-        model.choose(work.id); model.send(); runCurrent()
-        val result = model.state.value as ShareState.Result
-        assertTrue(!result.sent && result.message.contains("1 confirmed") && result.message.contains("may have arrived"))
-        model.send(); runCurrent()
-        assertEquals(2, writes.size)
-    }
-
-    @Test fun repeatedReceiptForEqualSizeFilesCannotConfirmAnotherUpload() = runTest {
-        bytes[pdf] = "PDF".toByteArray() // Matches the length of the photo, but not its contents.
-        receiptId = { "f".repeat(32) }
-        val model = model(IncomingShare(listOf(pdf, photo, pdf))); runCurrent()
-        model.choose(work.id); model.send(); runCurrent()
-        val result = model.state.value as ShareState.Result
-        assertTrue(!result.sent && result.message.contains("1 confirmed") && result.message.contains("may have arrived"))
-        assertFalse(result.message.contains("photo sent as a file"))
-        model.send(); runCurrent()
-        assertEquals(listOf(pdf, photo), writes.map { it.uri })
-    }
-
-    @Test fun serverRejectionStopsTheBatchAndKeepsConfirmedPhotoNotice() = runTest {
-        val model = model(IncomingShare(listOf(photo, pdf, photo))); runCurrent()
-        action = { if (it.uri == pdf) throw FerryApiException(413, "payload_too_large", "New server limit") }
-        model.choose(work.id); model.send(); runCurrent()
-        val result = model.state.value as ShareState.Result
-        assertFalse(result.sent)
-        assertTrue(result.message.contains("1 confirmed") && result.message.contains("too large"))
-        assertTrue(result.message.contains("1 photo sent as a file"))
-        assertFalse(result.message.contains("may have arrived"))
-        assertEquals(listOf(photo, pdf), writes.map { it.uri })
-    }
-
-    @Test fun serverErrorAfterUploadIsStillUncertain() = runTest {
-        val model = model(IncomingShare(listOf(photo, pdf))); runCurrent()
-        action = { throw FerryApiException(500, "internal_error", "No receipt") }
-        model.choose(work.id); model.send(); runCurrent()
-        val result = model.state.value as ShareState.Result
-        assertTrue(!result.sent && result.message.contains("0 confirmed") && result.message.contains("may have arrived"))
-        assertFalse(result.message.contains("photo sent as a file"))
-        assertEquals(photo, writes.single().uri)
-    }
-
-    @Test fun cancelStopsFollowingUploadsAndReleasesTheSnapshot() = runTest {
-        val blocker = CompletableDeferred<Unit>()
-        action = { blocker.await() }
-        val model = model(IncomingShare(listOf(pdf, photo))); runCurrent()
-        model.choose(work.id); model.send(); runCurrent()
-        model.cancel(); blocker.complete(Unit); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).message.contains("may have arrived"))
-        assertEquals(pdf, writes.single().uri)
-        assertThrows(ClosedChannelException::class.java) { writes.single().open(store) }
-    }
-
-    @Test fun defaultExpiryIsReviewedAndMissingAcknowledgementStopsTheBatch() = runTest {
-        settings.display = settings.display.copy(defaultExpiry = 3600)
-        val model = model(IncomingShare(listOf(pdf, photo))); runCurrent()
-        assertEquals(3600L, (model.state.value as ShareState.Review).expiresIn)
-        model.choose(work.id); model.send(); runCurrent()
-        assertEquals(1, writes.size)
-        assertTrue((model.state.value as ShareState.Result).message.contains("did not apply expiry"))
-    }
-
-    @Test fun cancelledPreparationCannotPublishAReview() = runTest {
+    @Test fun cancelledPreparationSendsNothing() = runTest {
         val gate = CompletableDeferred<List<TimelineInfo>>()
         peer.timelinesResult = { gate.await() }
         val model = model(); runCurrent()
-        model.cancel(); gate.complete(listOf(work)); runCurrent()
-        assertFalse(model.state.value is ShareState.Review)
-        assertTrue(writes.isEmpty())
+        model.cancel(); gate.complete(listOf(home)); runCurrent()
+        assertTrue(outbox.items().isEmpty())
+        assertEquals(0, dispatched)
+    }
+
+    @Test fun anUnreachableServerIsTriedAgainWithTheSameSendUntilTheDeadline() = runTest {
+        only()
+        model(); runCurrent()
+        var tries = 0
+        action = { if (++tries < 3) throw IOException("lost answer") }
+        val waits = mutableListOf<Long>()
+        assertEquals(0, deliver(pause = { waits += it }))
+        assertEquals(listOf(5_000L, 10_000L), waits)
+        assertEquals(1, sent.map { it.third }.distinct().size)
+        assertTrue(outbox.items().isEmpty())
+
+        model(); runCurrent()
+        action = { throw IOException("unreachable") }
+        assertEquals(1, deliver(now = { OutboxItem.PATIENCE_MS }))
+        assertTrue(outbox.items().single().outcome!!.failed)
+    }
+
+    @Test fun aRepeatTheServerAlreadyHasCountsAsSent() = runTest {
+        only()
+        model(); runCurrent()
+        action = { throw FerryApiException(409, "already_sent", "this message was already sent") }
+        assertEquals(0, deliver())
+        assertTrue(outbox.items().isEmpty())
+    }
+
+    @Test fun aRefusalKeepsTheItemAndLetsTheRestThrough() = runTest {
+        only()
+        presentation = FilePresentation.File
+        model(IncomingShare(listOf(pdf, photo))); runCurrent()
+        action = { if (it == "receipt.pdf") throw FerryApiException(413, "file_too_large", "file is too large") }
+        assertEquals(2, deliver())
+        val (refused, told) = outbox.items()
+        assertEquals(ShareOutcome(true, "“receipt.pdf” is larger than this server accepts."), refused.outcome)
+        assertFalse(told.outcome!!.failed)
+        assertTrue(told.outcome!!.message.contains("sent as a file"))
+    }
+
+    @Test fun aMissingExpiryStopsTheRest() = runTest {
+        only()
+        settings.display = settings.display.copy(defaultExpiry = 3600)
+        model(IncomingShare(listOf(pdf, photo))); runCurrent()
+        assertEquals(1, deliver())
+        assertEquals(1, sent.size)
+        assertEquals(listOf(false, true), outbox.items().map { it.outcome!!.failed })
+    }
+
+    @Test fun aShareOfAnEndedSignInIsDropped() = runTest {
+        only()
+        model(); runCurrent()
+        credentials.save(origin, "other")
+        assertEquals(0, deliver())
+        assertTrue(sent.isEmpty() && outbox.items().isEmpty())
     }
 }
