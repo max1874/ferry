@@ -22,7 +22,7 @@ Ordinary message and file transfers use the Server address you enter. Ferry does
 
 When you choose FerryDrop in the system share menu, it uses your saved connection and a list of timeline names kept on the phone; without that list it asks your server for it. It copies the selected content into private storage. If Default is the only ordinary timeline, it then uploads the content there. If there are several, nothing is uploaded until you choose one and tap **Send**. The source app cannot choose a server or timeline. No share is submitted to the Agent connector.
 
-The upload continues in the background after the share screen closes. The copy is deleted from the phone when your server has it. If it could not be sent, the copy stays on the phone, outside backups, until you try again, choose not to send it, or disconnect. A notification about it never names what you shared.
+The upload continues in the background after the share screen closes. The copy is deleted from the phone when your server has it. If it could not be sent, the copy stays on the phone, outside backups, until you try again, choose not to send it, or change to another server. A notification about it never names what you shared.
 
 On Android, another installed app can also open this share screen directly with its own content. It cannot read your timelines, and a local password blocks it until you unlock.
 

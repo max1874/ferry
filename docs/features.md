@@ -43,7 +43,7 @@ If the source app does not grant read access to every selected file on Android, 
 
 FerryDrop does not announce a successful share. If something was not sent, or a photo arrived as a file, you get a notification when you have allowed them, and FerryDrop shows it when you open it. **Try again** sends the item again, **Don't send** deletes it from the phone, and **Not now** asks again the next time you open the app. Trying again does not create a second message on a Server from 1.0.16 on; an older Server can store one twice if the connection dropped after it had received everything.
 
-Disconnecting from the server deletes shares that have not been sent. Force-stopping FerryDrop on Android pauses them until you open it again.
+Changing to another server deletes shares that have not been sent. Force-stopping FerryDrop on Android pauses them until you open it again.
 
 ## Unsent text drafts
 
