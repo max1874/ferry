@@ -105,6 +105,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 
     func testLateAndLostAnswers() async throws {
         let share = try await Fixture([])
+        try FileManager.default.createDirectory(at: share.directory.url, withIntermediateDirectories: true)
         func add(_ deadline: Date) throws -> OutboxItem {
             var item = OutboxItem(id: OutboxItem.newID(), owner: "sign-in", origin: "http://example.test", timelineName: "Default", name: "a.txt",
                                   url: URL(string: "http://example.test/")!, contentType: "text/plain", size: 1, isImage: false, batchID: nil, expiresIn: nil)
