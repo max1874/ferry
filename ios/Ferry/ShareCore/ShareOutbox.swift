@@ -153,8 +153,11 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
                 try? FileManager.default.removeItem(at: record(item.id, in: directory))
                 try? FileManager.default.removeItem(at: body(item.id, in: directory))
             }
-            guard item.outcome == nil, !item.session.isEmpty else { continue }
-            open(item.session).getAllTasks { tasks in tasks.first { $0.taskDescription == item.id }?.cancel() }
+            guard !item.session.isEmpty else { continue }
+            let session = open(item.session)
+            session.getAllTasks { [self] tasks in
+                if tasks.isEmpty { close(session, item.session) } else { tasks.first { $0.taskDescription == item.id }?.cancel() }
+            }
         }
     }
 
@@ -203,8 +206,8 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     func reconnect() {
         sweep()
         for item in items() where item.outcome == nil {
+            if !item.session.isEmpty { _ = open(item.session) } // An answer still on its way corrects the next line.
             if item.deadline.addingTimeInterval(60) < Date() { settle(item.id, status: nil, error: nil) }
-            else if !item.session.isEmpty { _ = open(item.session) }
         }
     }
 

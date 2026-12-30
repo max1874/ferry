@@ -64,23 +64,11 @@ class ShareSendService : Service() {
     private suspend fun deliver(outbox: ShareOutbox) = withContext(Dispatchers.IO) {
         val settings = AndroidSettingsStore(this@ShareSendService)
         val credentials = AndroidCredentialStore(this@ShareSendService)
-        val client = FerryClient(AndroidContentStore(contentResolver))
-        fun token(origin: String) = settings.origin.takeIf { it == origin }?.let(credentials::token)
-        outbox.deliver(client, { item -> token(item.origin)?.takeIf { shareOwner(item.origin, it) == item.owner } },
-            System::currentTimeMillis, { delay(it) }) {
+        outbox.deliver(FerryClient(AndroidContentStore(contentResolver)), { item ->
+            settings.origin.takeIf { it == item.origin }?.let(credentials::token)?.takeIf { shareOwner(item.origin, it) == item.owner }
+        }, System::currentTimeMillis, { delay(it) }) {
             if (!FerryProcess.visible) FerryNotices.shareSettled(this@ShareSendService) // A visible app says it itself.
         }
-        // The next share offers the timelines there are now.
-        try {
-            settings.origin?.let { origin -> token(origin)?.let { credential ->
-                val server = ServerEndpoint.parse(origin)
-                settings.shareDestinations = ShareDestinations.of(shareOwner(origin, credential), client.timelines(server, credential),
-                    client.sessionInfo(server, credential).maxFileBytes).encode()
-            } }
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-        }
-        Unit
     }
 
     /** Android 15: the dataSync time budget ran out. Stop within the allowed few seconds. */
@@ -106,6 +94,7 @@ class ShareSendService : Service() {
             try {
                 context.startForegroundService(Intent(context, ShareSendService::class.java))
             } catch (error: RuntimeException) { // Android 12+ refuses a start that is no longer exempt.
+                FerryNotices.shareSettled(context)
                 Log.w(FerryNotices.TAG, "Shares not sent yet: ${error.javaClass.simpleName}")
             }
         }

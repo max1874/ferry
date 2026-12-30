@@ -1793,7 +1793,9 @@ final class AppModel {
             voice.startIfAuthorized(in: self); camera.advance(in: self)
             if token != nil && phase != .setup {
                 startPolling()
-                loadTimelines() // A share sends without a choice while Default is the only one.
+                // A share relies on both without asking the server. Without an answer the last ones stay.
+                loadTimelines()
+                Task { _ = try? await readFileLimit() }
             } else { Task { await start() } }
         } else {
             pollTask?.cancel()

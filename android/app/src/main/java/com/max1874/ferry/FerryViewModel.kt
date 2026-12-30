@@ -4081,16 +4081,18 @@ class FerryViewModel(
     internal fun refreshShares() {
         val box = outbox ?: return
         if (state.value.locked) { mutableShares.value = emptyList(); return }
+        val session = sessionGeneration
         scope.launch {
             val items = try {
                 withContext(ioDispatcher) {
                     box.sweep(System.currentTimeMillis())
+                    val waiting = box.items() // Read before the sign-in: a newer share must not meet an older one.
                     val owner = settings.origin?.let { origin -> credentials.token(origin)?.let { shareOwner(origin, it) } }
                     // A share for another server or an earlier sign-in can no longer be sent.
-                    box.items().groupBy { it.owner == owner }.also { box.remove(it[false].orEmpty()) }[true].orEmpty()
+                    waiting.groupBy { it.owner == owner }.also { box.remove(it[false].orEmpty()) }[true].orEmpty()
                 }
             } catch (error: CancellationException) { throw error } catch (_: Exception) { return@launch }
-            if (state.value.locked) return@launch
+            if (state.value.locked || session != sessionGeneration) return@launch
             mutableShares.value = items.filter { it.outcome != null }
             if (items.any { it.outcome == null }) sendShares()
         }

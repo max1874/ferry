@@ -94,8 +94,10 @@ class ShareOutbox(private val directory: File) {
         body(item.id).outputStream().use { content.copyTo(it) }
     }
 
-    /** Makes a whole share visible to [ShareSendService]. */
-    fun commit(items: List<OutboxItem>) = synchronized(lock) { items.forEach(::save) }
+    /** Makes a whole share visible to [ShareSendService], or none of it. */
+    fun commit(items: List<OutboxItem>) = synchronized(lock) {
+        try { items.forEach(::save) } catch (error: Exception) { remove(items); throw error }
+    }
 
     /** A record removed meanwhile stays removed. What the server has needs no body here. */
     fun update(item: OutboxItem) = synchronized(lock) {
