@@ -4,7 +4,7 @@
 
 ## Scope and decision
 
-- Requested (Max, 2026-09-01): “**Mac Web**11:16 AM 这种显示在气泡底下感觉有点不舒服” (“having something like **Mac Web**11:16 AM shown under the bubble feels a bit off”).
+- Requested (2026-09-01): metadata such as **Mac Web** 11:16 AM looks out of place under the bubble; move it.
 - Done: Web renders device identity and time immediately above the corresponding bubble; the current-device group remains right-aligned and every other group remains left-aligned.
 - Non-goals: native clients, metadata content, message identity, API/schema, or a broader timeline redesign.
 - Depth: focused. Budget: 2 production files, 3 net production lines, no persistent mechanism; one static-test file and this evidence note.
@@ -36,4 +36,4 @@ Deployed closure: source `1a2aaab`; the test server image `sha256:93826046150c0b
 10. Contract attacks — N/A; no protocol, policy, schema, auth, or universal external claim changed.
 11. Predicate producers — `is-current-device` production is unchanged and still has one strict-boolean renderer producer.
 12. Reversed findings — N/A; no earlier finding was overturned.
-13. Pass limit — author-focused pass only; no subagent per Max's standing decision, with running-browser and machine gates retained as closure evidence.
+13. Pass limit — author-focused pass only; no subagent, a standing decision, with running-browser and machine gates retained as closure evidence.

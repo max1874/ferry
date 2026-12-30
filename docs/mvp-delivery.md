@@ -7,7 +7,7 @@
 - **REQUESTED**: an open-source project (made public once finished) with iOS, Android, a self-hosted Web app and a Server, sharing the LAN clipboard and files through a chat interface, with a UI modelled on ChatGPT.
 - **Done**: a real local Server + browser completes text sending, file upload, a unified timeline, download and persistence across restart.
 - **Non-goals**: this slice writes no mobile clients, does not watch the clipboard automatically, and has no multi-user/channels/public release.
-- **INFERRED accepted (Max, 2026-08-29, replied `go`)**: Go + SQLite, Web embedded in the Server, a default personal space, deliberate sending, loopback listening by default.
+- **INFERRED accepted (2026-08-29)**: Go + SQLite, Web embedded in the Server, a default personal space, deliberate sending, loopback listening by default.
 - **REPO_REQUIRED**: product core, real behaviour evidence, minimal simulator load (no simulator this time), adversarial self-review.
 - **Depth**: contract; a new cross-runtime HTTP contract and persistent file boundary.
 - **Budget**: ≤12 production files, about ≤1,400 production LOC, ≤3 process/design docs; no publishing, no push, no global tool installs; at most 3 ineffective attempts.
@@ -105,6 +105,6 @@ After the fixes the same verifier ran read-only closure QA, with a final verdict
 | MVP-09 | the author's full-code review has no open P0/P1; fresh closure verdict PASS, no new P0/P1/P2 |
 | MVP-10 | this slice has 8 production code files, 1,386 LOC; `git diff --check` passes; no commit/push/publish |
 
-The final rerun also included `go test -race -count=1 ./...`, `go mod verify`, `node --check` and a Linux amd64 `CGO_ENABLED=0 go build`. The rebuilt binary and the browser-tested binary have exactly the same SHA-256. `AppIcon.appiconset/` and `Ferry.icns` are brand assets Max added to the repository himself; they do not count toward this slice's production code file/LOC budget. (The `Ferry_source_1024.png` from the same period was the old letter logo, deleted on 2026-09-11 after the brand moved to the paper-boat mark.)
+The final rerun also included `go test -race -count=1 ./...`, `go mod verify`, `node --check` and a Linux amd64 `CGO_ENABLED=0 go build`. The rebuilt binary and the browser-tested binary have exactly the same SHA-256. `AppIcon.appiconset/` and `Ferry.icns` are brand assets added to the repository separately; they do not count toward this slice's production code file/LOC budget. (The `Ferry_source_1024.png` from the same period was the old letter logo, deleted on 2026-09-11 after the brand moved to the paper-boat mark.)
 
 **Closure: MVP-01…10 all closed; the first vertical slice can be delivered within the confirmed local-only boundary.**

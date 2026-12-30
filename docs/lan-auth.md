@@ -5,7 +5,7 @@
 > Superseded from 2026-08-30 by `docs/password-access.md`. The pairing codes and the `-pair` recovery flag below are no longer part of the current product or API.
 
 Status: `exact_head_approved`  
-Confirmation: Max replied `go` on 2026-08-29 after reading the scope card.
+Confirmation: the scope card was confirmed on 2026-08-29.
 
 ## S0 — Confirmed scope
 
@@ -49,7 +49,7 @@ flowchart LR
 2. **Observed**: messages store the client-supplied `sender_name`; once several devices join, it can be forged.
 3. **Inferred**: a shared password cannot revoke one device on its own; storing raw tokens turns a database read into an immediate takeover.
 4. **Inferred**: HTTP cookies are not isolated by port and cannot carry Ferry credentials; Web and future native clients both use Bearer, with the Web app keeping it in origin-scoped browser storage.
-5. **Decided (Max, scope `go`)**: this slice protects identity inside a trusted LAN and does not promise HTTP transport confidentiality; TLS is a separate later layer.
+5. **Decided**: this slice protects identity inside a trusted LAN and does not promise HTTP transport confidentiality; TLS is a separate later layer.
 
 ### Candidates
 
@@ -58,7 +58,7 @@ flowchart LR
 - The token is 256-bit random, base64url; SQLite stores only the SHA-256 hash.
 - The first device uses the Server console's bootstrap code; afterwards paired devices generate 4-digit ASCII, 10-minute, single-use codes.
 - The Web app uses origin-scoped browser storage + Bearer and future native clients reuse Bearer; every request looks up the devices table live.
-- **Recommended / Decided (Max, scope `go`)**: satisfies independent identity, persistence across restart and immediate revocation, without an external service.
+- **Recommended / Decided**: satisfies independent identity, persistence across restart and immediate revocation, without an external service.
 
 #### B. One password shared by all devices
 

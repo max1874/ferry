@@ -4,14 +4,14 @@
 
 ## S0 — Confirmed scope
 
-- **REQUESTED（Max，2026-08-30）**：完成尚未开发的 Android App；构建环境只能使用测试服务器已有 Android 环境，不在当前 Mac 安装工具。
+- **REQUESTED（2026-08-30）**：完成尚未开发的 Android App；构建环境只能使用测试服务器已有 Android 环境，不在当前 Mac 安装工具。
 - **Target acceptance**：真实 Android 设备可连接现有 Ferry Server、恢复凭据、显示时间线、发送和复制文字、从相册或文件选择器发送文件，并把收到的文件保存到用户选择的位置；APK 真机安装与启动已由用户确认，其余局域网旅程尚未完成。
 - **DESIGN_NECESSARY**：Server origin 与设备名持久化；token 使用 Android Keystore 加密后持久化；否则重启后入口或身份丢失。
 - **DESIGN_NECESSARY**：会话 generation 与 coroutine cancellation 隔离旧连接、轮询、发送和下载；否则切换 Server 或被撤销后旧任务可回写。
 - **DESIGN_NECESSARY**：照片使用系统 Photo Picker、普通文件使用 Storage Access Framework、下载使用 Create Document；否则需要宽泛存储权限或不能完成文件共享。
 - **REPO_REQUIRED**：Jetpack Compose、Android 原生/AndroidX 优先、同一 OpenAPI 0.4 合约、有限测试、完整错误状态、攻击式自审和独立完整代码复核。
-- **Decided（Max 对 scope card 的修订）**：本机不安装 JDK/SDK/Gradle；复用测试服务器上一个早期项目构建目录中的 JDK 17、SDK/Build Tools 35、Gradle 8.9 基线。
-- **Decided（Max 对其余 scope card 未反对并修订单一项）**：最低 Android 8（API 26），compile/target API 35；当前不开 Play Store 发布。
+- **Decided**：本机不安装 JDK/SDK/Gradle；复用测试服务器上一个早期项目构建目录中的 JDK 17、SDK/Build Tools 35、Gradle 8.9 基线。
+- **Decided**：最低 Android 8（API 26），compile/target API 35；当前不开 Play Store 发布。
 - **Non-goals**：自动监听剪贴板、后台传输、mDNS/二维码发现、设备管理/密码设置、TLS/public Internet、推送通知、离线消息数据库、Play Store 发布。
 - **Depth**：full；新增原生客户端和跨进程用户旅程，但不修改 Server、OpenAPI 或 SQLite。
 - **Budget**：最多 20 个 production Kotlin/XML/Gradle files、production 净新增 1,600 行；一个 Android application module、一个 Keystore credential mechanism、零新增 Server/API/DB mechanism。
@@ -123,5 +123,5 @@ Confirmed counterexamples include automatic redirects, JSON wire expansion, loca
 
 ## S7 — Physical-device gate
 
-- **Observed（Max，2026-08-31）**：APK 已安装到真实 Android 手机，App 可以正常打开。由此，真机安装与启动门槛通过。
+- **Observed（2026-08-31）**：APK 已安装到真实 Android 手机，App 可以正常打开。由此，真机安装与启动门槛通过。
 - 用户当前不在部署 Ferry Server 的家庭局域网内，尚不能执行 connect/timeline/text/photo/file/save/revoke 旅程。因此剩余 LAN 旅程仍为 `BLOCKED (external)`，当前状态是已通过真机启动的测试候选版本，不是最终 SHIP。

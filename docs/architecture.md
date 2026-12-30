@@ -21,8 +21,8 @@ flowchart LR
 ## Problem and evidence
 
 1. **Observed**: the repository currently holds only collaboration notes, with no application, protocol or deployment structure.
-2. **Decided (Max, 2026-08-29)**: the final product has iOS, Android, a self-hosted Web app and a self-hosted Server.
-3. **Decided (Max, 2026-08-29)**: the first vertical slice proves text, files, the timeline, downloads and persistence across restart through a real Server plus Web app.
+2. **Decided (2026-08-29)**: the final product has iOS, Android, a self-hosted Web app and a self-hosted Server.
+3. **Decided (2026-08-29)**: the first vertical slice proves text, files, the timeline, downloads and persistence across restart through a real Server plus Web app.
 4. **Inferred**: four runtimes need one explicit, language-neutral protocol; if each invents its own model first, the second client becomes an incompatible rewrite.
 5. **Inferred**: a Server without authentication that listens on a LAN address by default lets any device on the subnet read and write history, so the first slice must listen only on loopback by default.
 
@@ -48,7 +48,7 @@ flowchart LR
 
 ## Decisions
 
-- **Decided (Max, 2026-08-29)**: the user confirmed candidate A in the scope card.
+- **Decided (2026-08-29)**: candidate A in the scope card is the chosen one.
 - **Decided**: this slice has a single default space, and messages are sent deliberately by the user.
 - **Decided**: until authentication exists, the Server may listen only on localhost or a loopback IP; `-listen` may change the port or choose another loopback address, but cannot open to the LAN.
 - **Recommended**: the next slice designs pairing and authentication first, before opening a LAN default experience and mobile clients.

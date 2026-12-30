@@ -7,7 +7,7 @@
 - **REQUESTED**：开源项目（完成后再 public），包含 iOS、Android、self-host Web 与 Server，通过聊天界面实现局域网剪贴板和文件共享，UI 学 ChatGPT。
 - **Done**：真实本地 Server + 浏览器完成文本发送、文件上传、统一时间线、下载与重启持久化。
 - **Non-goals**：本纵切不写移动端、不自动监听剪贴板、不做多用户/频道/公网发布。
-- **INFERRED accepted（Max，2026-08-29，回复 `go`）**：Go + SQLite、Server 内嵌 Web、默认个人空间、主动发送、loopback 默认监听。
+- **INFERRED accepted（2026-08-29）**：Go + SQLite、Server 内嵌 Web、默认个人空间、主动发送、loopback 默认监听。
 - **REPO_REQUIRED**：产品核心、真实行为证据、最小模拟器负载（本次无模拟器）、对抗式自审。
 - **Depth**：contract；新建跨运行时 HTTP 合约与持久化文件边界。
 - **Budget**：≤12 production files、约 ≤1,400 production LOC、≤3 process/design docs；不发布、不 push、不装全局工具；最多 3 次无效尝试。
@@ -105,6 +105,6 @@ Checklist 已冻结。没有 REQUESTED 或 DESIGN_NECESSARY 来源的新功能�
 | MVP-09 | 作者完整代码审查无未关闭 P0/P1；fresh closure verdict PASS，无新 P0/P1/P2 |
 | MVP-10 | 本纵切 8 个 production code files、1,386 LOC；`git diff --check` 通过；没有 commit/push/publish |
 
-最终复跑还包括 `go test -race -count=1 ./...`、`go mod verify`、`node --check`、Linux amd64 `CGO_ENABLED=0 go build`。重建二进制与浏览器受测二进制 SHA-256 完全相同。`AppIcon.appiconset/`、`Ferry.icns` 是 Max 主动加入仓库的品牌资产；它们不计入本纵切的 production code file/LOC 预算。（同期的 `Ferry_source_1024.png` 是旧字母 logo，已于 2026-09-11 随品牌换成纸船 mark 后删除。）
+最终复跑还包括 `go test -race -count=1 ./...`、`go mod verify`、`node --check`、Linux amd64 `CGO_ENABLED=0 go build`。重建二进制与浏览器受测二进制 SHA-256 完全相同。`AppIcon.appiconset/`、`Ferry.icns` 是另行加入仓库的品牌资产；它们不计入本纵切的 production code file/LOC 预算。（同期的 `Ferry_source_1024.png` 是旧字母 logo，已于 2026-09-11 随品牌换成纸船 mark 后删除。）
 
 **Closure：MVP-01…10 全部关闭；第一纵切可以在已确认的 local-only 边界交付。**

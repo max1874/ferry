@@ -2,14 +2,14 @@
 
 > English | [简体中文](composer-layout.zh-Hans.md)
 
-**Decided (Max, 2026-12-25)**: on iPhone, on Android and wherever the Web composer is narrow, the composer is one row. It replaces the narrow composer that moved its editor above the buttons while typing and folded into a bar at rest (Xalalau, 2026-12-06, 2026-12-12 and 2026-12-15): five controls inside one outlined surface changed places whenever the keyboard opened. The wide Web composer keeps its layout.
+**Decided (2026-12-25)**: on iPhone, on Android and wherever the Web composer is narrow, the composer is one row. It replaces the narrow composer that moved its editor above the buttons while typing and folded into a bar at rest (Xalalau, 2026-12-06, 2026-12-12 and 2026-12-15): five controls inside one outlined surface changed places whenever the keyboard opened. The wide Web composer keeps its layout.
 
-**Decided (Max, 2026-12-26)**, replacing the round **+** beside an outlined field of the day before: the row is one field that holds everything, in the manner of the ChatGPT iOS app: **+** at its start, the text, and the microphone or Send at its end. It has no outline and no line of small print around it.
+**Decided (2026-12-26)**, replacing the round **+** beside an outlined field of the day before: the row is one field that holds everything, in the manner of the ChatGPT iOS app: **+** at its start, the text, and the microphone or Send at its end. It has no outline and no line of small print around it.
 
 ## The row
 
 - **+** opens Photos, Files, the camera choices where the platform has them, and **Message expiry**. It stays at the field's lower left as the field grows.
-- **Decided (Max, 2026-12-27)**, replacing the **Message** hint and, in the wide Web bar, "Send to other devices": an empty field shows no text of its own; screen readers still call it Message. Replies, the Agent timeline and captions keep their hints: in the middle at rest, beside the caret while editing, and where the text starts while files are queued.
+- **Decided (2026-12-27)**, replacing the **Message** hint and, in the wide Web bar, "Send to other devices": an empty field shows no text of its own; screen readers still call it Message. Replies, the Agent timeline and captions keep their hints: in the middle at rest, beside the caret while editing, and where the text starts while files are queued.
 - The field's trailing end holds one action: the microphone, or Send once the draft has something other than whitespace or any attachment is queued or being prepared. Both take the same room, so changing one for the other never rewraps the text.
 - Opening the keyboard moves the row up and the hint to the caret, and changes nothing else. The caret shows the focus; the field has no focus outline.
 - The field grows upward to five lines, then scrolls.
@@ -23,7 +23,7 @@ Touch targets are at least 44 CSS pixels on Web, 48 dp on Android and 44 pt on i
 
 ## Queued photos and files
 
-**Decided (Max, 2026-12-27)**, replacing the framed queue panel above the field, in the manner of the ChatGPT iOS app, on Web, Android and iOS: what is queued sits inside the field, above the text, as a row of square tiles that scrolls sideways.
+**Decided (2026-12-27)**, replacing the framed queue panel above the field, in the manner of the ChatGPT iOS app, on Web, Android and iOS: what is queued sits inside the field, above the text, as a row of square tiles that scrolls sideways.
 
 - A photo or a video fills its tile; a video also shows its length. A recording shows its length and plays in place. Anything else, including a picture this device cannot decode, shows its kind, name and size.
 - Each tile has its own remove button. On iOS and Android a long press also offers **Remove all**. There is no heading, count or Clear button.

@@ -4,7 +4,7 @@
 
 ## Scope card
 
-- **REQUESTED — Max, 2026-08-30**: “全设备免配对；支持一个密码功能；部署 Server 的人决定访问这个地址要不要密码。” (“no pairing for any device; support a password feature; whoever deploys the Server decides whether this address needs a password.”) Follow-up: password configuration must live in Web settings, not environment variables.
+- **REQUESTED (2026-08-30)**: no pairing for any device; one password feature; whoever deploys the Server decides whether its address needs a password. Password configuration must live in Web settings, not environment variables.
 - **Done**: a new Web browser and iPhone can join Ferry without a pairing code; with no configured password they enter directly, and with a configured password they enter after one shared-password prompt.
 - **Non-goals**: user accounts/roles, per-device passwords, Internet exposure, TLS, password recovery, forced logout of already issued device tokens, or Android implementation in this phase.
 - **REPO_REQUIRED**: keep device tokens for remembered sessions/revocation, strict request decoding, private-listener boundary, no password logging/persistence, full Go/iOS tests, real Web/iPhone journey, adversarial and zero-context review.
@@ -18,10 +18,10 @@
 - **Observed**: pairing requires an already trusted device or out-of-band bootstrap code, which made the first-use path circular and visibly failed the user.
 - **Rejected**: Web-only exemption; users would still need to understand why one device is privileged.
 - **Rejected**: retain pairing and make codes refresh automatically; it improves expiry but preserves the confusing issuer model.
-- **Decided — Max**: every device uses the same join flow; Server password is optional and chosen at deployment.
+- **Decided**: every device uses the same join flow; Server password is optional and chosen at deployment.
 - **Selected mechanism**: `POST /api/v1/access/join` accepts `device_name` and optional `password`, verifies the configured password in constant time, creates a normal revocable device token, and returns it once. Web settings update one global salted password verifier in SQLite; an absent verifier means passwordless join.
-- **Decided — Max**: password is configured through authenticated Web settings, not deployment environment variables.
-- **Decided — Max's trusted-LAN boundary**: every currently admitted device may change this global setting, matching the existing peer permission to list/revoke other devices. Ferry does not defend against a hostile device racing to become the first LAN client; adding an administrator bootstrap would reintroduce the account/pairing complexity Max rejected. Enabling or changing the password gates future joins; it does not revoke current tokens.
+- **Decided**: password is configured through authenticated Web settings, not deployment environment variables.
+- **Decided — trusted-LAN boundary**: every currently admitted device may change this global setting, matching the existing peer permission to list/revoke other devices. Ferry does not defend against a hostile device racing to become the first LAN client; adding an administrator bootstrap would reintroduce the account/pairing complexity rejected above. Enabling or changing the password gates future joins; it does not revoke current tokens.
 
 ```text
 Web / iPhone

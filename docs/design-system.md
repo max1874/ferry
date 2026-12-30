@@ -2,11 +2,11 @@
 
 > English | [简体中文](design-system.zh-Hans.md)
 
-**Decided (Max, 2026-12-12)**: this is the canonical reference for Ferry's visual hierarchy, palette and component construction across Web, Android and iOS. Read it before changing UI. It complements the [product core](product-core.md), [Settings contract](settings.md), [contribution guide](../CONTRIBUTING.md) and [repository rules](../AGENTS.md).
+**Decided (2026-12-12)**: this is the canonical reference for Ferry's visual hierarchy, palette and component construction across Web, Android and iOS. Read it before changing UI. It complements the [product core](product-core.md), [Settings contract](settings.md), [contribution guide](../CONTRIBUTING.md) and [repository rules](../AGENTS.md).
 
 The shared goal is a legible LAN sharing workspace: navigation, content, cards, editing and transient actions should be distinguishable without introducing a new layout or identity. Light uses a soft canvas and brighter panels. Dark uses several charcoal levels. Common semantic roles connect the clients; native controls, text scaling and platform behavior remain native.
 
-**Decided (Max, 2026-12-12)**: retain this hierarchy with a darker, more neutral charcoal palette, restrained cool accents and quieter borders in both appearances. Microsoft Teams informs the balance between surfaces and emphasis; Ferry keeps its own colors, layout and identity. Selected navigation uses a clearly filled row without a colored leading strip. A composer has one outer surface and focus boundary, never a second framed text box inside it. iOS keeps the system grouped backgrounds (a black canvas in Dark) and the system colors of switches and menu-picker values; the accent marks actions, links and selection.
+**Decided (2026-12-12)**: retain this hierarchy with a darker, more neutral charcoal palette, restrained cool accents and quieter borders in both appearances. Microsoft Teams informs the balance between surfaces and emphasis; Ferry keeps its own colors, layout and identity. Selected navigation uses a clearly filled row without a colored leading strip. A composer has one outer surface and focus boundary, never a second framed text box inside it. iOS keeps the system grouped backgrounds (a black canvas in Dark) and the system colors of switches and menu-picker values; the accent marks actions, links and selection.
 
 ## Source of truth
 
@@ -194,7 +194,7 @@ Web's [message-results.js](../internal/webui/assets/message-results.js) reuses t
 
 ### Mobile navigation identity
 
-**Decided (Max, 2026-12-12)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
+**Decided (2026-12-12)**: in the native apps, the name **FerryDrop** belongs inside the opened navigation menu rather than the timeline header. Android uses the localized app-name resource as an accessible drawer heading; its timeline toolbar keeps its existing actions. iOS retains the menu title and removes the repeated timeline title at every width, so rotating a phone or opening a wider window does not bring it back. Contextual titles such as Settings, Search and editors, and first-run branding, remain meaningful and visible.
 
 Web keeps its existing **Ferry** identity in the expanded sidebar. The compact rail hides the brand until the navigation drawer is opened; do not add a second brand to the conversation toolbar or rename the Web app to match native store names. Keep the menu toggle's accessible name and expanded state, and preserve drafts, focus, selection and the desktop sidebar preference when opening or closing the mobile drawer.
 
@@ -290,7 +290,7 @@ These are construction examples, not additional component definitions or alterna
 
 ## Intentional exceptions
 
-Image viewers keep their dark media canvas in either theme; image pixels are never recolored. Their buttons are circles. **Decided (Max, 2026-12-27)**: iPhone uses the system's glass (`.buttonStyle(.glass)` with a circle border shape) at 44 points; Android, which has no system glass, uses solid 40 dp circles in a 48 dp touch area, `viewerControl` and `viewerControlPressed` in its theme file. A note over a photo keeps that same solid gray on both (`viewerNote` on iOS), so its text holds over any image. QR codes retain an opaque white backing. The playback bar keeps its established blue/white treatment. Tag hues retain their meaning and native catalogs; Web and Android chips mix those hues into a stable opaque backing so parent surfaces do not silently alter their contrast. iOS tag pills keep native primary labels over their hue tint. Server storage and connector/recording statuses preserve their distinct meanings.
+Image viewers keep their dark media canvas in either theme; image pixels are never recolored. Their buttons are circles. **Decided (2026-12-27)**: iPhone uses the system's glass (`.buttonStyle(.glass)` with a circle border shape) at 44 points; Android, which has no system glass, uses solid 40 dp circles in a 48 dp touch area, `viewerControl` and `viewerControlPressed` in its theme file. A note over a photo keeps that same solid gray on both (`viewerNote` on iOS), so its text holds over any image. QR codes retain an opaque white backing. The playback bar keeps its established blue/white treatment. Tag hues retain their meaning and native catalogs; Web and Android chips mix those hues into a stable opaque backing so parent surfaces do not silently alter their contrast. iOS tag pills keep native primary labels over their hue tint. Server storage and connector/recording statuses preserve their distinct meanings.
 
 Native menus, permission prompts, system pickers, keyboard and accessibility materials remain owned by the platform. Do not add process-wide UIKit appearance changes or replace native controls to flatten these differences. Inspect glass and other translucent surfaces over actual content; an opaque palette table cannot prove their composited appearance.
 

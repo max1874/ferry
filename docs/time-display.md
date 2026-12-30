@@ -2,7 +2,7 @@
 
 > English | [简体中文](time-display.zh-Hans.md)
 
-**Decided (Max, 2026-12-13; requested by Xalalau, 2026-12-12)**: Ferry stores and transports timestamps in UTC. Each client chooses how to display them, following its operating system's time zone unless this browser or native installation explicitly enables a local override. Upgrading without an override preserves the existing displayed times. The scope follows [Max's review](https://github.com/max1874/ferry/pull/111#issuecomment-7665543650).
+**Decided (2026-12-13; requested by Xalalau, 2026-12-12)**: Ferry stores and transports timestamps in UTC. Each client chooses how to display them, following its operating system's time zone unless this browser or native installation explicitly enables a local override. Upgrading without an override preserves the existing displayed times. The scope follows [Max's review](https://github.com/max1874/ferry/pull/111#issuecomment-7665543650).
 
 ## Settings and scope
 

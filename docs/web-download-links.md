@@ -4,13 +4,13 @@
 
 ## Problem
 
-- **Observed (Max, 2026-10-11)**: on an Android phone, Ferry's Web app opened inside an app's built-in browser listed the files, but tapping one only showed the system message "没有应用可执行此操作。" ("No app can perform this action."); nothing was saved.
+- **Observed (2026-10-11)**: on an Android phone, Ferry's Web app opened inside an app's built-in browser listed the files, but tapping one only showed the system message "没有应用可执行此操作。" ("No app can perform this action."); nothing was saved.
 - **Observed**: the Web app downloaded a file by fetching it with the Bearer header, wrapping the bytes in a `blob:` URL and clicking an `<a download>` for it. Built-in Android WebViews commonly cannot save a `blob:` URL themselves and pass it to the system, where no app handles that scheme. The same flow also held the whole file, up to 64 MiB, in page memory before saving it.
 - **Inferred**: the in-app browser in the report is a WebView of this kind; the failure was not reproduced on that phone, only read from the message and the code path.
 
 ## Mechanism
 
-**Recommended**, not yet a decision by Max.
+**Recommended**, not yet decided.
 
 1. The Web app asks `POST /api/v1/files/{message_id}/link` with its Bearer token.
 2. The Server returns a same-origin path `/api/v1/downloads/{ticket}`: 32 random bytes, kept in memory as a SHA-256 hash together with the message ID, the issuing device and an expiry five minutes ahead.
@@ -33,4 +33,4 @@ The URL itself is the credential: for five minutes (while a player reads it with
 
 - Go test `TestDownloadLinkGrantsOneFileWithoutBearerUntilExpiryOrRevocation`: issuing needs Bearer; a text message gets 404; the link downloads the bytes as an attachment without Bearer and is reusable within its lifetime; it is 404 at expiry, after the issuing device is revoked, and for malformed or unknown tickets.
 - Desktop Chrome (2026-10-13), image built from `8371f22` on loopback: after a 3 MiB random file was sent, clicking its card made one `POST …/link` and saved the file through the browser's downloader with the original SHA-256.
-- Not verified: a real download from an Android in-app browser and from the phone's system browser. Max waived that check for the 1.0.2 release (2026-10-13).
+- Not verified: a real download from an Android in-app browser and from the phone's system browser. That check was waived for the 1.0.2 release (2026-10-13).

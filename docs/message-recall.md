@@ -6,7 +6,7 @@
 
 ## Contract and acceptance — 2026-11-01
 
-Max requested recall of sent content. Decided by Max: any connected device in the trusted space can recall any text, image or file without a time limit, including messages from other devices and legacy messages. Device names and original sender identities do not restrict recall; no new account or ownership system is introduced.
+Sent content can be recalled. Decided: any connected device in the trusted space can recall any text, image or file without a time limit, including messages from other devices and legacy messages. Device names and original sender identities do not restrict recall; no new account or ownership system is introduced.
 
 The essential readings are the recipient's timeline and the original file download: a recipient first receives the content, then loses it after recall, and the old download URL and any issued download ticket return 404. After a recipient reconnects or the server restarts, the content remains absent. Normal sending, text copy, image preview and byte-preserving downloads still work.
 

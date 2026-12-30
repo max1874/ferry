@@ -5,7 +5,7 @@
 > 本文中的准入流程已在 2026-08-30 被 `docs/password-access.md` 取代；当前 App 使用直接连接与可选共享密码。
 
 状态：`implemented — verified`
-确认依据：Max 在 2026-08-30 对 iOS 范围卡回复 `go`，随后明确要求最低 iOS 26，并默认使用 Liquid Glass。
+确认依据：iOS 范围卡已于 2026-08-30 确认，最低 iOS 26，并默认使用 Liquid Glass。
 
 ## S0 — Confirmed scope
 
@@ -15,12 +15,12 @@
 - **DESIGN_NECESSARY**：Server/credential 切换以 generation + task cancellation 隔离；否则旧 poll/send 可覆盖新会话。
 - **DESIGN_NECESSARY**：允许 local-network HTTP，并声明本地网络用途；否则当前可信 LAN Server 无法从 iOS 访问。
 - **REPO_REQUIRED**：SwiftUI、Apple 原生框架、file-system synchronized Xcode project、独立 DerivedData、单一 Simulator、单元测试、真实 Server + Simulator 旅程、自审与独立 review。
-- **Decided（Max）**：iOS 26；Liquid Glass 是默认视觉，不维护 iOS 17–25 fallback。
-- **Decided（Max via scope `go`）**：无第三方依赖；Team 留空；临时 Bundle ID `com.max1874.ferry`，发布身份以后再定。
-- **Superseded on 2026-09-11（Max）**：发布身份定了，其中「临时 Bundle ID」一项不再成立。商店名为 `FerryDrop`，Bundle ID 改为 `com.max1874.ferrydrop`（三个 target 同步），为发 TestFlight 而定。`Ferry` 这个商店名不可用——`en-US`、`en-GB` 等 7 个 locale 已被其他开发者账号占用，查证记录在账号侧的私有知识库。本条只作用于 Bundle ID 与发布身份，「无第三方依赖」「Team 留空」仍然成立。注意 `CredentialStore.swift` 里的 Keychain service `com.max1874.ferry.device` 是独立标识，未随之更名，改它会使已配对设备丢失 token。
-- **Decided（Max，2026-09-11）**：iOS 版本号用 `x.x.x` 三段格式，从 `1.0.0` 起。`MARKETING_VERSION` 由 `0.1.0` 改为 `1.0.0`，因为首段为 0 的版本号能否被 App Store Connect 接收没有证据，而 archive 要跑几分钟，不值得押在上传那一步才知道。Android 的 APK v0.1.0 记录是既有事实，不受此条影响。
+- **Decided**：iOS 26；Liquid Glass 是默认视觉，不维护 iOS 17–25 fallback。
+- **Decided**：无第三方依赖；Team 留空；临时 Bundle ID `com.max1874.ferry`，发布身份以后再定。
+- **Superseded on 2026-09-11**：发布身份定了，其中「临时 Bundle ID」一项不再成立。商店名为 `FerryDrop`，Bundle ID 改为 `com.max1874.ferrydrop`（三个 target 同步），为发 TestFlight 而定。`Ferry` 这个商店名不可用——`en-US`、`en-GB` 等 7 个 locale 已被其他开发者账号占用，查证记录在账号侧的私有知识库。本条只作用于 Bundle ID 与发布身份，「无第三方依赖」「Team 留空」仍然成立。注意 `CredentialStore.swift` 里的 Keychain service `com.max1874.ferry.device` 是独立标识，未随之更名，改它会使已配对设备丢失 token。
+- **Decided（2026-09-11）**：iOS 版本号用 `x.x.x` 三段格式，从 `1.0.0` 起。`MARKETING_VERSION` 由 `0.1.0` 改为 `1.0.0`，因为首段为 0 的版本号能否被 App Store Connect 接收没有证据，而 archive 要跑几分钟，不值得押在上传那一步才知道。Android 的 APK v0.1.0 记录是既有事实，不受此条影响。
 - **Non-goals**：Android、自动发现、后台剪贴板、文件预览/下载、设备管理、TLS、公网连接、离线消息缓存、推送通知。
-- **Superseded on 2026-09-09（Max）**：其中「文件预览/下载」不再是 Non-goal。`docs/product-core.md` 的核心动作 3 一直包含预览和下载文件，Web 与 Android 后来都实现了，只有 iOS 停在这条里程碑边界上，收到文件却存不下来。现在 iOS 的文件卡片与图片全屏查看都带保存控件，图片在三端内联显示。本条只作用于该项，本文件其余 Non-goal 仍然成立。
+- **Superseded on 2026-09-09**：其中「文件预览/下载」不再是 Non-goal。`docs/product-core.md` 的核心动作 3 一直包含预览和下载文件，Web 与 Android 后来都实现了，只有 iOS 停在这条里程碑边界上，收到文件却存不下来。现在 iOS 的文件卡片与图片全屏查看都带保存控件，图片在三端内联显示。本条只作用于该项，本文件其余 Non-goal 仍然成立。
 - **Depth**：full；新增原生 client 和跨进程用户旅程，但不改变既有 HTTP contract/schema/auth boundary。
 - **Budget**：最多 10 个 production Swift files、净新增 800 行；一个 Xcode project、一个 unit-test target、一个 UI-test target；不新增持久化 schema 或第三方 package。
 - **Artifact budget**：本文件承载 S0–S7；不创建第二份总结。

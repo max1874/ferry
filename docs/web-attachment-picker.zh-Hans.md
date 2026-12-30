@@ -4,7 +4,7 @@
 
 ## 范围卡
 
-- **REQUESTED — Max，2026-08-30**：Web 的 `+` 不能默认只进入文件选择；手机用户需要清楚、直接地从相册选择媒体。
+- **REQUESTED（2026-08-30）**：Web 的 `+` 不能默认只进入文件选择；手机用户需要清楚、直接地从相册选择媒体。
 - **完成标准**：点击 `+` 显示“Photos”和“Files”两个入口；Photos 只请求图片/视频，Files 保留任意文件；两者选中后复用现有附件预览与发送流程；菜单支持点击外部和 Escape 关闭。
 - **不做**：不主动启动相机、不增加多选、不改 Server API、不修改 iOS 原生附件入口。
 - **深度**：focused。
@@ -67,11 +67,11 @@
 
 ## 剪贴板图片粘贴 — 2026-09-01
 
-- 需求：“输入框不支持直接粘贴图片？” 完成标准是剪贴板里的图片变成既有的单个附件 chip，并走既有的文件发送路径；普通的粘贴文字仍然是文字。原生 App、多图粘贴和新的上传机制不在范围内。
+- 需求：输入框支持直接粘贴图片。完成标准是剪贴板里的图片变成既有的单个附件 chip，并走既有的文件发送路径；普通的粘贴文字仍然是文字。原生 App、多图粘贴和新的上传机制不在范围内。
 - 聚焦设计：一个可空的内存变量 `pastedAttachment` 在 `selectedAttachment` 处与两个既有的选择器 input 汇合；每条既有的清除/成功路径都会清掉它，选择器选中文件会替换它。只有真正的 `image/*` 文件才会阻止浏览器默认的粘贴。
 - 冻结检查：原生 Cmd-V 粘贴图片显示 `image.png`，禁用文字模式并启用 Send；发送产生一条文件消息并清掉 chip；原生 Cmd-V 粘贴文字插入完全相同的文字且不出现 chip；既有的 Photos/Files 替换和移除行为保持不变。
 - 本地最终工作树的 Chromium 使用真实系统剪贴板和原生 Paste 命令：PNG 得到 `{chip:true,name:image.png,textDisabled:true,sendDisabled:false}`，发送后显示为可见的 `image.png` 文件消息；随后纯文字得到 `{chip:false,text:"plain clipboard text"}`。录制：`ferry-paste-image-local`（9 帧）。
-- 作者对抗式一轮：列出了所有附件 producer；取消保留之前的附件，选择器选择替换粘贴，移除/成功会清掉它，非图片粘贴在 `preventDefault` 之前就返回，只取第一张图片符合 Ferry 既有的单文件合约，Server 的上限/错误保持共用。没有协议/schema/鉴权改动；按 Max 的长期决定不用 subagent。
+- 作者对抗式一轮：列出了所有附件 producer；取消保留之前的附件，选择器选择替换粘贴，移除/成功会清掉它，非图片粘贴在 `preventDefault` 之前就返回，只取第一张图片符合 Ferry 既有的单文件合约，Server 的上限/错误保持共用。没有协议/schema/鉴权改动；按长期决定不用 subagent。
 - 已发布：源码 `36527dd`；完整 Go tests/vet、JS 语法、仓库策略和 diff 检查通过。测试服务器以保留的 `ferry_ferry-data:/data` 运行镜像 `sha256:5e5118848901e902216929c47ae974889988cc458235deda2adb9c51d27c5ef9`；`/healthz` 返回 200。部署后的 Chromium 把 `deployed-paste.png` 放进了 chip，启用了 Send，移除后恢复为空的文字模式，没有发出测试消息。录制：`ferry-paste-image-test-server`（5 帧）。
 
 ## Grok 风格的附件展示 — 2026-09-01
@@ -81,7 +81,7 @@
 - 决策：Ferry 使用相同的几何尺寸和按类型区分的展示，触屏上移除控件始终可见并适当缩放。附件身份每次变化都会 revoke object URL；大图不会复制成 base64。
 - 根因/合约：第一次真实渲染暴露出 CSP 的 `img-src` 拦截了 `blob:`。策略现在只对图片放行 `blob:`，而 script/style/connect/object/base/frame/form 指令仍由 `TestStaticWebAndSecurityHeadersShareHandler` 逐字节固定。
 - 本地最终工作树旅程：图片 `{chip:40×40,preview:34×34,natural:1794×364,composer:752×111}`；普通文件 `{chip:248.45×40,remove:24×24,composer:752×111}`；390 px 下文件视图保持在 composer x=64…382 之内，溢出为 0。记录：`ferry-grok-attachment-style-local`（8 帧）。
-- 冻结收口：图片和文件选择、粘贴图片、移除、发送成功后的清理、桌面/手机几何、CSP 精确测试、完整仓库门禁、push 和测试服务器重放。只有作者评审，按 Max 的长期决定不用 subagent。
+- 冻结收口：图片和文件选择、粘贴图片、移除、发送成功后的清理、桌面/手机几何、CSP 精确测试、完整仓库门禁、push 和测试服务器重放。只有作者评审，按长期决定不用 subagent。
 - 已发布：源码 `c186afc`；测试服务器以保留的 `ferry_ferry-data:/data` 运行镜像 `sha256:ae5f4d37183971f9a7fd93bc1c48d86d88e5c27a0d85a28ca5556b913aae416b`，CSP 精确一致，`/healthz` 为 200。线上图片测得 `40×40`/预览 `34×34`，线上文件测得 `248.45×40`/移除 `24×24`；两者都让 752 px 的 composer 高 111 px 且溢出为 0，之后未发送就移除。录制：`ferry-grok-attachment-style-test-server`（6 帧）。
 
 ## 可读图片预览修正 — 2026-09-01
@@ -110,7 +110,7 @@
 10. 合约级攻击 — 不适用：没有改动外部协议、持久化、授权或普遍性边界。
 11. 断言 producer — `rg -n 'previewAttachment|previewURL|previewFailed|fileChip|filePreview' internal/webui/assets/app.js` 列出了选择变化时的重置、错误 producer、渲染消费者和清理。
 12. 被推翻的发现 — 放大预览带出了一个新问题：损坏图片会塌掉；现在它回退到既有的普通文件展示，普通文件也单独重放过。
-13. 轮次上限 — 只有作者完整一轮；按 Max 的长期决定不用 subagent。测试服务器部署和线上浏览器重放提供了所需的用户界面收口。
+13. 轮次上限 — 只有作者完整一轮；按长期决定不用 subagent。测试服务器部署和线上浏览器重放提供了所需的用户界面收口。
 
 ### 部署收口
 
@@ -145,7 +145,7 @@
 10. 合约级攻击 — 不适用：没有改动边界合约。
 11. 断言 producer — `rg -n 'has-attachment|updateComposer\\('` 找到了唯一的 class producer 和每个重新计算的调用方。
 12. 被推翻的发现 — 预览尺寸仍然成立；漏掉的问题是父容器的轮廓，现在它独立于子元素边界单独检查。
-13. 轮次上限 — 只有作者完整一轮；按 Max 的长期决定不用 subagent。最终的测试服务器重放提供用户界面收口。
+13. 轮次上限 — 只有作者完整一轮；按长期决定不用 subagent。最终的测试服务器重放提供用户界面收口。
 
 ### 部署收口
 

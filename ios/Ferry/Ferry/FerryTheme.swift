@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Palette contract and update checks: docs/design-system.md (repository root).
-/// Surfaces are the system's grouped backgrounds (Decided, Max, 2026-12-12), so iOS keeps its own
+/// Surfaces are the system's grouped backgrounds (Decided 2026-12-12), so iOS keeps its own
 /// appearance, Increase Contrast and Liquid Glass compositing. Native controls keep their system colors;
 /// only app-owned roles below are explicit. Media viewers, QR codes, tag hues and the playback bar keep their own colors.
 enum FerryTheme {

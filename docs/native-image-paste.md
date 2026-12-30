@@ -4,10 +4,10 @@
 
 ## Problem
 
-- **Observed (Max, 2026-10-11, FerryDrop build 4)**: a screenshot copied on the iPhone could not be pasted into the FerryDrop message field. Image paste existed only in the Web app (2026-09-01, `web-attachment-picker.md`), whose scope excluded the native apps; that was the boundary of one task, not a product decision.
-- **Decided (Max, 2026-10-11)**: pasting an image is basic behaviour; iOS, Android and the Web must all support it.
+- **Observed (2026-10-11, FerryDrop build 4)**: a screenshot copied on the iPhone could not be pasted into the FerryDrop message field. Image paste existed only in the Web app (2026-09-01, `web-attachment-picker.md`), whose scope excluded the native apps; that was the boundary of one task, not a product decision.
+- **Decided (2026-10-11)**: pasting an image is basic behaviour; iOS, Android and the Web must all support it.
 - Done means: with only an image on the system clipboard, the system Paste command in the message field turns it into the composer's single attachment, sending it produces an image message that every client previews, and pasted text still pastes as text.
-- **Decided (Max, 2026-12-08)**: a pasted photo larger than [Maximum image size](image-size.md) arrives as a file card with its original bytes, like any other photo.
+- **Decided (2026-12-08)**: a pasted photo larger than [Maximum image size](image-size.md) arrives as a file card with its original bytes, like any other photo.
 
 ## Why the old fields could not do it
 
@@ -25,7 +25,7 @@
 
 ## Copying images out
 
-- **Decided (Max, 2026-12-26)**: a photo's menu starts with **Copy image** and a file group's menu with **Copy *n* images**, for the images among its shown members: at most 20, and 128 MiB together.
+- **Decided (2026-12-26)**: a photo's menu starts with **Copy image** and a file group's menu with **Copy *n* images**, for the images among its shown members: at most 20, and 128 MiB together.
 - Each image is its own clipboard item, the way the system's photo apps copy a selection. How many of them one paste takes is up to the receiving app; Ferry's own message field takes the first.
 - PNG, JPEG and GIF keep their bytes, and WebP too on Android. HEIC and the rest, which few apps accept, become JPEG, or PNG on iPhone when they are transparent. On Android the converted copy is at most 4096 pixels on its longer side. HEIC cannot be converted before Android 9.
 - All images are read before the single clipboard write. Leaving Ferry, locking, disconnecting or switching timelines stops the copy and leaves the clipboard as it was: a write that lands later could replace what another app has copied since. For the same reason a copy does not write when something else was copied while its images loaded, in Ferry or elsewhere; on Android it does not write while another window has focus either.
@@ -44,4 +44,4 @@ The dated acceptance results below describe the original paste feature, not vali
 - iOS Simulator, iOS 26.5, local Server: with only `public.png` on the pasteboard, Paste produced the `image.png 438 KB` attachment; Send stored `file|image.png|image/png|438423` (the seed's exact size) and the timeline previewed it, as did the Web app. Build 4 under the same steps produced nothing. Six pasted lines grew the field to five lines and then scrolled.
 - Android emulator (API 37): Paste on an image clip produced `Screenshot_20261011.png 428.1 KB`; the clipboard was then replaced with text, and Send still stored `image/png`, 438423 bytes, previewed in the timeline. Pasting text and sending it stored the text and emptied the field.
 - After the review fixes (2026-10-12) both apps were rebuilt and the image paste → send path repeated: iOS stored message 2 and Android message 3, each `image/png`, 438423 bytes. On iOS the field reports itself disabled while an attachment is selected and becomes editable again after Remove or Send.
-- Not verified here: whether iOS Safari offers Paste in the Web app's `<textarea>` when the pasteboard holds only an image. Max will check it on a phone.
+- Not verified here: whether iOS Safari offers Paste in the Web app's `<textarea>` when the pasteboard holds only an image. To be checked on a phone.

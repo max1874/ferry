@@ -10,7 +10,7 @@ This document exists so the next proposal does not have to rerun the same measur
 
 ## Problem and evidence
 
-1. **Decided (Max, 2026-09-08)**: bring automatic cross-device clipboard synchronisation into scope, with automatic downstream writes, one-tap upstream sending, off by default.
+1. **Decided (2026-09-08)**: bring automatic cross-device clipboard synchronisation into scope, with automatic downstream writes, one-tap upstream sending, off by default.
 
 2. **Observed (measured 2026-09-08, Chrome 152)**: on a LAN HTTP page, `navigator.clipboard` does not exist.
 
@@ -45,11 +45,11 @@ This document exists so the next proposal does not have to rerun the same measur
 
 ## Decisions
 
-- **Decided (Max, 2026-09-09)**: remove all clipboard automation on all three platforms, and remove the LAN TLS introduced for it.
+- **Decided (2026-09-09)**: remove all clipboard automation on all three platforms, and remove the LAN TLS introduced for it.
 
   Reasoning: from evidence 4 and 5, an automatic write on any platform requires Ferry to be in the foreground and frontmost. The user needs something in the clipboard in order to paste it into **another** app, so the flow is necessarily "bring Ferry to the front → switch to the target app → paste". Compared with a copy button on each message — "bring to the front → tap Copy → switch away → paste" — automation saves one tap. The cost is a state machine on each platform (loopback guard, home-screen guard, generation gate, write timeout), an unfixable and invisible failure mode, and a Web-side coupling to "must be HTTPS", because only gesture-free writes need a secure context.
 
-- **Decided (Max, 2026-09-09)**: give up cross-device clipboard interoperability; each device handles only its own clipboard. This explicitly gives up the "copy an image in a Mac browser, paste it straight into a Windows browser" scenario; writing an image into the browser clipboard requires `ClipboardItem`, which exists only in a secure context. After weighing "install a CA certificate once on every device", the user chose to give that scenario up.
+- **Decided (2026-09-09)**: give up cross-device clipboard interoperability; each device handles only its own clipboard. This explicitly gives up the "copy an image in a Mac browser, paste it straight into a Windows browser" scenario; writing an image into the browser clipboard requires `ClipboardItem`, which exists only in a secure context. After weighing "install a CA certificate once on every device", the user chose to give that scenario up.
 
 - **Decided**: the copy control uses `execCommand('copy')` (evidence 6), not `navigator.clipboard`. That makes the Web app work over plain HTTP, with no secure context, no permission and no write timeout.
 

@@ -4,7 +4,7 @@
 
 ## Scope and decision
 
-- Requested (Max, 2026-09-01): clicking the left-side Devices item must not open a disconnected panel on the far right; visual interactions must be exercised before delivery.
+- Requested (2026-09-01): clicking the left-side Devices item must not open a disconnected panel on the far right; visual interactions must be exercised before delivery.
 - Done: Timeline and Devices are peer main views controlled by the sidebar. Devices replaces the timeline content, has no modal/backdrop/close affordance, and Timeline returns to the unchanged composer.
 - Non-goals: device/password API behavior, revoke confirmation, URL routing, native clients, or a broader sidebar redesign.
 - Root cause: `Devices` was styled as navigation but called `dialog.showModal()` on a right-anchored 430 px dialog. The trigger's spatial/semantic promise and result contradicted each other.
@@ -35,7 +35,7 @@ Local final-tree evidence at base `e13b71a`: desktop sidebar ended x=257 and Dev
 10. Contract attacks — N/A; no external protocol, auth policy, persistence, or universal boundary changed.
 11. Predicate producers — every `conversationElement.hidden`, `devicesPage.hidden`, `composerShell.hidden`, active class and `aria-current` writer was enumerated.
 12. Reversed findings — the former dialog location is rejected; device loading/error/password questions were rechecked on the main page.
-13. Pass limit — author full pass only; no subagent per Max's standing decision, with real browser click-through and machine gates retained as closure evidence.
+13. Pass limit — author full pass only; no subagent, a standing decision, with real browser click-through and machine gates retained as closure evidence.
 
 ## Shipped evidence
 

@@ -5,7 +5,7 @@
 > 2026-08-30 起由 `docs/password-access.md` 取代。下文的配对码和 `-pair` 恢复参数不再属于当前产品或 API。
 
 状态：`exact_head_approved`  
-确认依据：Max 在 2026-08-29 阅读 scope card 后回复 `go`。
+确认依据：scope card 已于 2026-08-29 确认。
 
 ## S0 — Confirmed scope
 
@@ -49,7 +49,7 @@ flowchart LR
 2. **Observed**：消息保存客户端提供的 `sender_name`；一旦多设备接入，它可被伪造。
 3. **Inferred**：共享密码不能单独撤销一台设备；原始 token 入库会把数据库读取升级为立即接管。
 4. **Inferred**：HTTP cookie 不按端口隔离，不能承载 Ferry credential；Web 与未来 native 均使用 Bearer，Web 存在按 origin 隔离的 browser storage。
-5. **Decided（Max，scope `go`）**：本纵切保护可信 LAN 内的身份，不承诺 HTTP 传输机密性；TLS 是后续独立层。
+5. **Decided**：本纵切保护可信 LAN 内的身份，不承诺 HTTP 传输机密性；TLS 是后续独立层。
 
 ### Candidates
 
@@ -58,7 +58,7 @@ flowchart LR
 - token 256-bit 随机、base64url；SQLite 只存 SHA-256 hash。
 - 首台设备用 Server console 的 bootstrap code；以后由已配对设备生成 4 位 ASCII 数字、10 分钟、单次 code。
 - Web 用 origin-scoped browser storage + Bearer，未来 native 复用 Bearer；每次请求实时查 devices 表。
-- **Recommended / Decided（Max，scope `go`）**：满足独立身份、重启持久化和立即撤销，且不引入外部服务。
+- **Recommended / Decided**：满足独立身份、重启持久化和立即撤销，且不引入外部服务。
 
 #### B. 所有设备共享一个密码
 

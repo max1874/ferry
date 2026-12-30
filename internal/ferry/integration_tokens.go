@@ -263,7 +263,7 @@ func (s *Store) regenerateIntegration(ctx context.Context, deviceID, id string) 
 	return issuedIntegration{entry, raw}, nil
 }
 
-// Any device may revoke any token (decided by Max, 2026-12-04); only the issuing device regenerates one,
+// Any device may revoke any token (decided 2026-12-04); only the issuing device regenerates one,
 // because a regenerated secret is shown once, to whoever asked for it.
 func (s *Store) revokeIntegration(ctx context.Context, id string) error {
 	if !validID(id) {

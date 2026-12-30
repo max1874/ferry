@@ -4,7 +4,7 @@
 
 ## S0 — Scope card
 
-- **REQUESTED — Max, 2026-08-30**: “icon 也按之前的讨论补上” (“add the icons as discussed earlier”); the earlier explicit example was an iPhone showing an iPhone and a Mac showing a Mac.
+- **REQUESTED (2026-08-30)**: add device icons: an iPhone shows an iPhone and a Mac shows a Mac.
 - **Done**: the Web timeline and Devices panel show the matching device icon for `iphone / ipad / mac / android / windows / browser`; existing test-server history no longer shows name initials either.
 - **Non-goals**: no specific model detection, no hardware serial/fingerprint collection, no full icon pack, no change to the account or permission model, no change to the iOS timeline visuals.
 - **INFERRED (excluded)**: device kind is not a security identity and must not be used for authentication or device-ownership decisions.
@@ -15,7 +15,7 @@
 - **Execution budget**: finish in this round; at most 2 ineffective browser acceptance attempts.
 - **Boundary plan**: Go contract/migration tests prove compatibility; a real Web page proves the user-visible icons; a test-server rebuild proves old data is retained.
 - **Expansion triggers**: HALT immediately if the work needs device fingerprints, a model database, a destructive migration or API v2.
-- **Confirmation**: after seeing the earlier “explicit device kind + historical name fallback” recommendation, Max asked to “add them as discussed”, and this scope card restated the execution boundary.
+- **Confirmation**: the earlier “explicit device kind + historical name fallback” recommendation was accepted, and this scope card restated the execution boundary.
 
 ## S1 — Design decision
 

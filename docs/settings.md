@@ -2,7 +2,7 @@
 
 > English | [简体中文](settings.zh-Hans.md)
 
-**Decided (Max, 2026-11-30)**: give Web, Android and iOS a dedicated Settings screen. The first control is the existing server-wide shared access password. Web moves it out of Devices; native clients can manage the same setting without opening a browser.
+**Decided (2026-11-30)**: give Web, Android and iOS a dedicated Settings screen. The first control is the existing server-wide shared access password. Web moves it out of Devices; native clients can manage the same setting without opening a browser.
 
 Settings keeps the source design's section groups, responsive columns and control styling, exposing only the controls available in each porting stage. Native local preferences are available before connecting; server settings require a connected session.
 
@@ -27,7 +27,7 @@ Reads and confirmation prompts belong to the current screen and session. Leaving
 
 ## Local preferences and shared profile
 
-**Decided (Max, 2026-11-30)**: theme, text size, spacing and automatic/tap-to-preview image choices belong to the current browser or native installation. Web also chooses Enter or Ctrl/Command+Enter to send; Shift+Enter inserts a line. Changing these values never changes another device or sends preferences to the server. Web tabs in the same browser follow their shared local preference keys. Failed persistence is visible.
+**Decided (2026-11-30)**: theme, text size, spacing and automatic/tap-to-preview image choices belong to the current browser or native installation. Web also chooses Enter or Ctrl/Command+Enter to send; Shift+Enter inserts a line. Changing these values never changes another device or sends preferences to the server. Web tabs in the same browser follow their shared local preference keys. Failed persistence is visible.
 
 Profile name and photo are saved locally and explicitly shared as the current device's identity when the server supports it. A blank shared display name restores the device name. The original device name and stored message sender remain intact. The server resolves a sender's name and photo when it reads a message, so an open timeline updates a sender's earlier rows to the profile of the latest row it reads from them; a renamed sender who has not posted since keeps the old name there until the next message or a reload. Photos are resized before sharing; removing a profile photo returns to the device icon. A new installation must not erase an existing server profile without a user action. On an unsupported server, Web and native clients keep local profile editing available and state that the name and photo are not being shared.
 
@@ -39,7 +39,7 @@ Acceptance: change presentation preferences on one client and confirm another is
 
 ## Time display
 
-**Decided (Max, 2026-12-13; requested by Xalalau, 2026-12-12)**: add **Time display** after Appearance in **Profile & appearance**. **Use a custom time zone on this device** enables a local **Device time zone** picker; otherwise the interface follows the current OS time zone, preserving the existing default on upgrade. Display the brief helper: “Times are saved in UTC. These options only change how times are shown.”
+**Decided (2026-12-13; requested by Xalalau, 2026-12-12)**: add **Time display** after Appearance in **Profile & appearance**. **Use a custom time zone on this device** enables a local **Device time zone** picker; otherwise the interface follows the current OS time zone, preserving the existing default on upgrade. Display the brief helper: “Times are saved in UTC. These options only change how times are shown.”
 
 Identify the local scope within the existing group. Reuse native selectors and the current theme/components. UTC instants, expiry, exports, drafts and selection remain unchanged. The [time display contract](time-display.md) defines local persistence, OS changes, unsupported-zone fallback and acceptance. This preference adds no server setting or network requests.
 
@@ -57,7 +57,7 @@ Acceptance: save from one client and read the same value from another; race two 
 
 The palette, role correspondence and component reuse rules live in the canonical [design system](design-system.md); this section defines the preference and behavior boundary.
 
-**Decided (Max, 2026-12-12)**: Web, Android and iOS distinguish navigation, the main canvas, panels, fields and overlays through a common tonal hierarchy. Light uses a soft neutral canvas with brighter content surfaces; Dark uses charcoal levels with visible panels and controls. iOS uses the system grouped backgrounds for these surfaces instead, with a black canvas in Dark. This is a presentation change across the app, including Settings, history views, export, editors and management sheets, rather than a separate appearance mode.
+**Decided (2026-12-12)**: Web, Android and iOS distinguish navigation, the main canvas, panels, fields and overlays through a common tonal hierarchy. Light uses a soft neutral canvas with brighter content surfaces; Dark uses charcoal levels with visible panels and controls. iOS uses the system grouped backgrounds for these surfaces instead, with a black canvas in Dark. This is a presentation change across the app, including Settings, history views, export, editors and management sheets, rather than a separate appearance mode.
 
 Native controls retain their platform conventions and materials. Ferry keeps its existing action identity, intentional dark image viewers, white QR backing and semantic tag, playback and status colors. Text, interactive outlines and focus indicators must remain readable on the actual composite background, including hover and selected states. Color is not a replacement for a control's label or state indicator. The palette does not recolor attachment pixels.
 
@@ -73,13 +73,13 @@ Acceptance: delay the main application script and inspect the background in syst
 
 ## Long text pasted as a file
 
-**Decided (Max, 2026-11-30)**: an explicit paste over 64 KiB of UTF-8 text can offer a .txt attachment. The local preference asks first by default, can queue directly, or can disable the offer to retain ordinary paste. Asking offers **Queue .txt file** or **Keep as text**; it never sends. Choosing a file preserves the existing text draft. Keeping text inserts it at the original selection. A changed draft, session, view or setting invalidates a pending decision. Clipboard contents are taken only from that Paste event. Android keyboard images keep their existing attachment path.
+**Decided (2026-11-30)**: an explicit paste over 64 KiB of UTF-8 text can offer a .txt attachment. The local preference asks first by default, can queue directly, or can disable the offer to retain ordinary paste. Asking offers **Queue .txt file** or **Keep as text**; it never sends. Choosing a file preserves the existing text draft. Keeping text inserts it at the original selection. A changed draft, session, view or setting invalidates a pending decision. Clipboard contents are taken only from that Paste event. Android keyboard images keep their existing attachment path.
 
 Acceptance: short text pastes normally; long text queues with exact UTF-8 bytes only after the chosen action; the queue reaches the server only after Send. Keeping text preserves insertion position and newlines. Switching views or replacing the draft while a choice is open must not insert stale data. Image paste still queues an image.
 
 ## Local app lock
 
-**Decided (Max, 2026-11-30)**: an optional local password gates this browser or native installation when opening Ferry. It is separate from the server's shared join password. Each screen uses one local password field; changing or removing an existing lock first proves the current password. Native apps lock in background; Ferry's own system pickers (photos, files, a save location) do not count as leaving, but on Android a return after more than five minutes in one asks for the password. Web keeps the current session and ongoing sends when switching tabs, with or without a local password; background polling pauses and password-setting drafts clear. Leaving the document closes the Web gate, and returning requires the configured password again. The Android locked screen is protected from screenshots/app-switcher capture. Local password fields do not use Android autofill; the shared join password retains it.
+**Decided (2026-11-30)**: an optional local password gates this browser or native installation when opening Ferry. It is separate from the server's shared join password. Each screen uses one local password field; changing or removing an existing lock first proves the current password. Native apps lock in background; Ferry's own system pickers (photos, files, a save location) do not count as leaving, but on Android a return after more than five minutes in one asks for the password. Web keeps the current session and ongoing sends when switching tabs, with or without a local password; background polling pauses and password-setting drafts clear. Leaving the document closes the Web gate, and returning requires the configured password again. The Android locked screen is protected from screenshots/app-switcher capture. Local password fields do not use Android autofill; the shared join password retains it.
 
 This is a local interface gate, not content encryption. It neither revokes device/API tokens nor removes notification previews already delivered by the operating system. Web retains unsent drafts and attachments behind the gate; an interrupted transfer requires checking the timeline before retrying because a lost response cannot undo a server save. Native apps keep the text draft and queued files behind the lock; on Android a send in flight when the app leaves the foreground stops and reports "Send interrupted", so check the timeline before retrying. Old unlock results, requests and prompts cannot open or repaint a later locked session. A forgotten local password is recovered by clearing Ferry's data (on iOS, deleting and reinstalling the app); that also removes the saved device connection, so connecting again needs the server's shared password. On iOS the connection lives in the Keychain, which survives an uninstall, so the first launch of a new installation discards it.
 

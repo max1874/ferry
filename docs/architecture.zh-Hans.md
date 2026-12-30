@@ -21,8 +21,8 @@ flowchart LR
 ## 问题与证据
 
 1. **Observed**：仓库当前只有协作说明，没有任何应用、协议或部署结构。
-2. **Decided（Max，2026-08-29）**：最终产品有 iOS、Android、自托管 Web 和自托管 Server。
-3. **Decided（Max，2026-08-29）**：第一纵切通过真实 Server + Web 证明文本、文件、时间线、下载和重启持久化。
+2. **Decided（2026-08-29）**：最终产品有 iOS、Android、自托管 Web 和自托管 Server。
+3. **Decided（2026-08-29）**：第一纵切通过真实 Server + Web 证明文本、文件、时间线、下载和重启持久化。
 4. **Inferred**：四个运行时需要一个明确、语言无关的协议；若先各自发明模型，第二个客户端会成为不兼容的重写。
 5. **Inferred**：没有鉴权的 Server 若默认监听局域网地址，会让同网段任意设备读写历史，因此第一纵切必须默认只监听 loopback。
 
@@ -48,7 +48,7 @@ flowchart LR
 
 ## 决策
 
-- **Decided（Max，2026-08-29）**：用户确认 scope card 中的候选 A。
+- **Decided（2026-08-29）**：采用 scope card 中的候选 A。
 - **Decided**：本纵切只有一个默认空间，消息由用户主动发送。
 - **Decided**：未实现鉴权前只允许监听 localhost 或 loopback IP；`-listen` 可以改端口或选择其他 loopback 地址，但不能开放到局域网。
 - **Recommended**：下一纵切先设计配对与鉴权，再开放 LAN 默认体验和移动客户端。

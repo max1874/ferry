@@ -4,7 +4,7 @@
 
 ## S0 — Scope card
 
-- **REQUESTED (Max)**: `ui 有点丑，开一个浏览器 1:1 复制 grok 的 ui` (“the UI is a bit ugly; open a browser and copy Grok's UI 1:1”).
+- **REQUESTED**: replace the unattractive UI with a 1:1 copy of Grok's, studied in a real browser.
 - **Done**: locally running Ferry Web adopts, on desktop and mobile browsers, the spatial structure, sizing rhythm, corner radii, light/dark palette and bottom-pinned input experience of Grok's current home page, while keeping Ferry's messages, files, devices and password features.
 - **Non-goals**: no iOS/Android changes; no Server/API/auth semantics changes; no copying of Grok's trademark, name, copy or proprietary graphics; no new dependency, theme account system or new persistent state.
 - **INFERRED (excluded)**: manual theme switching, sidebar, search, Imagine, model picker, sign-in/sign-up.
@@ -15,7 +15,7 @@
 - **Boundary plan**: real local Ferry Server + browser-harness; desktop 1383×997 and mobile 390×844 each check the empty state, existing messages, attachment menu and devices dialog. API tests are supporting evidence only and cannot replace page acceptance.
 - **Expansion triggers**: stop and report immediately if the work needs backend/API changes, a fourth production file, a new dependency, Grok proprietary assets, or goes over budget.
 
-Scope confirmed by Max's `go` on 2026-08-31.
+Scope confirmed on 2026-08-31.
 
 ## S1 — Design decision
 
@@ -52,7 +52,7 @@ The first delivery, its compatibility repair and the composer-focus repair remai
 
 ## Actual-chat redesign — S0 scope card
 
-- **REQUESTED (Max)**: `你觉和 grok 不像呢` (“don't you think it doesn't look like Grok?”), followed by `go` to continue.
+- **REQUESTED**: the first delivery did not look like Grok; close the gap.
 - **Done**: the populated page of the Ferry deployed on the test server presents, at first glance, the information hierarchy of Grok's actual chat page: right-side sent bubbles, an avatar-free content stream, subdued metadata, a narrow body column and a bottom-pinned composer; text, file, device and password features remain usable.
 - **Non-goals**: no copying of Grok's trademark, copy or proprietary assets; no fake AI replies, model picker, search, conversation list or account features; no changes to Server/API, auth, iOS, Android or persisted data.
 - **INFERRED (excluded)**: a full left conversation sidebar, hidden features of signed-in Grok, theme switching and message editing.
@@ -65,7 +65,7 @@ The first delivery, its compatibility repair and the composer-focus repair remai
 
 Read-only evidence: Grok anonymous desktop and mobile chat state captured in `/private/tmp/grok-live-chat-result.png` and `/private/tmp/grok-live-chat-mobile.png`; recording `grok-actual-chat-study` (18 frames). The login wall blocked assistant-response inspection, so only directly observed user-bubble, content-card, typography, spacing and responsive behavior enter the design.
 
-Scope confirmed by Max's `go` on 2026-08-31 after the card was displayed.
+Scope confirmed on 2026-08-31 after the card was displayed.
 
 ### Actual-chat redesign — S1 decision
 
@@ -137,7 +137,7 @@ Builder seven-pattern record:
 
 ## Authenticated-reference correction
 
-Max identified that anonymous/login-wall evidence was insufficient and completed the Grok login handoff. Recording `grok-authenticated-study` (21 frames) replaces the earlier visual assumptions: desktop sidebar/main are 257/1126 px; empty composer is `{x:444,y:413.5,w:752,h:60,radius:160}`; promo row is `{x:452,y:505.5,w:736,h:66,radius:16}`; chat content is 704 px; a user bubble is `{w:633.59,h:63,radius:24px 24px 8px}`; body background is `#050505`.
+Anonymous/login-wall evidence was insufficient, so the study was repeated signed in to Grok. Recording `grok-authenticated-study` (21 frames) replaces the earlier visual assumptions: desktop sidebar/main are 257/1126 px; empty composer is `{x:444,y:413.5,w:752,h:60,radius:160}`; promo row is `{x:452,y:505.5,w:736,h:66,radius:16}`; chat content is 704 px; a user bubble is `{w:633.59,h:63,radius:24px 24px 8px}`; body background is `#050505`.
 
 **S1 reopened — semantic invalidation 1.** The selected “no sidebar + two-row composer” design contradicts authenticated Grok and is removed. Replacement: a 257 px Ferry sidebar containing only real Ferry destinations (Timeline, Devices and current-server identity), a 704 px message column, the existing one-row 752×60 composer, and a meaningful empty-state server row. No fake search/history/model/AI functions.
 
@@ -182,7 +182,7 @@ Author adversarial review, pass 4 (author fresh pass, not independent):
 - **Scope**: Server persistence/API projection plus Web rendering; iOS/Android visual alignment is excluded from this Web correction. Contract depth applies because the message response gains `is_current_device`; budget is 5 production files, ≤100 net lines and one nullable SQLite column, with no new service/dependency.
 - **Decision**: persist nullable `sender_device_id` at the existing authenticated create seam, keep it private, and project only contextual `is_current_device` from list/create handlers. Counterexample: two devices named `iPhone` with the same kind must still render on opposite sides.
 - **Frozen checks**: legacy DB migrates with old messages foreign; authenticated text/file creates retain sender identity; list responses differ by requesting device; Web maps strict boolean true to right and every other value to left; two real browser identities send and observe opposite sides at desktop/mobile widths.
-- Status: `shipped`; implementation and author gates pass; Max explicitly waived the contract-class independent verifier on 2026-08-31 to preserve the standing no-subagent decision.
+- Status: `shipped`; implementation and author gates pass; the contract-class independent verifier was explicitly waived on 2026-08-31 to preserve the standing no-subagent decision.
 
 Alignment evidence and adversarial closure:
 
@@ -205,7 +205,7 @@ Author adversarial review (fresh final tree, not independent):
 10. Contract attacks — all seven required attack patterns are recorded above with machine/browser evidence.
 11. Predicate producers — all `sender_device_id` and `is_current_device` reads/writes were grepped before trusting tests.
 12. Reversed findings — the old all-right Web default is intentionally reversed; legacy messages remain left because identity is unknowable.
-13. Pass limit — author S5 is green with no known P0/P1/P2; Max explicitly waived S6 after seeing the no-subagent conflict.
+13. Pass limit — author S5 is green with no known P0/P1/P2; S6 was explicitly waived because of the no-subagent conflict.
 
 ### Current-device alignment — S7 deployed closure
 

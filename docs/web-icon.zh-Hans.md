@@ -4,7 +4,7 @@
 
 ## 范围与决策
 
-- **REQUESTED — Max，2026-08-30**：“web 也要适配上 icon”。
+- **REQUESTED（2026-08-30）**：Web 也要用上图标。
 - **完成标准**：favicon、Apple touch icon、顶栏品牌、连接卡片和空聊天欢迎页都使用仓库里的 Ferry 图标；不再有字母占位。
 - **不做**：重新设计图标，改动布局、API、鉴权、iOS 或 Android。
 - **深度**：focused；两个 Web 生产文件和两张内嵌 PNG 资源，加一个静态资源测试。

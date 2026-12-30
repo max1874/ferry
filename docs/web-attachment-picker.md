@@ -4,7 +4,7 @@
 
 ## Scope card
 
-- **REQUESTED — Max, 2026-08-30**: the Web `+` must not go straight to a file chooser; phone users need a clear, direct way to pick media from their photo library.
+- **REQUESTED (2026-08-30)**: the Web `+` must not go straight to a file chooser; phone users need a clear, direct way to pick media from their photo library.
 - **Done**: tapping `+` shows two entries, “Photos” and “Files”; Photos requests only images/videos, Files keeps any file; both reuse the existing attachment preview and send flow after selection; the menu closes on outside click and Escape.
 - **Non-goals**: no camera launch, no multi-select, no Server API change, no change to the native iOS attachment entry.
 - **Depth**: focused.
@@ -67,11 +67,11 @@ Conclusion: **ship candidate after independent review and deployment proof**. Pa
 
 ## Clipboard image paste — 2026-09-01
 
-- Requested: “输入框不支持直接粘贴图片？” (“the input box can't paste images directly?”). Done is image clipboard data becoming the existing single attachment chip and using the existing file-send path; ordinary pasted text remains text. Native apps, multi-image paste, and a new upload mechanism are excluded.
+- Requested: images can be pasted directly into the input box. Done is image clipboard data becoming the existing single attachment chip and using the existing file-send path; ordinary pasted text remains text. Native apps, multi-image paste, and a new upload mechanism are excluded.
 - Focused design: one nullable in-memory `pastedAttachment` joins the two existing picker inputs at `selectedAttachment`; every existing clear/success path clears it, and choosing a picker file replaces it. Only an actual `image/*` file prevents the browser's default paste.
 - Frozen checks: native Cmd-V image shows `image.png`, disables text mode and enables Send; sending produces a file message and clears the chip; native Cmd-V text inserts exact text without a chip; existing Photos/Files replacement and remove behavior remain.
 - Local final-tree Chromium used the real system clipboard and native Paste command: a PNG produced `{chip:true,name:image.png,textDisabled:true,sendDisabled:false}`, sent as a visible `image.png` file message, then plain text produced `{chip:false,text:"plain clipboard text"}`. Recording: `ferry-paste-image-local` (9 frames).
-- Author adversarial pass: all attachment producers were enumerated; cancellation preserves the prior attachment, picker selection replaces paste, remove/success clear it, non-image paste returns before `preventDefault`, first image only matches Ferry's existing single-file contract, and Server limits/errors remain shared. No protocol/schema/auth change; no subagent per Max's standing decision.
+- Author adversarial pass: all attachment producers were enumerated; cancellation preserves the prior attachment, picker selection replaces paste, remove/success clear it, non-image paste returns before `preventDefault`, first image only matches Ferry's existing single-file contract, and Server limits/errors remain shared. No protocol/schema/auth change; no subagent, a standing decision.
 - Shipped: source `36527dd`; full Go tests/vet, JS syntax, repository policy and diff checks passed. The test server runs image `sha256:5e5118848901e902216929c47ae974889988cc458235deda2adb9c51d27c5ef9` with retained `ferry_ferry-data:/data`; `/healthz` returned 200. Deployed Chromium accepted `deployed-paste.png` into the chip, enabled Send, and remove restored empty text mode without posting a test message. Recording: `ferry-paste-image-test-server` (5 frames).
 
 ## Grok-style attachment presentation — 2026-09-01
@@ -81,7 +81,7 @@ Conclusion: **ship candidate after independent review and deployment proof**. Pa
 - Decision: Ferry uses the same geometry and type-specific presentation, with an always discoverable scaled remove control on touch. Object URLs are revoked whenever attachment identity changes; large images are not copied into base64.
 - Root cause/contract: the first real render exposed CSP blocking `blob:` in `img-src`. The policy now permits `blob:` for images only while script/style/connect/object/base/frame/form directives remain byte-for-byte pinned by `TestStaticWebAndSecurityHeadersShareHandler`.
 - Local final-tree journey: image `{chip:40×40,preview:34×34,natural:1794×364,composer:752×111}`; ordinary file `{chip:248.45×40,remove:24×24,composer:752×111}`; 390 px file view stayed inside composer x=64…382 with overflow 0. Record: `ferry-grok-attachment-style-local` (8 frames).
-- Frozen closure: image and file selection, pasted image, remove, successful send cleanup, desktop/mobile geometry, CSP exact test, full repository gates, push and the test server replay. Author review only and no subagent per Max's standing decision.
+- Frozen closure: image and file selection, pasted image, remove, successful send cleanup, desktop/mobile geometry, CSP exact test, full repository gates, push and the test server replay. Author review only and no subagent, a standing decision.
 - Shipped: source `c186afc`; the test server image `sha256:ae5f4d37183971f9a7fd93bc1c48d86d88e5c27a0d85a28ca5556b913aae416b` runs with retained `ferry_ferry-data:/data`, exact CSP and `/healthz` 200. Live image measured `40×40`/preview `34×34` and live file `248.45×40`/remove `24×24`; both made the 752 px composer 111 px high with overflow 0, then were removed without sending. Recording: `ferry-grok-attachment-style-test-server` (6 frames).
 
 ## Readable image preview correction — 2026-09-01
@@ -110,7 +110,7 @@ Conclusion: **ship candidate after independent review and deployment proof**. Pa
 10. Contract-level attacks — N/A: no external protocol, persistence, authorization or universal boundary changed.
 11. Predicate producers — `rg -n 'previewAttachment|previewURL|previewFailed|fileChip|filePreview' internal/webui/assets/app.js` enumerates selection-change reset, error producer, rendering consumers and cleanup.
 12. Reversed findings — enlarging the preview raised corrupt-image collapse as a new question; it now falls back to the existing ordinary-file presentation, and ordinary files were separately replayed.
-13. Pass limit — author full pass only; no subagent per Max's standing decision. The test server deployment and live browser replay provide the required user-surface closure.
+13. Pass limit — author full pass only; no subagent, a standing decision. The test server deployment and live browser replay provide the required user-surface closure.
 
 ### Deployment closure
 
@@ -145,7 +145,7 @@ Status: shipped and visually exercised on the deployed test-server instance.
 10. Contract-level attacks — N/A: no boundary contract changed.
 11. Predicate producers — `rg -n 'has-attachment|updateComposer\\('` found the sole class producer and every recomputation caller.
 12. Reversed findings — preview size remained valid; the missed question was the parent silhouette, now checked independently from child bounds.
-13. Pass limit — author full pass only; no subagent per Max's standing decision. Final test-server replay supplies user-surface closure.
+13. Pass limit — author full pass only; no subagent, a standing decision. Final test-server replay supplies user-surface closure.
 
 ### Deployment closure
 

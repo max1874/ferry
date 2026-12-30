@@ -4,14 +4,14 @@
 
 ## S0 — Confirmed scope
 
-- **REQUESTED (Max, 2026-08-30)**: build the Android App that had not been developed yet; the build may use only the Android environment already on the test server, with no tools installed on the current Mac.
+- **REQUESTED (2026-08-30)**: build the Android App that had not been developed yet; the build may use only the Android environment already on the test server, with no tools installed on the current Mac.
 - **Target acceptance**: a real Android device connects to an existing Ferry Server, restores credentials, shows the timeline, sends and copies text, sends files from the photo picker or file chooser, and saves received files to a user-chosen location. Real-device APK install and launch have been confirmed by the user; the rest of the LAN journey is not yet done.
 - **DESIGN_NECESSARY**: persist the Server origin and device name; persist the token encrypted with Android Keystore; otherwise the entry point or identity is lost after a restart.
 - **DESIGN_NECESSARY**: a session generation plus coroutine cancellation isolates old connections, polling, sends and downloads; otherwise old tasks can write back after switching Servers or being revoked.
 - **DESIGN_NECESSARY**: photos use the system Photo Picker, ordinary files use the Storage Access Framework and downloads use Create Document; otherwise broad storage permissions are needed or file sharing cannot be completed.
 - **REPO_REQUIRED**: Jetpack Compose, Android native/AndroidX first, the same OpenAPI 0.4 contract, bounded tests, complete error states, adversarial self-review and an independent full-code review.
-- **Decided (Max's revision to the scope card)**: install no JDK/SDK/Gradle on this machine; reuse the JDK 17, SDK/Build Tools 35 and Gradle 8.9 baseline in the test server's an earlier project's build directory.
-- **Decided (Max did not object to the rest of the scope card and revised a single item)**: minimum Android 8 (API 26), compile/target API 35; no Play Store release for now.
+- **Decided**: install no JDK/SDK/Gradle on this machine; reuse the JDK 17, SDK/Build Tools 35 and Gradle 8.9 baseline in the test server's an earlier project's build directory.
+- **Decided**: minimum Android 8 (API 26), compile/target API 35; no Play Store release for now.
 - **Non-goals**: automatic clipboard watching, background transfer, mDNS/QR-code discovery, device management/password settings, TLS/public Internet, push notifications, an offline message database, Play Store release.
 - **Depth**: full; a new native client and a cross-process user journey, without changing the Server, OpenAPI or SQLite.
 - **Budget**: at most 20 production Kotlin/XML/Gradle files and 1,600 net new production lines; one Android application module, one Keystore credential mechanism, zero new Server/API/DB mechanisms.
@@ -123,5 +123,5 @@ Confirmed counterexamples include automatic redirects, JSON wire expansion, loca
 
 ## S7 — Physical-device gate
 
-- **Observed (Max, 2026-08-31)**: the APK has been installed on a real Android phone and the App opens normally. The real-device install and launch gate therefore passes.
+- **Observed (2026-08-31)**: the APK has been installed on a real Android phone and the App opens normally. The real-device install and launch gate therefore passes.
 - The user is currently not on the home LAN where the Ferry Server is deployed, so the connect/timeline/text/photo/file/save/revoke journey cannot yet be run. The remaining LAN journey therefore stays `BLOCKED (external)`; the current state is a test candidate that has passed real-device launch, not a final SHIP.
