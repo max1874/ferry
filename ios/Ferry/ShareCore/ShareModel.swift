@@ -11,8 +11,9 @@ import Observation
     private(set) var timelines: [TimelineInfo] = []
     var selection: String?
     private(set) var queue: ShareQueue?
-    private var destination: TimelineInfo?
+    private(set) var destination: TimelineInfo?
     var attempted: Bool { destination != nil }
+    private(set) var sent = false
     private(set) var error: String?
     private(set) var progress: UploadProgress?
     private var client: ShareClient?
@@ -45,7 +46,7 @@ import Observation
         guard let connection, !busy, queue == nil else { return }
         error = nil
         work = Task {
-            defer { work = nil }
+            defer { work = nil; progress = nil }
             do {
                 if !connection.lockRecord.isEmpty {
                     try await LocalLock.verify(password, record: connection.lockRecord)
@@ -62,6 +63,12 @@ import Observation
                 queue = ShareQueue(request, expiresIn: connection.expiresIn)
             } catch {
                 self.error = Task.isCancelled ? "Preparation interrupted. Try again." : error.localizedDescription
+                return
+            }
+            // With one possible destination, choosing FerryDrop in the share sheet was the decision to send.
+            if timelines.count == 1, let client, let only = timelines.first {
+                selection = only.id
+                await deliver(to: only, with: client)
             }
         }
     }
@@ -72,34 +79,43 @@ import Observation
         error = nil
         work = Task {
             defer { work = nil; progress = nil }
-            var pendingReceipt = false
-            do {
-                let target = try await client.destination(selected)
-                destination = selected
-                if let text = queue?.text {
-                    pendingReceipt = true
-                    let receipt = try await client.send(text, to: target)
-                    try queue?.confirm(receipt)
-                }
-                while queue?.finished == false, let file = queue?.files.first {
-                    try client.validate()
-                    progress = queue?.progress(for: file)
-                    pendingReceipt = true
-                    let receipt: ShareReceipt = try await client.upload(endpoint: target, token: client.token, file: file, validate: client.validate, structuredError: true) {
-                        [weak self] sent, total in
-                        Task { @MainActor in
-                            guard let self, self.progress?.file == file.id else { return }
-                            self.progress?.record(sent: sent, of: total)
-                        }
-                    }
-                    try queue?.confirm(receipt)
-                    pendingReceipt = false
-                }
-                if let queue, queue.downgraded == 0, !queue.expiryIgnored { finish(true) }
-            } catch {
-                self.error = (Task.isCancelled ? "Send interrupted." : error.localizedDescription)
-                    + (pendingReceipt && !Self.refused(error) ? " Check the timeline before retrying. This item may have arrived." : "")
+            await deliver(to: selected, with: client)
+        }
+    }
+
+    private func deliver(to selected: TimelineInfo, with client: ShareClient) async {
+        var pendingReceipt = false
+        do {
+            let target = try await client.destination(selected)
+            destination = selected
+            if let text = queue?.text {
+                pendingReceipt = true
+                let receipt = try await client.send(text, to: target)
+                try queue?.confirm(receipt)
             }
+            while queue?.finished == false, let file = queue?.files.first {
+                try client.validate()
+                progress = queue?.progress(for: file)
+                pendingReceipt = true
+                let receipt: ShareReceipt = try await client.upload(endpoint: target, token: client.token, file: file, validate: client.validate, structuredError: true) {
+                    [weak self] sent, total in
+                    Task { @MainActor in
+                        guard let self, self.progress?.file == file.id else { return }
+                        self.progress?.record(sent: sent, of: total)
+                    }
+                }
+                try queue?.confirm(receipt)
+                pendingReceipt = false
+            }
+            if let queue, queue.downgraded == 0, !queue.expiryIgnored {
+                sent = true
+                // A LAN send can end before the sheet has settled. Leave the result up long enough to read.
+                try? await Task.sleep(for: .seconds(1))
+                finish(true)
+            }
+        } catch {
+            self.error = (Task.isCancelled ? "Send interrupted." : error.localizedDescription)
+                + (pendingReceipt && !Self.refused(error) ? " Check the timeline before retrying. This item may have arrived." : "")
         }
     }
 

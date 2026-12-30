@@ -71,6 +71,36 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         }
     }
 
+    func testTheOnlyTimelineReceivesTheShareOnceWithoutAChoice() async throws {
+        let settings = try TransferFile()
+        var completed = 0
+        let model = try share([provider("receipt.pdf", .pdf, bytes: [1, 2])], settings: settings, timelines: 1) { completed += $0 ? 1 : 0 }
+        defer { model.stop(); withExtendedLifetime(settings) {} }
+        model.start()
+        await model.work?.value
+        XCTAssertNil(model.error)
+        XCTAssertTrue(model.sent)
+        XCTAssertEqual(completed, 1)
+        XCTAssertEqual(ShareProtocol.posts.map(\.url?.path), ["/api/v1/messages/file"])
+    }
+
+    func testTheOnlyTimelineKeepsItsDestinationForARetryAfterAFailure() async throws {
+        let settings = try TransferFile()
+        var completed = false
+        let model = try share([provider("one.pdf", .pdf, bytes: [1, 2]), provider("two.png", .png, bytes: [3, 4, 5])],
+                              settings: settings, timelines: 1) { completed = $0 }
+        defer { model.stop(); withExtendedLifetime(settings) {} }
+        model.start()
+        await model.work?.value
+        XCTAssertFalse(completed)
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.queue?.files.map(\.name), ["two.png"])
+        model.send()
+        await model.work?.value
+        XCTAssertTrue(completed)
+        XCTAssertEqual(ShareProtocol.posts.count, 3)
+    }
+
     func testOnlyARefusalThatStoredNothingSaysSo() async throws {
         for (status, stored) in [(413, false), (500, true)] {
             let settings = try TransferFile()
@@ -386,7 +416,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         return provider
     }
 
-    private func share(_ providers: [NSItemProvider], settings: TransferFile, record: Data = Data(),
+    private func share(_ providers: [NSItemProvider], settings: TransferFile, record: Data = Data(), timelines: Int = 2,
                        finish: @escaping (Bool) -> Void) throws -> ShareModel {
         let connection = ShareConnection(origin: "http://example.test", deviceID: "phone", lockRecord: record, expiresIn: 300)
         try connection.save(to: settings.url)
@@ -394,6 +424,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         let config = URLSessionConfiguration.ephemeral
         ShareProtocol.posts = []
         ShareProtocol.refusal = nil
+        ShareProtocol.single = timelines == 1
         config.protocolClasses = [ShareProtocol.self]
         return ShareModel(providers: providers, store: store, config: config, finish: finish)
     }
@@ -412,6 +443,7 @@ private final class ShareProtocol: URLProtocol, @unchecked Sendable {
     static let agent = String(repeating: "2", count: 32)
     nonisolated(unsafe) static var posts: [URLRequest] = []
     nonisolated(unsafe) static var refusal: Int?
+    nonisolated(unsafe) static var single = false
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -423,10 +455,10 @@ private final class ShareProtocol: URLProtocol, @unchecked Sendable {
             body = #"{"device":{"id":"phone"},"max_file_bytes":32}"#
         case "/api/v1/timelines":
             body = """
-            {"timelines":[{"id":"default","name":"Default"},{"id":"\(Self.destination)","name":"Receipts"},
+            {"timelines":[{"id":"default","name":"Default"},\(Self.single ? "" : #"{"id":"\#(Self.destination)","name":"Receipts"},"#)
                 {"id":"\(Self.agent)","name":"Agent","protected":true}]}
             """
-        case "/api/v1/messages/file":
+        case "/api/v1/messages/file" where !Self.single:
             Self.posts.append(request)
             status = 201
             body = """

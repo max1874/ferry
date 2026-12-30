@@ -79,6 +79,35 @@ class ShareViewModelTest {
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
+    @Test fun theOnlyTimelineReceivesTheShareOnceWithoutAChoice() = runTest {
+        peer.timelinesResult = { listOf(work, agent) }
+        val model = model(); runCurrent()
+        val result = model.state.value as ShareState.Result
+        assertTrue(result.sent && result.closes)
+        assertEquals("Sent to Work.", result.message)
+        model.send(); runCurrent()
+        assertEquals(listOf(pdf), writes.map { it.uri })
+    }
+
+    @Test fun theOnlyTimelineReceivesNothingBeforeUnlock() = runTest {
+        settings.lockRecord = OpeningPassword.create("local")
+        peer.timelinesResult = { listOf(work, agent) }
+        val model = model(); runCurrent()
+        model.unlock("wrong"); runCurrent()
+        assertTrue(writes.isEmpty())
+        model.unlock("local"); runCurrent()
+        assertTrue((model.state.value as ShareState.Result).sent)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun aNoticeAfterADirectSendStaysOpen() = runTest {
+        peer.timelinesResult = { listOf(work, agent) }
+        val model = model(IncomingShare(listOf(photo))); runCurrent()
+        val result = model.state.value as ShareState.Result
+        assertTrue(result.sent && result.message.contains("1 photo sent as a file"))
+        assertFalse(result.closes)
+    }
+
     @Test fun largeSelectionUsesMultipleDownloadableGroupsWithOneConfirmation() = runTest {
         val limit = TimelineJson.MAX_GROUP_FILES
         val model = model(IncomingShare(List(limit + 2) { pdf })); runCurrent()
