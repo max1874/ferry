@@ -158,7 +158,7 @@ internal fun ShareScreen(state: ShareState, choose: (String) -> Unit, send: () -
                 when (state) {
                     is ShareState.Locked -> {
                         var password by remember { mutableStateOf("") }
-                        Text("Unlock FerryDrop to choose a timeline.")
+                        Text("Unlock FerryDrop to share.")
                         LocalSecret("Local password", password, !state.checking) { password = it }
                         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Button({ unlock(password); password = "" }, enabled = !state.checking && password.isNotEmpty()) {

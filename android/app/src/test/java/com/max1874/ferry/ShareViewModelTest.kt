@@ -79,12 +79,9 @@ class ShareViewModelTest {
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
-    @Test fun theOnlyTimelineIsPreselectedButStillWaitsForSend() = runTest {
+    @Test fun theOnlyTimelineReceivesTheShareOnceWithoutAChoice() = runTest {
         peer.timelinesResult = { listOf(work, agent) }
         val model = model(); runCurrent()
-        assertEquals(work, (model.state.value as ShareState.Review).target)
-        assertTrue(writes.isEmpty())
-        model.send(); runCurrent()
         val result = model.state.value as ShareState.Result
         assertTrue(result.sent && result.closes)
         assertEquals("Sent to Work.", result.message)
@@ -92,10 +89,20 @@ class ShareViewModelTest {
         assertEquals(listOf(pdf), writes.map { it.uri })
     }
 
-    @Test fun aNoticeAfterACompleteSendStaysOpen() = runTest {
+    @Test fun theOnlyTimelineReceivesNothingBeforeUnlock() = runTest {
+        settings.lockRecord = OpeningPassword.create("local")
+        peer.timelinesResult = { listOf(work, agent) }
+        val model = model(); runCurrent()
+        model.unlock("wrong"); runCurrent()
+        assertTrue(writes.isEmpty())
+        model.unlock("local"); runCurrent()
+        assertTrue((model.state.value as ShareState.Result).sent)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun aNoticeAfterADirectSendStaysOpen() = runTest {
         peer.timelinesResult = { listOf(work, agent) }
         val model = model(IncomingShare(listOf(photo))); runCurrent()
-        model.send(); runCurrent()
         val result = model.state.value as ShareState.Result
         assertTrue(result.sent && result.message.contains("1 photo sent as a file"))
         assertFalse(result.closes)

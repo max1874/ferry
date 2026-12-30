@@ -32,6 +32,7 @@ This file is Ferry's repository-level collaboration contract and the single auth
 - **Recommended (Claude, 2026-12-19)**: a merge that only records a release (the release record, the README version pointers, supported-version wording) does not start another release; the next product change carries it.
 - **Decided (2026-09-13)**: the repository is public and international, so commit messages, PR titles and PR bodies are always written in English.
 - **Decided (2026-09-13)**: every document is provided in English and Simplified Chinese. English lives at the original path and Chinese at the sibling `*.zh-Hans.md`, each linking to the other under its title. A change to either language updates the other in the same commit.
+- **Decided (2026-12-30)**: product behaviour is the same on every platform. A change asked for on one client is made on all clients that have the feature, in the same pull request, without waiting to be asked. If a platform limit or risk stands in the way, raise it as a decision before building something different there. Native look and controls may still differ (`docs/design-system.md`).
 - For a complex feature, freeze a finite, verifiable ship checklist first; when a new problem appears during implementation, decide whether it belongs to the original goal before acting, and never let an investigation replace the goal.
 - Fix bugs by finding the root cause and then changing the mechanism; never hide an unknown state behind retries, delays, swallowed errors or UI cover-ups.
 

@@ -124,11 +124,12 @@ internal class ShareViewModel(
                 pending.clear()
                 limit = session.maxFileBytes
                 token = credential
-                // Preselect the only destination, but keep Send: any installed app can start this exported
-                // activity without the share sheet, so its arrival does not prove the user chose to share.
                 mutable.value = ShareState.Review(server.origin, files.map {
                     it.name + " · " + FileLimitFormat.formatLimit(checkNotNull(it.size))
                 }, message, catalog, catalog.singleOrNull(), expiry())
+                // With one possible destination, a share is sent on arrival. Another app can also start this exported
+                // activity without the share sheet; that is accepted in docs/product-core.md (Decided 2026-12-30).
+                if (catalog.size == 1) send()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 ensureActive()
