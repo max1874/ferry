@@ -188,6 +188,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 if (!state.locked && state.serverChange != null) ServerChangeDialog(state, model)
                 if (!state.locked && state.devices != null) DevicesScreen(state, model)
                 if (!state.locked && state.tagsPanel != null) TagsScreen(state, model)
+                ShareOutcomeDialog(state, model)
                 if (!state.locked && state.access != null) SettingsScreen(state, model, onPickPhoto = { pickers.launch(PickKind.HeaderPhoto) })
             }
         }

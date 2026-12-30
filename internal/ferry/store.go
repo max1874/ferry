@@ -191,6 +191,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		favoritesSchema,
 		integrationTokensSchema,
 		maintenanceSchema,
+		messageSendsSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -1036,6 +1037,9 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 		return 0, ErrUnauthorized
 	}
 	if err != nil {
+		return 0, err
+	}
+	if err := recordSend(ctx, tx, requesterID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {

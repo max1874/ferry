@@ -1,7 +1,7 @@
 import Foundation
 
-/// Keep file sends from the app and its extension on the same transport. The app
-/// decodes a full message, the extension only needs a receipt.
+/// The app and its extension build the same upload body. The app sends it itself, the
+/// extension leaves it to the system (`ShareOutbox`).
 @MainActor protocol FileUploading {
     var session: URLSession { get }
 }
@@ -13,13 +13,11 @@ extension FileUploading {
     }
 
     func upload<Receipt: Decodable>(endpoint: ServerEndpoint, token: String, file: SelectedFile,
-                                     validate: () throws -> Void = {}, structuredError: Bool = false,
                                      progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> Receipt {
         let boundary = "Ferry-\(UUID().uuidString)"
         let body = try await multipartBody(file, boundary: boundary)
         defer { withExtendedLifetime(body) {} }
         try Task.checkCancellation()
-        try validate()
         var request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/messages/file"), token: token)
         request.timeoutInterval = 75
         request.httpMethod = "POST"
@@ -27,7 +25,7 @@ extension FileUploading {
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
         if let expiresIn = file.expiresIn { request.setValue(try MessageExpiry.header(expiresIn), forHTTPHeaderField: "X-Ferry-Expires-In") }
         let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: UploadProgressDelegate(report: progress))
-        return try decode(data, response, authenticated: true, structuredError: structuredError)
+        return try decode(data, response, authenticated: true)
     }
 
     func decode<T: Decodable>(_ data: Data, _ response: URLResponse, authenticated: Bool, structuredError: Bool = false) throws -> T {

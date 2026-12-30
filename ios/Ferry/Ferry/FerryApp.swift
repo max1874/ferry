@@ -9,7 +9,8 @@ struct FerryApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        let model = AppModel(shareFile: ShareConnection.location)
+        let model = AppModel(shareFile: ShareConnection.location, outbox: .shared)
+        ShareOutbox.shared.onSettled { Task { @MainActor in model.sharesSettled() } }
         _model = State(initialValue: model)
         // A notification tap can arrive before any view exists (a launch from the notification).
         FerryAppDelegate.model = model
@@ -49,8 +50,21 @@ final class FerryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         return true
     }
 
+    /// iOS started the app because uploads from the share sheet ended.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        nonisolated(unsafe) let done = completionHandler // Called once, on the main queue.
+        ShareOutbox.shared.wake(identifier) { done() }
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        // The extension cannot know that the app is on screen, where it says the same itself.
+        guard notification.request.identifier != ShareOutbox.notification else {
+            completionHandler([])
+            Task { @MainActor in FerryAppDelegate.model?.showShareOutcomes() }
+            return
+        }
         completionHandler([.banner, .list, .sound])
     }
 

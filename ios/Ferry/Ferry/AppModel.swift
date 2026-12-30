@@ -78,7 +78,9 @@ final class AppModel {
     private(set) var supportsReplyGroups = false
     private(set) var phase: Phase = .setup
     private(set) var timeline: TimelineInfo = .defaultTimeline
-    private(set) var timelines: [TimelineInfo] = []
+    private(set) var timelines: [TimelineInfo] = [] {
+        didSet { if sessionConfirmed, !timelines.isEmpty, timelines.shareable != oldValue.shareable { publishShareConnection() } }
+    }
     private(set) var timelineError: String?
     private(set) var timelineNotice: String?
     private(set) var pendingTimeline: TimelineInfo?
@@ -151,6 +153,8 @@ final class AppModel {
     private let client: any FerryServicing
     private let credentials: CredentialStoring
     private let shareFile: URL?
+    private let outbox: ShareOutbox
+    private(set) var shareOutcomes: [OutboxItem] = []
     private let defaults: UserDefaults
     private let draftStore: ComposerDraftStore
     private var draftScope: ComposerDraftScope?
@@ -218,12 +222,14 @@ final class AppModel {
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
          defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil,
-         draftStore: ComposerDraftStore? = nil, shareFile: URL? = nil) {
+         draftStore: ComposerDraftStore? = nil, shareFile: URL? = nil,
+         outbox: ShareOutbox = ShareOutbox(directory: nil)) {
         self.voice = voice ?? VoiceRecording()
         self.camera = camera ?? CameraCapture()
         self.client = client
         self.credentials = credentials
         self.shareFile = shareFile
+        self.outbox = outbox
         self.defaults = defaults
         self.draftStore = draftStore ?? ComposerDraftStore(defaults: defaults)
         // Keychain tokens outlive an uninstall; UserDefaults, which holds the server and the local lock, does not.
@@ -255,10 +261,50 @@ final class AppModel {
                   try credentials.token(for: endpoint.origin) == token else { return }
             let expiry = !plainFeed && featureEnabled(LocalPreferences.expiringMessagesKey) ? expiryDefault : nil
             try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id,
-                                lockRecord: localLock.shareRecord(), expiresIn: expiry).save(to: shareFile)
+                                lockRecord: localLock.shareRecord(), expiresIn: expiry,
+                                timelines: timelines.isEmpty ? nil : timelines.shareable, fileLimit: maxFileBytes).save(to: shareFile)
+            // A share for another server or an earlier sign-in can no longer be sent.
+            outbox.remove(outbox.items().filter { $0.owner != shareOwner })
         } catch {
             credentialWarning = "Could not update sharing: \(error.localizedDescription)"
         }
+    }
+
+    // Shares the system is still uploading, or could not deliver, after the share sheet closed.
+
+    func sharesSettled() {
+        // A visible app says it itself.
+        if UIApplication.shared.applicationState == .active { showShareOutcomes() } else { ShareOutbox.notify() }
+    }
+
+    private var shareOwner: String? {
+        guard let endpoint, let token else { return nil }
+        return OutboxItem.owner(origin: endpoint.origin, token: token)
+    }
+
+    func showShareOutcomes() {
+        guard !localLock.locked else { return }
+        let owner = shareOwner
+        shareOutcomes = outbox.items().filter { $0.outcome != nil && $0.owner == owner }
+    }
+
+    /// Outcomes put off with Not Now come back with the next activation.
+    func postponeShares() { shareOutcomes = [] }
+
+    func removeShares() {
+        outbox.remove(shareOutcomes)
+        shareOutcomes = []
+    }
+
+    func retryShares() {
+        // The list may have changed since the alert appeared: read it again.
+        let asked = Set(shareOutcomes.map(\.id)), owner = shareOwner
+        shareOutcomes = []
+        guard let token else { return }
+        let items = outbox.items().filter { asked.contains($0.id) && $0.outcome != nil && $0.owner == owner }
+        do { try outbox.send(items.filter(\.failed), token: token) }
+        catch { statusMessage = error.localizedDescription; return }
+        outbox.remove(items.filter { !$0.failed })
     }
 
     /// Synchronous writes belong to the authenticated scope, never to a late network callback.
@@ -1741,10 +1787,16 @@ final class AppModel {
         if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
         localLock.setActive(active)
         if active && !localLock.locked {
+            outbox.reconnect()
+            showShareOutcomes()
             resumeAgent()
             voice.startIfAuthorized(in: self); camera.advance(in: self)
-            if token != nil && phase != .setup { startPolling() }
-            else { Task { await start() } }
+            if token != nil && phase != .setup {
+                startPolling()
+                // A share relies on both without asking the server. Without an answer the last ones stay.
+                loadTimelines()
+                Task { _ = try? await readFileLimit() }
+            } else { Task { await start() } }
         } else {
             pollTask?.cancel()
             pollTask = nil
@@ -2081,6 +2133,7 @@ final class AppModel {
         }
         let value = try await foreground { try await $0.fileLimit(endpoint: $1, token: $2) }
         maxFileBytes = value
+        publishShareConnection()
         return value
     }
 
@@ -2094,6 +2147,7 @@ final class AppModel {
         let value = try await task.value
         guard current == generation else { throw CancellationError() }
         maxFileBytes = value
+        publishShareConnection()
         try Task.checkCancellation()
         return value
     }
@@ -2240,7 +2294,11 @@ final class AppModel {
         files = []
         sendError = nil
         credentialWarning = nil
-        if retireDrafts { publishShareConnection() }
+        if retireDrafts {
+            outbox.remove(outbox.items())
+            publishShareConnection()
+        }
+        showShareOutcomes() // Only those of the sign-in that is open now.
         return generation
     }
 
@@ -2282,10 +2340,11 @@ final class AppModel {
             sessionConfirmed = true
             TimelineSelection.save(timeline.id, in: defaults, origin: endpoint.origin, device: info.device.id)
             currentDevice = info.device
-            if newlyConfirmed { publishShareConnection() }
             restoreComposerDraft()
             loadTimelines()
+            let limit = maxFileBytes
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
+            if newlyConfirmed || maxFileBytes != limit { publishShareConnection() }
             supportsImageLimit = info.supportsImageLimit
             supportsImagePreviews = info.supportsImagePreviews
             if imageRevision == imageLimitRevision {

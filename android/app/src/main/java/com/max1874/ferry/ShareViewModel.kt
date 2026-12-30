@@ -3,7 +3,6 @@ package com.max1874.ferry
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -12,7 +11,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -22,18 +20,20 @@ internal sealed interface ShareState {
     data class Review(val origin: String, val files: List<String>, val text: String?,
                       val timelines: List<TimelineInfo>, val target: TimelineInfo? = null,
                       val expiresIn: Long? = null) : ShareState
-    data class Sending(val target: TimelineInfo, val progress: UploadProgress? = null) : ShareState
-    /** [closes] when everything arrived and there is nothing else to read. */
-    data class Result(val message: String, val sent: Boolean = false, val closes: Boolean = false) : ShareState
+    /** [closes] once the share is on its way and nothing is left to read. */
+    data class Result(val message: String, val closes: Boolean = false) : ShareState
 }
 
-/** An independent, foreground-only transaction. Never opens, edits or submits a timeline's composer. */
+/** Takes one share into the outbox. Never opens, edits or submits a timeline's composer. */
 internal class ShareViewModel(
     private val settings: SettingsStore,
     private val credentials: CredentialStore,
     private val service: FerryService,
     private val content: ContentStore,
     private val cache: File,
+    private val outbox: ShareOutbox,
+    private val dispatch: () -> Unit,
+    private val now: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     testScope: CoroutineScope? = null,
 ) : ViewModel() {
@@ -44,12 +44,7 @@ internal class ShareViewModel(
     private var input: IncomingShare? = null
     private var lock: String? = null
     private var token: String? = null
-    private var limit = 0L
     private var files = emptyList<SelectedContent>()
-    private val receiptIds = mutableSetOf<String>()
-    private val confirmed get() = receiptIds.size
-    private var downgraded = 0
-    private var attempted = false
     private var closed = false
     var started = false
         private set
@@ -101,18 +96,21 @@ internal class ShareViewModel(
                 val server = ServerEndpoint.parse(checkNotNull(settings.origin))
                 val credential = checkNotNull(credentials.token(server.origin))
                 failure = "Could not load timelines. Check your connection in FerryDrop and share again."
-                val session = service.sessionInfo(server, credential)
-                val catalog = service.timelines(server, credential).filterNot { it.protected }
+                val owner = shareOwner(server.origin, credential)
+                val known = ShareDestinations.decode(settings.shareDestinations)?.takeIf { it.owner == owner }
+                    ?: ShareDestinations.of(owner, service.timelines(server, credential), service.sessionInfo(server, credential).maxFileBytes)
+                        .also { settings.shareDestinations = it.encode() }
+                val catalog = known.timelines
                 check(catalog.isNotEmpty())
                 failure = "Could not read the shared files. Share them again from the source app."
                 // The caller's grant may expire. Snapshot exactly what will be sent before showing review.
                 val message = withContext(io) {
-                    for (uri in share.files) pending.add(content.snapshot(uri, cache, session.maxFileBytes))
+                    for (uri in share.files) pending.add(content.snapshot(uri, cache, known.limit))
                     val text = share.text
                     if (text != null && exceedsMessageLimit(text)) {
                         val bytes = text.toByteArray(Charsets.UTF_8)
                         val size = bytes.size.toLong()
-                        checkUploadSize(size, session.maxFileBytes, "Shared text.txt")
+                        checkUploadSize(size, known.limit, "Shared text.txt")
                         pending.add(SelectedContent("", "Shared text.txt", "text/plain", size, bytes))
                         null
                     } else text
@@ -122,7 +120,6 @@ internal class ShareViewModel(
                 check(unchanged(server, credential))
                 files = pending.toList()
                 pending.clear()
-                limit = session.maxFileBytes
                 token = credential
                 mutable.value = ShareState.Review(server.origin, files.map {
                     it.name + " · " + FileLimitFormat.formatLimit(checkNotNull(it.size))
@@ -160,86 +157,46 @@ internal class ShareViewModel(
         val target = review.target ?: return
         val credential = token ?: return
         if (closed) return
-        mutable.value = ShareState.Sending(target)
-        val destination = ServerEndpoint.parse(review.origin).scoped(target.id)
+        mutable.value = ShareState.Preparing
+        val server = ServerEndpoint.parse(review.origin)
         task = scope.launch {
+            val added = mutableListOf<OutboxItem>()
             try {
-                check(unchanged(destination, credential) && expiry() == review.expiresIn)
-                check(service.timelines(destination, credential).any {
-                    it.id == target.id && it.name == target.name && !it.protected
-                })
-                ensureActive()
-                if (review.text != null) {
-                    check(unchanged(destination, credential) && expiry() == review.expiresIn)
-                    attempted = true
-                    val message = service.sendText(destination, credential, review.text, review.expiresIn)
-                    ensureActive()
-                    check(message is FerryMessage.Text && message.text == review.text)
-                    if (!confirm(message, review)) return@launch
-                } else {
+                check(unchanged(server, credential) && expiry() == review.expiresIn)
+                withContext(io) {
+                    val deadline = now() + OutboxItem.PATIENCE_MS
+                    fun item(name: String, type: String?, size: Long, batch: String?) = OutboxItem(OutboxItem.newId(), shareOwner(server.origin, credential),
+                        server.origin, target, name, type, size, batch, review.expiresIn, added.size, deadline)
+                    review.text?.let { text ->
+                        val bytes = text.toByteArray(Charsets.UTF_8)
+                        added += item("Message", null, bytes.size.toLong(), null)
+                        outbox.add(added.last(), bytes.inputStream())
+                    }
                     var batch: String? = null
-                    val total = files.sumOf { checkNotNull(it.size) }
-                    var done = 0L
                     for ((index, file) in files.withIndex()) {
                         ensureActive()
-                        check(unchanged(destination, credential) && expiry() == review.expiresIn)
                         // Keep each group downloadable as a ZIP, even for one large selection.
-                        if (index % TimelineJson.MAX_GROUP_FILES == 0) {
-                            batch = if (files.size - index > 1) UUID.randomUUID().toString().replace("-", "") else null
-                        }
-                        val progress = UploadProgress(1, index + 1, files.size, file.name, done, 0, file.size, total)
-                        mutable.value = ShareState.Sending(target, progress)
-                        attempted = true
-                        val message = service.sendExpiringFile(destination, credential, file, limit, batch, review.expiresIn) { bytes ->
-                            mutable.update { current ->
-                                if (current is ShareState.Sending && current.progress?.position == progress.position)
-                                    current.copy(progress = progress.copy(written = bytes)) else current
-                            }
-                        }
-                        ensureActive()
-                        check(message is FerryMessage.File && message.file.size == file.size)
-                        if (!confirm(message, review)) return@launch
-                        attempted = false
-                        done += checkNotNull(file.size)
+                        if (index % TimelineJson.MAX_GROUP_FILES == 0) batch = if (files.size - index > 1) OutboxItem.newId() else null
+                        added += item(file.name, file.mediaType, checkNotNull(file.size), batch)
+                        file.open(content).use { outbox.add(added.last(), it) }
                     }
+                    // All or nothing: past this point the share is on its way, even if the screen is closed now.
+                    ensureActive()
+                    outbox.commit(added)
+                    added.clear()
+                    dispatch()
                 }
-                ensureActive()
-                finishSend("Sent to ${target.name}.", sent = true)
+                mutable.value = ShareState.Result("Sending to ${target.name}…", closes = true)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
+            catch (_: Exception) {
                 ensureActive()
-                // A rejected request has a definite outcome. A lost or invalid receipt does not.
-                val status = (e as? FerryApiException)?.status
-                finishSend(when {
-                    !attempted -> "$confirmed confirmed. Check the connection and timeline in FerryDrop before sharing again."
-                    status == 413 -> "$confirmed confirmed. The server rejected the current item because it was too large."
-                    status == 401 || status == 403 -> "$confirmed confirmed. The server denied access. Check your connection in FerryDrop."
-                    status == 404 -> "$confirmed confirmed. The destination is no longer available."
-                    status == 400 || status == 415 -> "$confirmed confirmed. The server rejected the current item."
-                    else -> uncertain(target)
-                })
+                mutable.value = ShareState.Result("Not sent. Check the connection in FerryDrop and share again.")
             } finally {
+                outbox.remove(added)
                 release()
             }
         }
     }
-
-    private fun confirm(message: FerryMessage, review: ShareState.Review): Boolean {
-        // A repeated receipt cannot confirm another upload, even if the files have the same size.
-        check(receiptIds.add(message.id))
-        if (message is FerryMessage.File && message.file.presentation == FilePresentation.File) downgraded++
-        if (review.expiresIn == null || message.expiresAt != null) return true
-        finishSend("$confirmed sent. The server did not apply expiry to the last item. Sharing stopped.")
-        return false
-    }
-
-    private fun finishSend(message: String, sent: Boolean = false) {
-        val notice = photosAsFilesNotice(downgraded)
-        mutable.value = ShareState.Result(listOfNotNull(message, notice).joinToString("\n"), sent, closes = sent && notice == null)
-    }
-
-    private fun uncertain(target: TimelineInfo) =
-        "$confirmed confirmed. The current item may have arrived. Check ${target.name} before sharing again."
 
     private fun release() {
         files.forEach { it.droppedFile?.close() }
@@ -251,9 +208,6 @@ internal class ShareViewModel(
     fun cancel() {
         closed = true
         task?.cancel()
-        val sending = mutable.value as? ShareState.Sending
-        if (sending != null) finishSend(
-            if (attempted) uncertain(sending.target) else "Sharing cancelled. $confirmed sent.")
         release()
     }
 

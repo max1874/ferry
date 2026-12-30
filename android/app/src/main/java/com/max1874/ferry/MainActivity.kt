@@ -43,6 +43,8 @@ class MainActivity : ComponentActivity() {
                     draftStore = FileComposerDraftStore(applicationContext.noBackupFilesDir),
                     pasteCacheDir = applicationContext.cacheDir,
                     copiedImages = CopiedImages(applicationContext.cacheDir, applicationContext::clipboardTime, applicationContext::putImagesOnClipboard),
+                    outbox = ShareOutbox(ShareOutbox.directory(applicationContext.noBackupFilesDir)),
+                    sendShares = { ShareSendService.start(applicationContext) },
                 ).apply { attachNotifications(AndroidNotificationHost(applicationContext)) } as T
             }
         }
@@ -100,6 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.enteredForeground()
+        model.refreshShares()
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {

@@ -53,6 +53,11 @@ interface FerryService {
         throw FerryProtocolException("Replies are not supported by this client adapter.")
     suspend fun sendExpiringFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage =
         sendGroupedFile(endpoint, token, file, limit, batchId, progress)
+    /** [sendId] lets the server recognize a repeat of the same send; it then answers 409 `already_sent`. */
+    suspend fun sendSharedText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, sendId: String): FerryMessage =
+        sendText(endpoint, token, text, expiresIn)
+    suspend fun sendSharedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, expiresIn: Long?, sendId: String): FerryMessage =
+        sendExpiringFile(endpoint, token, file, limit, batchId, expiresIn) {}
     suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long? = null): TimelineRetention = throw FerryProtocolException("Auto-cleanup unavailable.")
     suspend fun setTimelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long, expected: Long): Long = throw FerryProtocolException("Auto-cleanup unavailable.")
     suspend fun timelines(endpoint: ServerEndpoint, token: String): List<TimelineInfo> = throw FerryProtocolException("Timelines are unavailable.")
@@ -605,8 +610,20 @@ class FerryClient(
                                         batchId: String?, progress: (Long) -> Unit): FerryMessage =
         sendExpiringFile(endpoint, token, file, limit, batchId, null, progress)
 
+    override suspend fun sendSharedText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, sendId: String): FerryMessage =
+        FerryJson.message(jsonRequest(endpoint.route("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn),
+            mapOf("X-Ferry-Send-ID" to sendId)))
+
+    override suspend fun sendSharedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long,
+                                        batchId: String?, expiresIn: Long?, sendId: String): FerryMessage =
+        uploadFile(endpoint, token, file, limit, batchId, expiresIn, sendId) {}
+
     override suspend fun sendExpiringFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long,
-                                          batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage = withContext(dispatcher) {
+                                          batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage =
+        uploadFile(endpoint, token, file, limit, batchId, expiresIn, null, progress)
+
+    private suspend fun uploadFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?,
+                                   expiresIn: Long?, sendId: String?, progress: (Long) -> Unit): FerryMessage = withContext(dispatcher) {
         expiresIn?.let { require(Durations.valid(it)) }
         require(limit in 1..FerryJson.MAX_FILE_BYTES)
         checkUploadSize(file.size, limit, file.name)
@@ -615,6 +632,7 @@ class FerryClient(
         connection.readTimeout = 75_000 // The server may sync a large file before acknowledging it.
         batchId?.let { FerryJson.requireId(it); connection.setRequestProperty("X-Ferry-Batch-ID", it) }
         expiresIn?.let { connection.setRequestProperty("X-Ferry-Expires-In", it.toString()) }
+        sendId?.let { connection.setRequestProperty("X-Ferry-Send-ID", it) }
         val cancellation = disconnectOnCancellation(connection)
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         connection.doOutput = true

@@ -53,6 +53,8 @@ internal object FerryNotices {
     const val AGENT_CHANNEL = "agent_replies"
     const val MESSAGES_CHANNEL = "new_messages"
     const val CHECKS_CHANNEL = "background_checks"
+    const val SHARES_CHANNEL = "shares"
+    const val SENDING_CHANNEL = "sending_shares"
     const val ACTION_OPEN = "com.max1874.ferry.action.OPEN_TIMELINE"
     const val EXTRA_ORIGIN = "com.max1874.ferry.extra.ORIGIN"
     const val EXTRA_TIMELINE = "com.max1874.ferry.extra.TIMELINE"
@@ -60,6 +62,8 @@ internal object FerryNotices {
     private const val MESSAGE_ID = 1
     private const val AGENT_ID = 2
     const val WAITING_ID = 3
+    const val SENDING_ID = 4
+    private const val SHARE_ID = 5
 
     fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -67,6 +71,8 @@ internal object FerryNotices {
             NotificationChannel(AGENT_CHANNEL, "Agent replies", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(MESSAGES_CHANNEL, "New messages", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(CHECKS_CHANNEL, "Background checks", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+            NotificationChannel(SHARES_CHANNEL, "Shares that need attention", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(SENDING_CHANNEL, "Sending shares", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         ))
     }
 
@@ -137,6 +143,20 @@ internal object FerryNotices {
             .setContentTitle("Waiting for the Agent reply…").setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS)
             .apply { if (wait != null) setContentIntent(open(context, wait.origin, wait.timeline)) }
             .build()
+
+    fun sending(context: Context): Notification =
+        Notification.Builder(context, SENDING_CHANNEL).setSmallIcon(R.drawable.ferry_notification)
+            .setContentTitle("Sending your share…").setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS).build()
+
+    /** Names nothing that was shared. The app shows the outcome when it opens, with or without this. */
+    fun shareSettled(context: Context) {
+        if (!allowed(context)) return
+        val open = PendingIntent.getActivity(context, SHARE_ID, Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        context.getSystemService(NotificationManager::class.java)?.notify(SHARE_ID, Notification.Builder(context, SHARES_CHANNEL)
+            .setSmallIcon(R.drawable.ferry_notification).setContentTitle("Check your share")
+            .setContentText("Open FerryDrop to see what happened to it.").setAutoCancel(true).setContentIntent(open).build())
+    }
 
     const val TAG = "FerryNotices"
 }
