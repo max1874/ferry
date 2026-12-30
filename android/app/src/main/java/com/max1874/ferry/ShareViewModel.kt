@@ -169,19 +169,23 @@ internal class ShareViewModel(
                         server.origin, target, name, type, size, batch, review.expiresIn, added.size, deadline)
                     review.text?.let { text ->
                         val bytes = text.toByteArray(Charsets.UTF_8)
-                        added += item("Message", null, bytes.size.toLong(), null).also { outbox.add(it, bytes.inputStream()) }
+                        added += item("Message", null, bytes.size.toLong(), null)
+                        outbox.add(added.last(), bytes.inputStream())
                     }
                     var batch: String? = null
                     for ((index, file) in files.withIndex()) {
                         ensureActive()
                         // Keep each group downloadable as a ZIP, even for one large selection.
                         if (index % TimelineJson.MAX_GROUP_FILES == 0) batch = if (files.size - index > 1) OutboxItem.newId() else null
-                        added += item(file.name, file.mediaType, checkNotNull(file.size), batch).also { item -> file.open(content).use { outbox.add(item, it) } }
+                        added += item(file.name, file.mediaType, checkNotNull(file.size), batch)
+                        file.open(content).use { outbox.add(added.last(), it) }
                     }
+                    // All or nothing: past this point the share is on its way, even if the screen is closed now.
+                    ensureActive()
+                    outbox.commit(added)
+                    added.clear()
+                    dispatch()
                 }
-                ensureActive()
-                dispatch()
-                added.clear()
                 mutable.value = ShareState.Result("Sending to ${target.name}…", closes = true)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {

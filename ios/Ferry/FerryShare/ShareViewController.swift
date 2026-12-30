@@ -81,7 +81,7 @@ private struct ShareView: View {
                         Button("Unlock", action: unlock).disabled(password.isEmpty || model.busy)
                     }
                 } else if model.busy {
-                    ProgressView("Sending…")
+                    ProgressView(model.queue == nil ? "Preparing…" : "Sending…")
                 } else if let queue = model.queue {
                     Section {
                         if model.timelines.count == 1, let only = model.timelines.first {

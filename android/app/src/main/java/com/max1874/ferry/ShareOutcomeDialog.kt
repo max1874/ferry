@@ -16,7 +16,7 @@ internal fun ShareOutcomeDialog(state: FerryUiState, model: FerryViewModel) {
     val settled by ShareOutbox.settled.collectAsStateWithLifecycle()
     val items by model.shareOutcomes.collectAsStateWithLifecycle()
     // Also after an unlock, and after the sign-in the shares belong to ended.
-    LaunchedEffect(settled, state.locked, state.phase) { model.refreshShares() }
+    LaunchedEffect(settled, state.locked, state.phase, state.currentDevice?.id) { model.refreshShares() }
     if (items.isNotEmpty() && !state.locked) ShareOutcomeDialog(items, model::retryShares, model::removeShares, model::postponeShares)
 }
 

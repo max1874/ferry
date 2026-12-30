@@ -291,7 +291,8 @@ struct ShareClient: FileUploading {
         let target = try endpoint.scoped(timeline.id)
         var items: [OutboxItem] = []
         func add(_ name: String, path: String, type: String, body: TransferFile, size: Int64, file: SelectedFile? = nil) throws {
-            let item = OutboxItem(id: OutboxItem.newID(), origin: connection.origin, deviceID: connection.deviceID, timelineName: timeline.name,
+            let item = OutboxItem(id: OutboxItem.newID(), owner: OutboxItem.owner(origin: connection.origin, token: token),
+                                  origin: connection.origin, timelineName: timeline.name,
                                   name: name, url: target.content(path: path), contentType: type, size: size,
                                   isImage: file?.mediaType.hasPrefix("image/") == true, batchID: file?.batchID, expiresIn: connection.expiresIn)
             try outbox.add(item, body: body)

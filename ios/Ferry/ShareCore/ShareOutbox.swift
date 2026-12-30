@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UserNotifications
 
@@ -12,8 +13,9 @@ nonisolated struct OutboxItem: Codable, Equatable, Identifiable, Sendable {
 
     /// Also the send ID, which lets the server recognize a repeat.
     let id: String
+    /// Names the sign-in the share belongs to. No other may send it.
+    let owner: String
     let origin: String
-    let deviceID: String
     let timelineName: String
     let name: String
     let url: URL
@@ -27,6 +29,10 @@ nonisolated struct OutboxItem: Codable, Equatable, Identifiable, Sendable {
     var outcome: Outcome?
 
     var failed: Bool { if case .failed = outcome { true } else { false } }
+
+    static func owner(origin: String, token: String) -> String {
+        SHA256.hash(data: Data("\(origin)\n\(token)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 
     static func newID() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
 
@@ -80,7 +86,7 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     static let shared = ShareOutbox(directory: FileManager.default
         .containerURL(forSecurityApplicationGroupIdentifier: group)?.appending(path: "Library/Application Support/ShareOutbox"))
 
-    private static let notification = "ferry.share"
+    static let notification = "ferry.share"
     /// The slowest upload the server accepts, in bytes per second.
     private static let slowest: Int64 = (64 << 20) / 300
 
@@ -126,7 +132,7 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
             .sorted { ($0.deadline, $0.id) < ($1.deadline, $1.id) }
     }
 
-    /// Takes the body over from the caller. The item is not sent before `send`.
+    /// Takes the body over from the caller. The item has no record, and exists for nobody else, before `send`.
     func add(_ item: OutboxItem, body: TransferFile) throws {
         guard var directory else { throw ShareConnection.unavailable }
         // The system reads the body while the phone is locked in a pocket.
@@ -138,7 +144,6 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
         let file = self.body(item.id, in: directory)
         try FileManager.default.moveItem(at: body.url, to: file)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
-        try save(item)
     }
 
     func remove(_ items: [OutboxItem]) {
@@ -174,14 +179,17 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
         let name = Self.group + "." + UUID().uuidString
         // One connection sends in order, so the last item waits for all of them.
         let time = max(3600, TimeInterval(items.reduce(0) { $0 + $1.size } / Self.slowest))
-        let requests = try items.map { item in
-            var item = item
-            item.session = name
-            item.deadline = Date(timeIntervalSinceNow: time)
-            item.outcome = nil
-            let request = try item.request(token: token)
-            try save(item)
-            return (item.id, request)
+        let requests = try items.map { ($0.id, try $0.request(token: token)) }
+        do {
+            for var item in items {
+                item.session = name
+                item.deadline = Date(timeIntervalSinceNow: time)
+                item.outcome = nil
+                try save(item)
+            }
+        } catch {
+            for item in items { try? save(item) } // None was sent: each keeps the outcome it had.
+            throw error
         }
         let session = open(name, time: time)
         for (id, request) in requests {
@@ -193,9 +201,19 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
 
     /// Collects the answers that arrived while neither process ran. An item the system has lost fails after its deadline.
     func reconnect() {
+        sweep()
         for item in items() where item.outcome == nil {
             if item.deadline.addingTimeInterval(60) < Date() { settle(item.id, status: nil, error: nil) }
             else if !item.session.isEmpty { _ = open(item.session) }
+        }
+    }
+
+    /// A preparation cut short leaves bodies without a record. A day is longer than any preparation still running.
+    private func sweep() {
+        guard let directory, let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey]) else { return }
+        for file in files where file.pathExtension == "body" && load(file.deletingPathExtension().lastPathComponent) == nil {
+            guard let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate, created.timeIntervalSinceNow < -86400 else { continue }
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -219,12 +237,20 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     }
 
     func settle(_ id: String, status: Int?, answer: Data = Data(), error: Error?) {
-        guard var item = load(id), item.outcome == nil else { return }
-        item.outcome = item.outcome(status: status, answer: answer, error: error)
-        guard item.outcome != nil else { return remove([item].map { var done = $0; done.session = ""; return done }) }
+        guard var item = load(id) else { return }
+        let outcome = item.outcome(status: status, answer: answer, error: error)
+        // An answer that comes late still corrects a share counted as lost. Another failure adds nothing.
+        if item.outcome != nil, case .failed = outcome { return }
+        item.outcome = outcome
+        guard outcome != nil else { return remove([item].map { var done = $0; done.session = ""; return done }) }
         try? save(item)
+        if case .notice = outcome, let directory { try? FileManager.default.removeItem(at: body(id, in: directory)) }
         // The server ignores expiries. Do not send it the rest of a share that asked for one.
-        if item.outcome == .notice(MessageExpiry.ignored) { open(item.session).getAllTasks { $0.forEach { $0.cancel() } } }
+        if outcome == .notice(MessageExpiry.ignored) {
+            open(item.session).getAllTasks { [self] tasks in
+                for task in tasks where task.taskDescription.flatMap(load)?.expiresIn != nil { task.cancel() }
+            }
+        }
         lock.withLock { settled }()
     }
 
@@ -241,17 +267,32 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
             let answer = lock.withLock { answers.removeValue(forKey: id) } ?? Data()
             settle(id, status: (task.response as? HTTPURLResponse)?.statusCode, answer: answer, error: error)
         }
-        session.getAllTasks { if $0.isEmpty { session.finishTasksAndInvalidate() } }
+        session.getAllTasks { [self] tasks in
+            guard tasks.isEmpty, let name = session.sessionDescription else { return }
+            // A session that woke the app still has to say that its events are over.
+            if lock.withLock({ wakeups[name] == nil }) { close(session, name) }
+        }
     }
 
     func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
         guard let name = session.sessionDescription else { return }
-        lock.withLock { sessions[name] = nil }
+        lock.withLock { if sessions[name] === session { sessions[name] = nil } }
+        finish(name)
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        guard let name = session.sessionDescription,
-              let completion = lock.withLock({ wakeups.removeValue(forKey: name) }) else { return }
+        guard let name = session.sessionDescription else { return }
+        finish(name)
+        session.getAllTasks { [self] in if $0.isEmpty { close(session, name) } }
+    }
+
+    private func finish(_ name: String) {
+        guard let completion = lock.withLock({ wakeups.removeValue(forKey: name) }) else { return }
         DispatchQueue.main.async(execute: completion)
+    }
+
+    private func close(_ session: URLSession, _ name: String) {
+        lock.withLock { if sessions[name] === session { sessions[name] = nil } }
+        session.finishTasksAndInvalidate()
     }
 }

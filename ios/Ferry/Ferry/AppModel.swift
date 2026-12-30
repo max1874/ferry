@@ -264,7 +264,7 @@ final class AppModel {
                                 lockRecord: localLock.shareRecord(), expiresIn: expiry,
                                 timelines: timelines.isEmpty ? nil : timelines.shareable, fileLimit: maxFileBytes).save(to: shareFile)
             // A share for another server or an earlier sign-in can no longer be sent.
-            outbox.remove(outbox.items().filter { $0.origin != endpoint.origin || $0.deviceID != currentDevice.id })
+            outbox.remove(outbox.items().filter { $0.owner != shareOwner })
         } catch {
             credentialWarning = "Could not update sharing: \(error.localizedDescription)"
         }
@@ -277,9 +277,15 @@ final class AppModel {
         if UIApplication.shared.applicationState == .active { showShareOutcomes() } else { ShareOutbox.notify() }
     }
 
-    private func showShareOutcomes() {
+    private var shareOwner: String? {
+        guard let endpoint, let token else { return nil }
+        return OutboxItem.owner(origin: endpoint.origin, token: token)
+    }
+
+    func showShareOutcomes() {
         guard !localLock.locked else { return }
-        shareOutcomes = outbox.items().filter { $0.outcome != nil }
+        let owner = shareOwner
+        shareOutcomes = outbox.items().filter { $0.outcome != nil && $0.owner == owner }
     }
 
     /// Outcomes put off with Not Now come back with the next activation.
@@ -291,11 +297,14 @@ final class AppModel {
     }
 
     func retryShares() {
-        guard let token else { return postponeShares() }
-        do { try outbox.send(shareOutcomes.filter(\.failed), token: token) }
-        catch { statusMessage = error.localizedDescription; return postponeShares() }
-        outbox.remove(shareOutcomes.filter { !$0.failed })
+        // The list may have changed since the alert appeared: read it again.
+        let asked = Set(shareOutcomes.map(\.id)), owner = shareOwner
         shareOutcomes = []
+        guard let token else { return }
+        let items = outbox.items().filter { asked.contains($0.id) && $0.outcome != nil && $0.owner == owner }
+        do { try outbox.send(items.filter(\.failed), token: token) }
+        catch { statusMessage = error.localizedDescription; return }
+        outbox.remove(items.filter { !$0.failed })
     }
 
     /// Synchronous writes belong to the authenticated scope, never to a late network callback.
@@ -1782,8 +1791,10 @@ final class AppModel {
             showShareOutcomes()
             resumeAgent()
             voice.startIfAuthorized(in: self); camera.advance(in: self)
-            if token != nil && phase != .setup { startPolling() }
-            else { Task { await start() } }
+            if token != nil && phase != .setup {
+                startPolling()
+                loadTimelines() // A share sends without a choice while Default is the only one.
+            } else { Task { await start() } }
         } else {
             pollTask?.cancel()
             pollTask = nil
@@ -2283,9 +2294,9 @@ final class AppModel {
         credentialWarning = nil
         if retireDrafts {
             outbox.remove(outbox.items())
-            shareOutcomes = []
             publishShareConnection()
         }
+        showShareOutcomes() // Only those of the sign-in that is open now.
         return generation
     }
 
@@ -2329,8 +2340,9 @@ final class AppModel {
             currentDevice = info.device
             restoreComposerDraft()
             loadTimelines()
+            let limit = maxFileBytes
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
-            if newlyConfirmed { publishShareConnection() }
+            if newlyConfirmed || maxFileBytes != limit { publishShareConnection() }
             supportsImageLimit = info.supportsImageLimit
             supportsImagePreviews = info.supportsImagePreviews
             if imageRevision == imageLimitRevision {

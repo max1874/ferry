@@ -2361,10 +2361,9 @@ class FerryViewModel(
                     st.copy(timelines = st.timelines.map { if (it.id == room.id) it.renamed() else it },
                         timeline = if (st.timelineId == room.id) st.timeline.renamed() else st.timeline, timelineEditor = null,
                         statusMessage = "Renamed timeline to “${room.name}”.")
-                } else {
-                    mutableState.update { st -> st.copy(timelines = st.timelines + room, timelineEditor = null) }
-                    requestTimeline(room)
-                }
+                } else mutableState.update { st -> st.copy(timelines = st.timelines + room, timelineEditor = null) }
+                publishShareDestinations()
+                if (!rename) requestTimeline(room)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation) return@launch
@@ -2392,6 +2391,7 @@ class FerryViewModel(
                 service.removeTimeline(server, credential, detail.id, detail.revision)
                 if (current != generation) return@launch
                 mutableState.update { st -> st.copy(timelines = st.timelines.filterNot { it.id == detail.id }, timelineEditor = null) }
+                publishShareDestinations()
                 openTimeline(state.value.timelines.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"))
                 mutableState.update { it.copy(statusMessage = "Removed “${detail.name}”.") }
             } catch (error: CancellationException) { throw error }
@@ -3288,6 +3288,7 @@ class FerryViewModel(
                 val reopened = mutableState.value.access != null && mutableState.value.fileLimit !== pending
                 mutableState.update { it.copy(maxFileBytes = stored,
                     fileLimit = if (it.access == null || reopened) FileLimitPanel() else FileLimitPanel(loaded = true, notice = notice)) }
+                publishShareDestinations()
                 if (reopened) requestFileLimit()
             } catch (_: CancellationException) {
                 return@launch
@@ -3378,7 +3379,7 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
-                        if (!loaded || state.value.timelines.isEmpty()) loadTimelines()
+                        loadTimelines() // A share sends without a choice while Default is the only one.
                         if (!loaded) shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
@@ -4399,6 +4400,7 @@ class FerryViewModel(
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         if (state.value.timelines.isEmpty()) loadTimelines() // The menu's Auto-cleanup needs it.
+                        else publishShareDestinations()
                         shareProfile()
                         refresh(current)
                         startPolling()

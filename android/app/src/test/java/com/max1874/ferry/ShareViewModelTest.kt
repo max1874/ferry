@@ -122,6 +122,12 @@ class ShareViewModelTest {
         credentials.save(origin, "other")
         model.send(); runCurrent()
         assertFalse((model.state.value as ShareState.Result).closes)
+        credentials.save(origin, "saved")
+        val locked = model(); runCurrent()
+        locked.choose(work.id)
+        settings.lockRecord = OpeningPassword.create("local")
+        locked.send(); runCurrent()
+        assertFalse((locked.state.value as ShareState.Result).closes)
         assertTrue(outbox.items().isEmpty())
         assertEquals(0, dispatched)
     }

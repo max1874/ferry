@@ -59,6 +59,12 @@ final class FerryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        // The extension cannot know that the app is on screen, where it says the same itself.
+        guard notification.request.identifier != ShareOutbox.notification else {
+            completionHandler([])
+            Task { @MainActor in FerryAppDelegate.model?.showShareOutcomes() }
+            return
+        }
         completionHandler([.banner, .list, .sound])
     }
 

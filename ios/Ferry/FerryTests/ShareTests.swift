@@ -88,7 +88,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 
     func testOutcomesOfAnAnswer() throws {
         func outcome(_ status: Int?, _ body: String = "", image: Bool = false, expires: Int? = nil) -> OutboxItem.Outcome? {
-            OutboxItem(id: OutboxItem.newID(), origin: "http://example.test", deviceID: "phone", timelineName: "Default", name: "a.png",
+            OutboxItem(id: OutboxItem.newID(), owner: "sign-in", origin: "http://example.test", timelineName: "Default", name: "a.png",
                        url: URL(string: "http://example.test/")!, contentType: "text/plain", size: 1, isImage: image, batchID: nil, expiresIn: expires)
                 .outcome(status: status, answer: Data(body.utf8), error: nil)
         }
@@ -103,15 +103,13 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         }
     }
 
-    func testARemovedItemIgnoresALateAnswerAndALostOneFailsAfterItsDeadline() async throws {
+    func testLateAndLostAnswers() async throws {
         let share = try await Fixture([])
         func add(_ deadline: Date) throws -> OutboxItem {
-            var item = OutboxItem(id: OutboxItem.newID(), origin: "http://example.test", deviceID: "phone", timelineName: "Default", name: "a.txt",
+            var item = OutboxItem(id: OutboxItem.newID(), owner: "sign-in", origin: "http://example.test", timelineName: "Default", name: "a.txt",
                                   url: URL(string: "http://example.test/")!, contentType: "text/plain", size: 1, isImage: false, batchID: nil, expiresIn: nil)
             item.deadline = deadline
-            let body = try TransferFile()
-            try Data([1]).write(to: body.url)
-            try share.outbox.add(item, body: body)
+            try JSONEncoder().encode(item).write(to: share.directory.url.appending(path: item.id + ".json"))
             return item
         }
         let removed = try add(.distantFuture)
@@ -122,6 +120,8 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         share.outbox.reconnect()
         XCTAssertEqual(share.outbox.items().filter(\.failed).map(\.id), [lost.id])
         XCTAssertNil(share.outbox.items().first { $0.id == waiting.id }?.outcome)
+        share.outbox.settle(lost.id, status: 409, answer: Data(#"{"error":{"code":"already_sent","message":"sent"}}"#.utf8), error: nil)
+        XCTAssertEqual(share.outbox.items().map(\.id), [waiting.id], "A late answer corrects a share counted as lost")
     }
 
     func testAChangedConnectionStopsAReviewedShare() async throws {

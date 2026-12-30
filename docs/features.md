@@ -34,7 +34,7 @@ If Default is your only ordinary timeline, that is all: FerryDrop closes almost 
 
 - You can share files of any type, such as photos, documents or videos. FerryDrop splits a large selection into groups of up to 200 files so each group can be downloaded as a ZIP. For attachments with a caption, only the files are sent.
 - You can also share text and web links. Android converts HTML to plain text. If the text exceeds 64 KiB in UTF-8, FerryDrop sends it as `Shared text.txt`. The server's file size limit applies to this file too.
-- With several timelines, no destination is preselected. The Agent connector is unavailable here. The default message expiry applies, if enabled.
+- With several timelines, no destination is preselected. After adding a timeline on another device, open FerryDrop once so this phone knows it has a choice to offer. The Agent connector is unavailable here. The default message expiry applies, if enabled.
 - Let the sheet close by itself; until then the content is still being copied from the source app. The server's file and image limits apply. Each file keeps the bytes supplied by the source app. Sending does not switch the open conversation or touch its draft.
 
 If the source app does not grant read access to every selected file on Android, FerryDrop shows an error and sends nothing. Try sharing the files again from the source app or from a file manager.

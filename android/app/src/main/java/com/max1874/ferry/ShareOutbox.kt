@@ -88,19 +88,21 @@ class ShareOutbox(private val directory: File) {
             .sortedWith(compareBy({ it.deadline }, { it.order }))
     }
 
+    /** Stores the body only. The item exists for nobody else before [commit]. */
     fun add(item: OutboxItem, content: InputStream) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot store the share.")
-        try {
-            body(item.id).outputStream().use { content.copyTo(it) }
-            save(item)
-        } catch (error: Exception) {
-            remove(listOf(item))
-            throw error
-        }
+        body(item.id).outputStream().use { content.copyTo(it) }
     }
 
-    /** A record removed meanwhile stays removed. */
-    fun update(item: OutboxItem) = synchronized(lock) { if (record(item.id).exists()) save(item) }
+    /** Makes a whole share visible to [ShareSendService]. */
+    fun commit(items: List<OutboxItem>) = synchronized(lock) { items.forEach(::save) }
+
+    /** A record removed meanwhile stays removed. What the server has needs no body here. */
+    fun update(item: OutboxItem) = synchronized(lock) {
+        if (record(item.id).exists()) save(item)
+        if (item.outcome?.failed == false) body(item.id).delete()
+        Unit
+    }
 
     private fun save(item: OutboxItem) = synchronized(lock) {
         val draft = File(directory, "${item.id}.tmp")

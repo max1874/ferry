@@ -37,14 +37,19 @@ class ShareSendService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
         } catch (error: RuntimeException) { // Refused from the background, or Android 15's dataSync budget is used up.
             Log.w(FerryNotices.TAG, "Shares not sent yet: ${error.javaClass.simpleName}")
-            if (work == null) stopSelf(startId)
+            if (work == null) {
+                FerryNotices.shareSettled(this)
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
         if (work == null) work = scope.launch {
             val outbox = ShareOutbox(ShareOutbox.directory(noBackupFilesDir))
             try {
-                // A share added while the last item was settling is still waiting here.
-                while (withContext(Dispatchers.IO) { outbox.items().any { it.outcome == null } }) deliver(outbox)
+                do {
+                    val seen = latest
+                    deliver(outbox)
+                } while (seen != latest) // A share arrived after the outbox was found empty.
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) { // The outbox or the credential could not be read. The app tries again when opened.
@@ -79,7 +84,11 @@ class ShareSendService : Service() {
     }
 
     /** Android 15: the dataSync time budget ran out. Stop within the allowed few seconds. */
-    override fun onTimeout(startId: Int, fgsType: Int) { work?.cancel() }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        FerryNotices.shareSettled(this) // Opening the app starts it again.
+        work?.cancel()
+        finish()
+    }
 
     private fun finish() {
         work = null

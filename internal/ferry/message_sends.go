@@ -6,21 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 )
 
 // A phone's system uploads a share after the share sheet closes, and repeats the request by itself when the
-// connection drops before the answer. X-Ferry-Send-ID names the send, so a repeat stores nothing twice.
+// connection drops before the answer. X-Ferry-Send-ID names the send, so a repeat stores nothing twice. A phone may
+// keep an unconfirmed share for any time, so the names stay as long as the device.
 const messageSendsSchema = `
 CREATE TABLE IF NOT EXISTS message_sends (
     device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
     send_id TEXT NOT NULL CHECK(length(send_id) = 32),
-    created_at INTEGER NOT NULL,
     PRIMARY KEY (device_id, send_id)
 ) WITHOUT ROWID;`
-
-// Longer than any client keeps a share it could repeat.
-const messageSendRetention = 90 * 24 * time.Hour
 
 var errAlreadySent = errors.New("this message was already sent")
 
@@ -43,11 +39,7 @@ func recordSend(ctx context.Context, tx *sql.Tx, deviceID string) error {
 	if !named || deviceID == "" {
 		return nil
 	}
-	now := time.Now()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM message_sends WHERE created_at < ?`, now.Add(-messageSendRetention).Unix()); err != nil {
-		return err
-	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO message_sends(device_id, send_id, created_at) VALUES(?, ?, ?) ON CONFLICT DO NOTHING`, deviceID, id, now.Unix())
+	result, err := tx.ExecContext(ctx, `INSERT INTO message_sends(device_id, send_id) VALUES(?, ?) ON CONFLICT DO NOTHING`, deviceID, id)
 	if err != nil {
 		return err
 	}
