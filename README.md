@@ -57,11 +57,11 @@ Choose one Docker option below. You need **Docker with Compose v2** on a compute
 
 ### Install the published Docker image
 
-Download a **Compose bundle** from the [release page](https://github.com/max1874/ferry/releases/latest). It includes the deployment and backup files. Example for [v1.0.15](docs/releases/1.0.15.md):
+Download a **Compose bundle** from the [release page](https://github.com/max1874/ferry/releases/latest). It includes the deployment and backup files. Example for [v1.0.16](docs/releases/1.0.16.md):
 
 ```sh
-curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.15/ferry-1.0.15-docker-compose.tar.gz
-tar -xzf ferry-1.0.15-docker-compose.tar.gz
+curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.16/ferry-1.0.16-docker-compose.tar.gz
+tar -xzf ferry-1.0.16-docker-compose.tar.gz
 cd ferry
 cp .env.example .env
 docker compose up -d
@@ -113,7 +113,7 @@ Before changing versions, stop writes and make a new server backup using the sam
 The browser is enough, or install the native iOS App and Android App:
 
 - **iOS 26+:** [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820).
-- **Android 8+:** [Signed Android 1.0.10 (12) APK](https://github.com/max1874/ferry/releases/download/v1.0.15/FerryDrop-1.0.10-12.apk).
+- **Android 8+:** [Signed Android 1.0.16 (14) APK](https://github.com/max1874/ferry/releases/download/v1.0.16/FerryDrop-1.0.16-14.apk).
 
 New source features may need a newer client. To build [Android](android/) or [iOS](ios/Ferry/Ferry.xcodeproj), see the [build instructions](docs/user-guide.md#other-ways-to-run).
 
