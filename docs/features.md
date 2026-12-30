@@ -30,7 +30,7 @@ The source timeline is excluded. Default and other ordinary timelines accept all
 
 Open FerryDrop and connect to your server first. On iOS, also open it once after updating so the share extension can use the connection. In the source app, open a receipt or select photos, then choose **Share → FerryDrop**. On iOS, look under **More** if needed.
 
-If Default is your only ordinary timeline, that is all: FerryDrop sends straight away, says **Sent to Default** and closes. If you use a local FerryDrop password, unlock first. With several timelines, choose one and tap **Send**.
+If Default is your only ordinary timeline, that is all on iOS: FerryDrop sends straight away, says **Sent to Default** and closes. On Android, Default is already selected; tap **Send**. If you use a local FerryDrop password, unlock first. With several timelines, choose one and tap **Send**.
 
 - You can share files of any type, such as photos, documents or videos. FerryDrop splits a large selection into groups of up to 200 files so each group can be downloaded as a ZIP. For attachments with a caption, only the files are sent.
 - You can also share text and web links. Android converts HTML to plain text. If the text exceeds 64 KiB in UTF-8, FerryDrop sends it as `Shared text.txt`. The server's file size limit applies to this file too.
