@@ -750,7 +750,7 @@ final class FerryTests: XCTestCase {
 
         let client = FerryClient(session: URLSession(configuration: configuration()))
         let selected = try XCTUnwrap(model.selectedFile)
-        let multipart = try await client.multipartBody(selected, boundary: "Fixture")
+        let multipart = try await selected.multipartBody(boundary: "Fixture")
         let body = try withExtendedLifetime(multipart) { try Data(contentsOf: multipart.url) }
         let header = Data("filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n".utf8) + Self.onePixelPNG
         XCTAssertNotNil(body.range(of: header))

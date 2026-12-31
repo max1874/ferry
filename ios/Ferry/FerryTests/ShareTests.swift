@@ -40,7 +40,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         let share = try await Fixture()
         try Data(#"{"origin":"http://example.test","deviceID":"phone","lockRecord":"","timelines":[{"id":"\#(ShareProtocol.destination)","name":"Receipts"}]}"#.utf8)
             .write(to: share.settings.url)
-        try await share.send([NSItemProvider(object: "  receipt  " as NSString)])
+        await share.send([NSItemProvider(object: "  receipt  " as NSString)])
         await share.settle(0)
         XCTAssertEqual(ShareProtocol.posts.map(\.url?.path), ["/api/v1/messages/text"])
     }
@@ -107,7 +107,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
             completion(source.url, false, nil)
             return nil
         }
-        do { try await share.send([slow]); XCTFail("Nothing may leave for a connection that ended") } catch {}
+        await share.send([slow])
         XCTAssertEqual(share.outbox.items().map(\.outcome), [.refused(ShareConnection.unavailable.message)])
         XCTAssertTrue(ShareProtocol.posts.isEmpty)
     }
@@ -250,7 +250,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
             return nil
         }
         let share = try await Fixture()
-        do { try await share.send([first, missing]); XCTFail("All or nothing") } catch {}
+        await share.send([first, missing])
         let items = share.outbox.items()
         guard items.count == 1, case .refused(let reason) = items[0].outcome else { return XCTFail("The app must be able to say why") }
         XCTAssertTrue(reason.contains("Save it to Files"))
@@ -344,8 +344,8 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         outbox.onSettled {}
     }
 
-    func send(_ providers: [NSItemProvider]) async throws {
-        try await ShareIntake(store: ShareConnectionStore(file: settings.url, credentials: ShareCredentials()), outbox: outbox).send(providers)
+    func send(_ providers: [NSItemProvider]) async {
+        await ShareIntake(store: ShareConnectionStore(file: settings.url, credentials: ShareCredentials()), outbox: outbox).take(providers)
     }
 
     /// Waits until every item has its answer and `left` of them remain.

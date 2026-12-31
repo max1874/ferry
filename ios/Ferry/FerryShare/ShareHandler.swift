@@ -12,12 +12,9 @@ import Foundation
             if providers.isEmpty, items.count == 1, let text = items.first?.attributedContentText?.string {
                 providers = [NSItemProvider(object: text as NSString)]
             }
-            do {
-                try await ShareIntake().send(providers)
-                context.completeRequest(returningItems: nil)
-            } catch {
-                context.cancelRequest(withError: error)
-            }
+            await ShareIntake().take(providers)
+            // Also after a failure: iOS follows a cancelled request with its empty sheet, which then stays.
+            context.completeRequest(returningItems: nil)
         }
     }
 }
