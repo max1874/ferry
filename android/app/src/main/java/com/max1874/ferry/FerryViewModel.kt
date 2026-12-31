@@ -2190,7 +2190,7 @@ class FerryViewModel(
                 if (current != generation) return@launch
                 mutableState.update { it.copy(timelines = rows, timelinesMissing = false, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
                     timelineError = if (rows.none { row -> row.id == it.timelineId }) "This timeline no longer exists. Choose another timeline." else null) }
-                publishShareDestinations()
+                publishShareDestination()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation) return@launch
@@ -2362,7 +2362,7 @@ class FerryViewModel(
                         timeline = if (st.timelineId == room.id) st.timeline.renamed() else st.timeline, timelineEditor = null,
                         statusMessage = "Renamed timeline to “${room.name}”.")
                 } else mutableState.update { st -> st.copy(timelines = st.timelines + room, timelineEditor = null) }
-                publishShareDestinations()
+                publishShareDestination()
                 if (!rename) requestTimeline(room)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
@@ -2391,7 +2391,7 @@ class FerryViewModel(
                 service.removeTimeline(server, credential, detail.id, detail.revision)
                 if (current != generation) return@launch
                 mutableState.update { st -> st.copy(timelines = st.timelines.filterNot { it.id == detail.id }, timelineEditor = null) }
-                publishShareDestinations()
+                publishShareDestination()
                 openTimeline(state.value.timelines.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"))
                 mutableState.update { it.copy(statusMessage = "Removed “${detail.name}”.") }
             } catch (error: CancellationException) { throw error }
@@ -3288,7 +3288,7 @@ class FerryViewModel(
                 val reopened = mutableState.value.access != null && mutableState.value.fileLimit !== pending
                 mutableState.update { it.copy(maxFileBytes = stored,
                     fileLimit = if (it.access == null || reopened) FileLimitPanel() else FileLimitPanel(loaded = true, notice = notice)) }
-                publishShareDestinations()
+                publishShareDestination()
                 if (reopened) requestFileLimit()
             } catch (_: CancellationException) {
                 return@launch
@@ -3379,7 +3379,7 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
-                        loadTimelines() // A share sends without a choice while Default is the only one.
+                        loadTimelines() // Also tells shares where to go.
                         if (!loaded) shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
@@ -4064,13 +4064,18 @@ class FerryViewModel(
         }
     }
 
-    /** A share sent later reads these instead of asking the server. */
-    private fun publishShareDestinations() {
+    /** Agent takes no shares: they stay with the ordinary timeline open before it. What a removed one would get goes to Default. */
+    private fun publishShareDestination() {
         val s = state.value
         val server = endpoint ?: return
         val credential = token ?: return
-        if (s.sessionInfoLoaded && s.timelines.isNotEmpty())
-            settings.shareDestinations = ShareDestinations.of(shareOwner(server.origin, credential), s.timelines, s.maxFileBytes).encode()
+        if (!s.sessionInfoLoaded || s.timelines.isEmpty()) return
+        val owner = shareOwner(server.origin, credential)
+        val last = if (!s.timeline.protected) s.timelineId
+            else ShareDestination.decode(settings.shareDestination)?.takeIf { it.owner == owner }?.timeline?.id
+        val next = ShareDestination(owner, limit = s.maxFileBytes)
+        val room = s.timelines.firstOrNull { it.id == last && !it.protected }
+        settings.shareDestination = (if (room == null) next else next.copy(timeline = room)).encode()
     }
 
     private val mutableShares = MutableStateFlow<List<OutboxItem>>(emptyList())
@@ -4402,7 +4407,7 @@ class FerryViewModel(
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         if (state.value.timelines.isEmpty()) loadTimelines() // The menu's Auto-cleanup needs it.
-                        else publishShareDestinations()
+                        else publishShareDestination()
                         shareProfile()
                         refresh(current)
                         startPolling()

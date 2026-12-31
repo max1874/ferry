@@ -20,23 +20,9 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 }
 
 @MainActor final class ShareTests: XCTestCase {
-    func testSeveralTimelinesRequireAChoiceBeforeAnythingIsSent() async throws {
-        let share = try await Fixture([provider("receipt.pdf", .pdf, bytes: [1, 2]), provider("camera.png", .png, bytes: [3, 4, 5])],
-                                      timelines: [("default", "Default"), (ShareProtocol.destination, "Receipts")])
-        let model: ShareModel = share.model
-        model.start()
-        await model.work?.value
-        XCTAssertNil(model.error)
-        XCTAssertNil(model.selection)
-        XCTAssertEqual(model.queue?.files.map(\.name), ["receipt.pdf", "camera.png"])
-        model.send()
-        XCTAssertNil(model.work, "No implicit Default")
-        XCTAssertTrue(share.outbox.items().isEmpty)
-        model.selection = ShareProtocol.destination
-        model.send()
-        model.send()
-        await model.work?.value
-        XCTAssertEqual(share.finished, [true])
+    func testAShareGoesToTheTimelineLastOpenAndIsSentOnce() async throws {
+        let share = try await Fixture(destination: ShareTimeline(id: ShareProtocol.destination, name: "Receipts"))
+        try await share.send([provider("receipt.pdf", .pdf, bytes: [1, 2]), provider("camera.png", .png, bytes: [3, 4, 5])])
         await share.settle(0)
         let posts = ShareProtocol.posts
         XCTAssertEqual(posts.map(\.url?.path), Array(repeating: "/api/v1/timelines/\(ShareProtocol.destination)/messages/file", count: 2))
@@ -47,35 +33,22 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Ferry-Expires-In"), "300")
         }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: share.directory.url.path), [])
+        XCTAssertEqual(ShareProtocol.reads, 0, "A share asks the server nothing")
     }
 
-    func testTheOnlyTimelineTakesTheShareWithoutAChoiceOrAQuestionToTheServer() async throws {
-        let share = try await Fixture([NSItemProvider(object: "  receipt  " as NSString)])
-        share.model.start()
-        await share.model.work?.value
-        XCTAssertNil(share.model.error)
-        XCTAssertEqual(share.finished, [true])
+    func testARecordFromAnEarlierVersionSendsToDefault() async throws {
+        let share = try await Fixture()
+        try Data(#"{"origin":"http://example.test","deviceID":"phone","lockRecord":"","timelines":[{"id":"\#(ShareProtocol.destination)","name":"Receipts"}]}"#.utf8)
+            .write(to: share.settings.url)
+        try await share.send([NSItemProvider(object: "  receipt  " as NSString)])
         await share.settle(0)
         XCTAssertEqual(ShareProtocol.posts.map(\.url?.path), ["/api/v1/messages/text"])
-        XCTAssertEqual(ShareProtocol.reads, 0)
-    }
-
-    func testARecordFromAnEarlierVersionReadsTheTimelines() async throws {
-        let share = try await Fixture([provider("receipt.pdf", .pdf, bytes: [1, 2])], timelines: nil)
-        share.model.start()
-        await share.model.work?.value
-        XCTAssertEqual(ShareProtocol.reads, 1)
-        XCTAssertEqual(share.finished, [true])
-        await share.settle(0)
-        XCTAssertEqual(ShareProtocol.posts.count, 1)
     }
 
     func testARefusedItemStaysAndIsSentAgainUnderTheSameID() async throws {
-        let share = try await Fixture([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        let share = try await Fixture()
         ShareProtocol.refusal = (413, "payload_too_large")
-        share.model.start()
-        await share.model.work?.value
-        XCTAssertEqual(share.finished, [true], "The sheet does not wait for the answer")
+        try await share.send([provider("receipt.pdf", .pdf, bytes: [1, 2])])
         await share.settle(1)
         let item = try XCTUnwrap(share.outbox.items().first)
         XCTAssertEqual(item.outcome, .failed("“receipt.pdf” is larger than this server accepts."))
@@ -104,7 +77,7 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
     }
 
     func testLateAndLostAnswers() async throws {
-        let share = try await Fixture([])
+        let share = try await Fixture()
         try FileManager.default.createDirectory(at: share.directory.url, withIntermediateDirectories: true)
         func add(_ deadline: Date) throws -> OutboxItem {
             var item = OutboxItem(id: OutboxItem.newID(), owner: "sign-in", origin: "http://example.test", timelineName: "Default", name: "a.txt",
@@ -125,38 +98,18 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         XCTAssertEqual(share.outbox.items().map(\.id), [waiting.id], "A late answer corrects a share counted as lost")
     }
 
-    func testAChangedConnectionStopsAReviewedShare() async throws {
-        let share = try await Fixture([provider("receipt.pdf", .pdf, bytes: [1, 2])], timelines: [("default", "Default"), (ShareProtocol.destination, "Receipts")])
-        share.model.start()
-        await share.model.work?.value
-        share.model.selection = ShareProtocol.destination
-        try ShareConnection.remove(at: share.settings.url)
-        share.model.send()
-        await share.model.work?.value
-        XCTAssertNotNil(share.model.error)
-        XCTAssertTrue(share.finished.isEmpty)
-        XCTAssertTrue(share.outbox.items().isEmpty)
+    func testAConnectionThatChangesDuringTheCopyStopsTheShare() async throws {
+        let share = try await Fixture(), settings = share.settings.url
+        let source = try TransferFile(name: "receipt.pdf"), slow = NSItemProvider()
+        try Data([1, 2]).write(to: source.url)
+        slow.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { completion in
+            try? FileManager.default.removeItem(at: settings)
+            completion(source.url, false, nil)
+            return nil
+        }
+        do { try await share.send([slow]); XCTFail("Nothing may leave for a connection that ended") } catch {}
+        XCTAssertEqual(share.outbox.items().map(\.outcome), [.refused(ShareConnection.unavailable.message)])
         XCTAssertTrue(ShareProtocol.posts.isEmpty)
-    }
-
-    func testTheLocalLockHoldsTheShareUntilVerified() async throws {
-        let suite = "FerryShareTests." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let lock = LocalLock(defaults: defaults)
-        try await lock.configure(current: "", replacement: "local")
-        let share = try await Fixture([provider("receipt.pdf", .pdf, bytes: [1, 2])], record: lock.shareRecord())
-        share.model.start()
-        XCTAssertTrue(share.model.needsPassword)
-        share.model.prepare(password: "wrong")
-        await share.model.work?.value
-        XCTAssertTrue(share.model.needsPassword)
-        XCTAssertTrue(share.outbox.items().isEmpty)
-        share.model.prepare(password: "local")
-        await share.model.work?.value
-        XCTAssertEqual(share.finished, [true])
-        await share.settle(0)
-        XCTAssertEqual(ShareProtocol.posts.count, 1)
     }
 
     func testSharedWebLinkIsTextWithoutFollowingTheLink() async throws {
@@ -289,19 +242,20 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         }
     }
 
-    func testUnavailableDocumentStopsTheWholeShareBeforeReview() async throws {
+    func testUnavailableDocumentStopsTheWholeShare() async throws {
         let first = try provider("photo.png", .png, bytes: [1, 2])
         let missing = NSItemProvider()
         missing.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { reply in
             reply(nil, false, NSError(domain: NSItemProvider.errorDomain, code: NSItemProvider.ErrorCode.itemUnavailableError.rawValue))
             return nil
         }
-        let share = try await Fixture([first, missing])
-        share.model.start()
-        await share.model.work?.value
-        XCTAssertNil(share.model.queue)
-        XCTAssertTrue(share.model.error?.contains("Save it to Files") == true)
-        XCTAssertTrue(share.outbox.items().isEmpty)
+        let share = try await Fixture()
+        do { try await share.send([first, missing]); XCTFail("All or nothing") } catch {}
+        let items = share.outbox.items()
+        guard items.count == 1, case .refused(let reason) = items[0].outcome else { return XCTFail("The app must be able to say why") }
+        XCTAssertTrue(reason.contains("Save it to Files"))
+        XCTAssertFalse(items[0].failed, "There is nothing to try again")
+        XCTAssertTrue(ShareProtocol.posts.isEmpty)
     }
 
     func testSharesMoreThanSixteenFilesAndIgnoresTheCaption() async throws {
@@ -378,21 +332,20 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 @MainActor private final class Fixture {
     let settings: TransferFile, directory: TransferFile
     let outbox: ShareOutbox
-    private(set) var model: ShareModel!
-    private(set) var finished: [Bool] = []
 
-    init(_ providers: [NSItemProvider], timelines: [(String, String)]? = [("default", "Default")], record: Data = Data()) async throws {
+    init(destination: ShareTimeline? = nil) async throws {
         settings = try TransferFile()
         directory = try TransferFile()
-        try ShareConnection(origin: "http://example.test", deviceID: "phone", lockRecord: record, expiresIn: 300,
-                            timelines: timelines?.map { ShareTimeline(id: $0.0, name: $0.1) }, fileLimit: 32).save(to: settings.url)
+        try ShareConnection(origin: "http://example.test", deviceID: "phone", expiresIn: 300, destination: destination, fileLimit: 32).save(to: settings.url)
         ShareProtocol.posts = []
         ShareProtocol.reads = 0
         ShareProtocol.refusal = nil
         outbox = ShareOutbox(directory: directory.url) { _ in ShareProtocol.configuration }
         outbox.onSettled {}
-        model = ShareModel(providers: providers, store: ShareConnectionStore(file: settings.url, credentials: ShareCredentials()),
-                           outbox: outbox, config: ShareProtocol.configuration) { [weak self] in self?.finished.append($0) }
+    }
+
+    func send(_ providers: [NSItemProvider]) async throws {
+        try await ShareIntake(store: ShareConnectionStore(file: settings.url, credentials: ShareCredentials()), outbox: outbox).send(providers)
     }
 
     /// Waits until every item has its answer and `left` of them remain.
@@ -431,7 +384,7 @@ private nonisolated final class ShareProtocol: URLProtocol, @unchecked Sendable 
         var status = 200
         if request.httpMethod == "GET" {
             Self.reads += 1
-            body = #"{"timelines":[{"id":"default","name":"Default"},{"id":"\#(String(repeating: "2", count: 32))","name":"Agent","protected":true}]}"#
+            body = "{}"
         } else {
             Self.posts.append(request)
             if let refusal = Self.refusal {

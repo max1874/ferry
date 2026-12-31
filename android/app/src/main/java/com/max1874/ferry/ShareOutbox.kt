@@ -11,28 +11,24 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /** Names the sign-in a share belongs to without storing its credential. */
 internal fun shareOwner(origin: String, token: String): String = digestString(sha256().digest("$origin\n$token".toByteArray()))
 
-/** What the app last read, so a share asks the server nothing before it is sent. */
-internal data class ShareDestinations(val owner: String, val timelines: List<TimelineInfo>, val limit: Long) {
+/** Where shares go: the ordinary timeline last open in the app, so a share asks nobody anything before it is sent. */
+internal data class ShareDestination(val owner: String, val timeline: TimelineInfo = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"),
+                                     val limit: Long = FerryJson.MAX_FILE_BYTES) {
     fun encode(): String = JSONObject().put("owner", owner).put("limit", limit)
-        .put("timelines", JSONArray(timelines.map { JSONObject().put("id", it.id).put("name", it.name) })).toString()
+        .put("timeline", timeline.id).put("timeline_name", timeline.name).toString()
 
     companion object {
-        fun of(owner: String, catalog: List<TimelineInfo>, limit: Long) = ShareDestinations(owner, catalog.filterNot { it.protected }, limit)
-
-        fun decode(value: String?): ShareDestinations? = try {
-            value?.let(::JSONObject)?.let { json ->
-                val rows = json.getJSONArray("timelines")
-                ShareDestinations(json.getString("owner"), List(rows.length()) {
-                    rows.getJSONObject(it).run { TimelineInfo(getString("id"), getString("name")) }
-                }, json.getLong("limit")).takeIf { it.timelines.isNotEmpty() && it.limit in 1..FerryJson.MAX_FILE_BYTES }
-            }
+        /** Null also for a record from before 1.0.17. */
+        fun decode(value: String?): ShareDestination? = try {
+            value?.let(::JSONObject)?.run {
+                ShareDestination(getString("owner"), TimelineInfo(getString("timeline"), getString("timeline_name")), getLong("limit"))
+            }?.takeIf { it.limit in 1..FerryJson.MAX_FILE_BYTES }
         } catch (_: JSONException) { null }
     }
 }

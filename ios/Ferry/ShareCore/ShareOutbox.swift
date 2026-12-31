@@ -9,6 +9,8 @@ nonisolated struct OutboxItem: Codable, Equatable, Identifiable, Sendable {
         case failed(String)
         /// Stored, with something the sender must know.
         case notice(String)
+        /// Never left the phone, and nothing is kept to send again.
+        case refused(String)
     }
 
     /// Also the send ID, which lets the server recognize a repeat.
@@ -95,7 +97,7 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     private var sessions: [String: URLSession] = [:]
     private var answers: [String: Data] = [:]
     private var wakeups: [String: @Sendable () -> Void] = [:]
-    private var settled: @Sendable () -> Void = ShareOutbox.notify
+    private var settled: @Sendable () -> Void = { ShareOutbox.notify() }
 
     private let configuration: @Sendable (String) -> URLSessionConfiguration
 
@@ -115,10 +117,10 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     /// Called after an outcome is stored. Until the app sets this, a notification says it.
     func onSettled(_ action: @escaping @Sendable () -> Void) { lock.withLock { settled = action } }
 
-    static func notify() {
+    static func notify(_ body: String = "Open FerryDrop to see what happened to it.") {
         let content = UNMutableNotificationContent()
         content.title = "Check your share"
-        content.body = "Open FerryDrop to see what happened to it."
+        content.body = body
         content.sound = .default
         // iOS drops this when notifications are not allowed. The app shows the outcome when it opens.
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification, content: content, trigger: nil))
@@ -144,6 +146,15 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
         let file = self.body(item.id, in: directory)
         try FileManager.default.moveItem(at: body.url, to: file)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
+    }
+
+    /// Keeps why a share could not be taken, for the app to show. Its reason can name a file, so the notification does not.
+    func refuse(_ owner: String, origin: String, reason: String) {
+        guard let directory, let url = URL(string: origin) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? save(OutboxItem(id: OutboxItem.newID(), owner: owner, origin: origin, timelineName: "", name: "", url: url, contentType: "",
+                             size: 0, isImage: false, batchID: nil, expiresIn: nil, outcome: .refused(reason)))
+        lock.withLock { settled }()
     }
 
     func remove(_ items: [OutboxItem]) {

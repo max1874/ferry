@@ -79,7 +79,7 @@ final class AppModel {
     private(set) var phase: Phase = .setup
     private(set) var timeline: TimelineInfo = .defaultTimeline
     private(set) var timelines: [TimelineInfo] = [] {
-        didSet { if sessionConfirmed, !timelines.isEmpty, timelines.shareable != oldValue.shareable { publishShareConnection() } }
+        didSet { if sessionConfirmed, !timelines.isEmpty, timelines != oldValue { publishShareConnection() } }
     }
     private(set) var timelineError: String?
     private(set) var timelineNotice: String?
@@ -243,26 +243,25 @@ final class AppModel {
         expiryDefault = MessageExpiry.stored(defaults.integer(forKey: LocalPreferences.expiryDefaultKey))
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
-        localLock.privacyWillChange = { [weak self] in try ShareConnection.remove(at: self?.shareFile) }
-        localLock.privacyChanged = { [weak self] in
-            self?.notifier.clear()
-            self?.publishShareConnection()
-        }
+        localLock.privacyChanged = { [weak self] in self?.notifier.clear() }
         if localLock.hidesNotificationPreviews { notifier.clear() }
     }
 
-    /// Only a confirmed device can become a share destination. Retire the old
-    /// policy first, so a failed write cannot leave an unlocked record behind.
+    /// Only a confirmed device can take shares. Retire the old record first, so a
+    /// failed write cannot leave another server behind.
     private func publishShareConnection() {
         guard let shareFile else { return }
         do {
+            let previous = try? ShareConnection.load(from: shareFile)
             try ShareConnection.remove(at: shareFile)
             guard sessionConfirmed, let endpoint, let currentDevice, let token,
                   try credentials.token(for: endpoint.origin) == token else { return }
             let expiry = !plainFeed && featureEnabled(LocalPreferences.expiringMessagesKey) ? expiryDefault : nil
-            try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id,
-                                lockRecord: localLock.shareRecord(), expiresIn: expiry,
-                                timelines: timelines.isEmpty ? nil : timelines.shareable, fileLimit: maxFileBytes).save(to: shareFile)
+            // The ordinary timeline last open. Agent takes no shares, and what a removed timeline would get goes to Default.
+            let last = !timeline.protected ? timeline.id : previous?.deviceID == currentDevice.id ? previous?.destination?.id : nil
+            let room = timelines.first { $0.id == last && !$0.protected } ?? .defaultTimeline
+            try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id, expiresIn: expiry,
+                                destination: ShareTimeline(id: room.id, name: room.name), fileLimit: maxFileBytes).save(to: shareFile)
             // A share for another server or an earlier sign-in can no longer be sent.
             outbox.remove(outbox.items().filter { $0.owner != shareOwner })
         } catch {

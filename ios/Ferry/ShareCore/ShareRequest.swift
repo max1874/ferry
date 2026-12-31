@@ -259,36 +259,34 @@ struct ShareQueue {
     }
 }
 
-struct ShareClient: FileUploading {
-    let session: URLSession
-    let connection: ShareConnection
-    let store: ShareConnectionStore
-    let token: String
-    let endpoint: ServerEndpoint
+/// Takes one share from the source app into the outbox. Asks the server nothing, so the share sheet never waits for it.
+@MainActor struct ShareIntake {
+    var store = ShareConnectionStore()
+    var outbox = ShareOutbox.shared
 
-    init(connection: ShareConnection, session: URLSession, store: ShareConnectionStore) throws {
-        self.store = store
-        self.connection = connection
-        self.session = session
-        token = try store.token(for: connection)
-        endpoint = try ServerEndpoint(connection.origin)
-    }
-
-    func validate() throws {
-        try Task.checkCancellation()
-        guard try store.token(for: connection) == token else { throw ShareConnection.changed }
-    }
-
-    /// What the app last read; the server only when an earlier version of the app wrote the record.
-    func timelines() async throws -> [ShareTimeline] {
-        if let known = connection.timelines, !known.isEmpty { return known }
-        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines"), method: "GET", token: token)
-        return try TimelineJSON.catalog(try await SmallJSON.exchange(request, session: session, expecting: 200)).shareable
+    /// All or nothing. What went wrong is already on its way to the user when this throws.
+    func send(_ providers: [NSItemProvider]) async throws {
+        let connection: ShareConnection, token: String
+        do {
+            connection = try ShareConnection.load(from: store.file)
+            token = try store.token(for: connection)
+        } catch {
+            ShareOutbox.notify(ShareConnection.unavailable.message)
+            throw error
+        }
+        do {
+            let request = try await ShareRequest.load(providers, limit: connection.fileLimit ?? TransferIO.fileLimit)
+            try await send(ShareQueue(request, expiresIn: connection.expiresIn), connection: connection, token: token)
+        } catch {
+            outbox.refuse(OutboxItem.owner(origin: connection.origin, token: token), origin: connection.origin, reason: error.localizedDescription)
+            throw error
+        }
     }
 
     /// Copies every body into the outbox, then hands them to the system together.
-    func send(_ queue: ShareQueue, to timeline: ShareTimeline, through outbox: ShareOutbox) async throws {
-        let target = try endpoint.scoped(timeline.id)
+    private func send(_ queue: ShareQueue, connection: ShareConnection, token: String) async throws {
+        let timeline = connection.destination ?? ShareConnection.fallback
+        let target = try ServerEndpoint(connection.origin).scoped(timeline.id)
         var items: [OutboxItem] = []
         func add(_ name: String, path: String, type: String, body: TransferFile, size: Int64, file: SelectedFile? = nil) throws {
             let item = OutboxItem(id: OutboxItem.newID(), owner: OutboxItem.owner(origin: connection.origin, token: token),
@@ -307,9 +305,10 @@ struct ShareClient: FileUploading {
             for file in queue.files {
                 let boundary = "Ferry-\(UUID().uuidString)"
                 try add(file.name, path: "/api/v1/messages/file", type: "multipart/form-data; boundary=\(boundary)",
-                        body: await multipartBody(file, boundary: boundary), size: file.size, file: file)
+                        body: await file.multipartBody(boundary: boundary), size: file.size, file: file)
             }
-            try validate()
+            // The copy can take long enough for the connection to change.
+            guard try store.token(for: connection) == token else { throw ShareConnection.changed }
             try outbox.send(items, token: token)
         } catch {
             outbox.remove(items)

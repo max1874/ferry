@@ -6,23 +6,19 @@ nonisolated struct ShareTimeline: Codable, Equatable, Identifiable, Sendable {
     let name: String
 }
 
-extension [TimelineInfo] {
-    var shareable: [ShareTimeline] { filter { !$0.protected }.map { ShareTimeline(id: $0.id, name: $0.name) } }
-}
-
-/// Installed by the app only after authentication. No token, draft or unlocked
-/// flag crosses the App Group. The extension reads the existing Keychain item.
+/// Installed by the app only after authentication. No token or draft crosses the
+/// App Group. The extension reads the existing Keychain item.
 struct ShareConnection: Codable, Equatable {
     let origin: String
     let deviceID: String
-    let lockRecord: Data
     let expiresIn: Int?
-    /// The ordinary timelines and file limit the app last read, so a share asks the server nothing before it is sent.
-    var timelines: [ShareTimeline]?
+    /// The ordinary timeline last open in the app. nil in a record from before 1.0.17.
+    var destination: ShareTimeline?
     var fileLimit: Int64?
 
     nonisolated static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
-    static let changed = TransferIssue("Your connection or settings changed. Close this sheet and share again.")
+    static let changed = TransferIssue("Your connection or settings changed. Share again.")
+    static let fallback = ShareTimeline(id: ServerEndpoint.defaultTimeline, name: "Default")
 
     static var location: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ShareOutbox.group)?
@@ -44,8 +40,7 @@ struct ShareConnection: Codable, Equatable {
         guard let file, let data = try? Data(contentsOf: file),
               let record = try? JSONDecoder().decode(Self.self, from: data),
               (try? ServerEndpoint(record.origin).origin) == record.origin,
-              !record.deviceID.isEmpty, MessageExpiry.valid(record.expiresIn),
-              record.lockRecord.isEmpty || record.lockRecord.count == 48 else { throw unavailable }
+              !record.deviceID.isEmpty, MessageExpiry.valid(record.expiresIn) else { throw unavailable }
         return record
     }
 }
@@ -56,7 +51,8 @@ struct ShareConnectionStore {
     var credentials: CredentialStoring = KeychainCredentialStore()
 
     func token(for connection: ShareConnection) throws -> String {
-        guard try ShareConnection.load(from: file) == connection else { throw ShareConnection.changed }
+        let current = try ShareConnection.load(from: file)
+        guard current.origin == connection.origin, current.deviceID == connection.deviceID else { throw ShareConnection.changed }
         guard let token = try credentials.token(for: connection.origin), !token.isEmpty else { throw ShareConnection.unavailable }
         return token
     }

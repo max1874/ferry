@@ -421,6 +421,26 @@ import XCTest
         XCTAssertTrue(fixture.service.sentTexts.isEmpty)
     }
 
+    func testSharesFollowTheOrdinaryTimelineLastOpen() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.saveConnection()
+        let settings = try TransferFile()
+        func target() -> String? { (try? ShareConnection.load(from: settings.url))?.destination?.id }
+        let model = fixture.model(shareFile: settings.url)
+        await model.start()
+        await waitUntil { model.timelines.count == 3 }
+        XCTAssertEqual(target(), "default")
+        model.requestTimeline(DraftFixture.work)
+        await waitUntil { target() == DraftFixture.work.id }
+        model.requestTimeline(DraftFixture.agent)
+        await waitUntil { model.timeline.protected && model.phase == .connected }
+        XCTAssertEqual(target(), DraftFixture.work.id, "Agent takes no shares")
+        fixture.service.timelineRows = [.defaultTimeline, DraftFixture.agent]
+        await waitUntil { model.loadTimelines(); return target() == "default" }
+        withExtendedLifetime(settings) {}
+    }
+
     func testLastTimelinePreferenceSeparatesServersAndDevices() throws {
         let fixture = try DraftFixture()
         defer { fixture.close() }
@@ -473,8 +493,8 @@ import XCTest
         try credentials.save(token: "test-token", for: Self.origin)
     }
 
-    func model() -> AppModel {
-        let model = AppModel(client: service, credentials: credentials, defaults: defaults, draftStore: store)
+    func model(shareFile: URL? = nil) -> AppModel {
+        let model = AppModel(client: service, credentials: credentials, defaults: defaults, draftStore: store, shareFile: shareFile)
         model.serverAddress = defaults.string(forKey: "ferry.server.origin") ?? Self.origin
         models.append(model)
         return model
