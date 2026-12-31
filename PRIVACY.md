@@ -20,15 +20,15 @@ Ordinary message and file transfers use the Server address you enter. Ferry does
 
 ## Sharing from other apps
 
-When you choose FerryDrop in the system share menu, it uses your saved connection and a list of timeline names kept on the phone; without that list it asks your server for it. It copies the selected content into private storage. If Default is the only ordinary timeline, it then uploads the content there. If there are several, nothing is uploaded until you choose one and tap **Send**. The source app cannot choose a server or timeline. No share is submitted to the Agent connector.
+When you choose FerryDrop in the system share menu, it uses your saved connection, copies the selected content into private storage and uploads it to the timeline you last had open in the app, without asking again. The source app cannot choose a server or timeline. No share is submitted to the Agent connector.
 
-The upload continues in the background after the share screen closes. The copy is deleted from the phone when your server has it. If it could not be sent, the copy stays on the phone, outside backups, until you try again, choose not to send it, or change to another server. A notification about it never names what you shared.
+The upload continues in the background after the share menu closes. The copy is deleted from the phone when your server has it. If it could not be sent, the copy stays on the phone, outside backups, until you try again, choose not to send it, or change to another server. A notification about it never names what you shared.
 
-On Android, another installed app can also open this share screen directly with its own content. It cannot read your timelines, and a local password blocks it until you unlock.
+On Android, another installed app can also start a share itself with its own content. It cannot read your timelines. A local password does not hold shares back on either phone: a share adds content and shows none.
 
 On Android, FerryDrop uses the temporary read access the source app grants for the files you select. Sharing does not require access to your entire photo library or device storage.
 
-On iOS the app and its share extension share a protected cache containing the server address, device ID, timeline names, file size limit, default expiry and, if enabled, a salted local password verifier. The extension reads the existing device token from the Keychain. The cache contains neither the password nor the token. iOS itself carries out the upload, so it holds the request, including the token, until the upload ends.
+On iOS the app and its share extension share a protected cache containing the server address, device ID, the ID and name of that timeline, file size limit and default expiry. The extension reads the existing device token from the Keychain. The cache does not contain the token. iOS itself carries out the upload, so it holds the request, including the token, until the upload ends.
 
 ## Voice and camera capture
 

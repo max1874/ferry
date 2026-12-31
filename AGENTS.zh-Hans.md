@@ -8,7 +8,7 @@
 
 - Ferry 是准备公开的自托管局域网剪贴板与文件共享项目，包含 Go Server、内嵌 Web、iOS 26 App 与 Android 8+ App；产品边界以 `docs/product-core.md` 为准。
 - 当前四个组件均已有 MVP。Android 已有真实设备安装/启动证据。跨 Web/iOS/Android 的完整局域网旅程没有做过真机端到端验收；**Decided（2026-09-11）**：不把它作为公开仓库的前置条件。不要把单测或模拟器结果说成这条旅程的验收证据。
-- 当前不做 TLS、公网部署、自动剪贴板或后台传输；新增这些方向前必须由用户明确决定。**Decided（2026-12-30）**：从其他应用分享是唯一的后台传输；分享界面关闭后再上传，iPhone 和 Android 一样（`docs/product-core.zh-Hans.md`）。
+- 当前不做 TLS、公网部署、自动剪贴板或后台传输；新增这些方向前必须由用户明确决定。**Decided（2026-12-30）**：从其他应用分享是唯一的后台传输；分享菜单收起后再上传，iPhone 和 Android 一样（`docs/product-core.zh-Hans.md`）。
 - **Decided（2026-09-13，issue #1）**：支持部署者在私有网络里用自己的 TLS 反向代理（如 Caddy）挂 Ferry，Server 通过显式的 `-trusted-origin` 只放行这一个 origin。Ferry 自身仍不做 TLS、不读 `X-Forwarded-*`，公网暴露仍不支持。
 - **Decided（2026-09-14）**：监听地址交给部署者选择，以选项提供而不是强制限制。带 `-lan` 时，Ferry 接受 `0.0.0.0` / `[::]`；Docker 里对应 `FERRY_LISTEN_HOST`，默认值仍是容器唯一的 IP。不带 `-lan` 时，Ferry 仍然只监听 loopback，主机名和公网地址仍被拒绝。
 - **Decided（2026-09-11）**：iOS 走 TestFlight 分发。App Store Connect 记录已建，商店名 `FerryDrop`（`Ferry` 在 en-US 等 locale 已被其他开发者账号占用），Bundle ID `com.max1874.ferrydrop`，`1.0.0 (1)` 已在内部测试。
