@@ -15,7 +15,7 @@ final class FerryTests: XCTestCase {
         XCTAssertThrowsError(try ServerEndpoint("http://example.com/admin"))
     }
 
-    func testShareConnectionTracksAuthenticatedStartupLockAndDisconnect() async throws {
+    func testShareConnectionTracksAuthenticatedStartupAndDisconnect() async throws {
         let suite = "FerryShareStartup." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let settings = try TransferFile()
@@ -24,23 +24,19 @@ final class FerryTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite); withExtendedLifetime(settings) {} }
         XCTAssertThrowsError(try ShareConnection.load(from: settings.url))
         await first.connect()
-        let unlocked = try ShareConnection.load(from: settings.url)
-        XCTAssertEqual(unlocked.origin, first.serverAddress)
-        XCTAssertEqual(unlocked.deviceID, first.currentDevice?.id)
-        XCTAssertTrue(unlocked.lockRecord.isEmpty)
+        let saved = try ShareConnection.load(from: settings.url)
+        XCTAssertEqual(saved.origin, first.serverAddress)
+        XCTAssertEqual(saved.deviceID, first.currentDevice?.id)
         first.setActive(false)
 
         try ShareConnection.remove(at: settings.url)
         let next = AppModel(client: BaseService(), credentials: credentials, defaults: defaults, shareFile: settings.url)
         defer { next.setActive(false) }
         await next.start()
-        XCTAssertEqual(try ShareConnection.load(from: settings.url), unlocked)
+        XCTAssertEqual(try ShareConnection.load(from: settings.url), saved)
         try await next.localLock.configure(current: "", replacement: "local")
-        let locked = try ShareConnection.load(from: settings.url)
-        XCTAssertEqual(locked.lockRecord, try next.localLock.shareRecord())
-        XCTAssertFalse(locked.lockRecord.isEmpty)
         let store = ShareConnectionStore(file: settings.url, credentials: credentials)
-        XCTAssertThrowsError(try store.token(for: unlocked))
+        XCTAssertEqual(try store.token(for: saved), "token", "A local password does not hold shares")
         next.disconnect()
         XCTAssertThrowsError(try ShareConnection.load(from: settings.url))
     }
@@ -754,7 +750,7 @@ final class FerryTests: XCTestCase {
 
         let client = FerryClient(session: URLSession(configuration: configuration()))
         let selected = try XCTUnwrap(model.selectedFile)
-        let multipart = try await client.multipartBody(selected, boundary: "Fixture")
+        let multipart = try await selected.multipartBody(boundary: "Fixture")
         let body = try withExtendedLifetime(multipart) { try Data(contentsOf: multipart.url) }
         let header = Data("filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n".utf8) + Self.onePixelPNG
         XCTAssertNotNil(body.range(of: header))

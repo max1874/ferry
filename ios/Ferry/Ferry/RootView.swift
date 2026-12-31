@@ -44,17 +44,19 @@ private struct ShareOutcomeAlert: ViewModifier {
 
     private var failed: [OutboxItem] { model.shareOutcomes.filter(\.failed) }
     private var title: String {
-        switch failed.count {
-        case 0: "Your share was sent"
-        case 1: "“\(failed[0].name)” wasn’t sent to \(failed[0].timelineName)"
-        default: "\(failed.count) shared items weren’t sent"
+        let refused = model.shareOutcomes.count(where: \.refused)
+        return switch (failed.count, refused) {
+        case (0, 0): "Your share was sent"
+        case (0, 1): "Your share wasn’t sent"
+        case (1, 0): "“\(failed[0].name)” wasn’t sent to \(failed[0].timelineName)"
+        default: "\(failed.count + refused) shared items weren’t sent"
         }
     }
     private var message: String {
         var seen: Set<String> = []
         return model.shareOutcomes.compactMap { item in
             switch item.outcome {
-            case .failed(let text), .notice(let text): seen.insert(text).inserted ? text : nil
+            case .failed(let text), .notice(let text), .refused(let text): seen.insert(text).inserted ? text : nil
             case nil: nil
             }
         }.joined(separator: "\n")

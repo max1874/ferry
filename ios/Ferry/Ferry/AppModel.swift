@@ -79,7 +79,7 @@ final class AppModel {
     private(set) var phase: Phase = .setup
     private(set) var timeline: TimelineInfo = .defaultTimeline
     private(set) var timelines: [TimelineInfo] = [] {
-        didSet { if sessionConfirmed, !timelines.isEmpty, timelines.shareable != oldValue.shareable { publishShareConnection() } }
+        didSet { if sessionConfirmed, !timelines.isEmpty, timelines != oldValue { publishShareConnection() } }
     }
     private(set) var timelineError: String?
     private(set) var timelineNotice: String?
@@ -243,28 +243,39 @@ final class AppModel {
         expiryDefault = MessageExpiry.stored(defaults.integer(forKey: LocalPreferences.expiryDefaultKey))
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
-        localLock.privacyWillChange = { [weak self] in try ShareConnection.remove(at: self?.shareFile) }
-        localLock.privacyChanged = { [weak self] in
-            self?.notifier.clear()
-            self?.publishShareConnection()
-        }
+        localLock.privacyChanged = { [weak self] in self?.notifier.clear() }
         if localLock.hidesNotificationPreviews { notifier.clear() }
     }
 
-    /// Only a confirmed device can become a share destination. Retire the old
-    /// policy first, so a failed write cannot leave an unlocked record behind.
+    /// Only a confirmed device can take shares. Retire the old record first, so a
+    /// failed write cannot leave another server behind.
     private func publishShareConnection() {
         guard let shareFile else { return }
         do {
+            let previous = try? ShareConnection.load(from: shareFile)
             try ShareConnection.remove(at: shareFile)
             guard sessionConfirmed, let endpoint, let currentDevice, let token,
                   try credentials.token(for: endpoint.origin) == token else { return }
             let expiry = !plainFeed && featureEnabled(LocalPreferences.expiringMessagesKey) ? expiryDefault : nil
-            try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id,
-                                lockRecord: localLock.shareRecord(), expiresIn: expiry,
-                                timelines: timelines.isEmpty ? nil : timelines.shareable, fileLimit: maxFileBytes).save(to: shareFile)
+            // The ordinary timeline last open. Agent takes no shares, and what a removed timeline would get goes to Default.
+            let last = !timeline.protected ? timeline.id : previous?.deviceID == currentDevice.id ? previous?.destination?.id : nil
+            let room = timelines.first { $0.id == last && !$0.protected } ?? .defaultTimeline
+            try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id, expiresIn: expiry,
+                                destination: ShareTimeline(id: room.id, name: room.name), fileLimit: maxFileBytes).save(to: shareFile)
             // A share for another server or an earlier sign-in can no longer be sent.
-            outbox.remove(outbox.items().filter { $0.owner != shareOwner })
+            outbox.remove(outbox.items().filter { !$0.belongs(to: shareOwner) })
+        } catch {
+            credentialWarning = "Could not update sharing: \(error.localizedDescription)"
+        }
+    }
+
+    /// The next share follows a switch at once: the server's confirmation can take a while, or never come.
+    private func retargetShares() {
+        guard let shareFile, !timeline.protected, var record = try? ShareConnection.load(from: shareFile) else { return }
+        record.destination = ShareTimeline(id: timeline.id, name: timeline.name)
+        do {
+            try ShareConnection.remove(at: shareFile)
+            try record.save(to: shareFile)
         } catch {
             credentialWarning = "Could not update sharing: \(error.localizedDescription)"
         }
@@ -274,7 +285,7 @@ final class AppModel {
 
     func sharesSettled() {
         // A visible app says it itself.
-        if UIApplication.shared.applicationState == .active { showShareOutcomes() } else { ShareOutbox.notify() }
+        if UIApplication.shared.applicationState == .active { showShareOutcomes() } else { Task { await ShareOutbox.notify() } }
     }
 
     private var shareOwner: String? {
@@ -285,7 +296,7 @@ final class AppModel {
     func showShareOutcomes() {
         guard !localLock.locked else { return }
         let owner = shareOwner
-        shareOutcomes = outbox.items().filter { $0.outcome != nil && $0.owner == owner }
+        shareOutcomes = outbox.items().filter { $0.outcome != nil && $0.belongs(to: owner) }
     }
 
     /// Outcomes put off with Not Now come back with the next activation.
@@ -301,7 +312,7 @@ final class AppModel {
         let asked = Set(shareOutcomes.map(\.id)), owner = shareOwner
         shareOutcomes = []
         guard let token else { return }
-        let items = outbox.items().filter { asked.contains($0.id) && $0.outcome != nil && $0.owner == owner }
+        let items = outbox.items().filter { asked.contains($0.id) && $0.outcome != nil && $0.belongs(to: owner) }
         do { try outbox.send(items.filter(\.failed), token: token) }
         catch { statusMessage = error.localizedDescription; return }
         outbox.remove(items.filter { !$0.failed })
@@ -1273,6 +1284,7 @@ final class AppModel {
         let catalog = timelines
         let current = resetSession(endpoint: scoped, token: token)
         timeline = target; timelines = catalog
+        retargetShares()
         restoreTimelineAtStart = false
         phase = .connecting
         Task { await authenticate(generation: current) }

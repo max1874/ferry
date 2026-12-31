@@ -47,7 +47,7 @@
             android:name=".ShareActivity"
             android:exported="true"
             android:taskAffinity=""
-            android:windowSoftInputMode="adjustResize">
+            android:theme="@style/Theme.Ferry.Share">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

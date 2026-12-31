@@ -20,8 +20,6 @@ class ShareViewModelTest {
     private val settings = FerryViewModelTest.MemorySettings(origin)
     private val credentials = FerryViewModelTest.MemoryCredentials().apply { save(origin, "saved") }
     private val work = TimelineInfo("b".repeat(32), "Work")
-    private val agent = TimelineInfo("a".repeat(32), "Agent", protected = true)
-    private val home = TimelineInfo("default", "Default")
     private val pdf = "content://files/receipt.pdf"
     private val photo = "content://photos/lake.jpg"
     private val bytes = mutableMapOf(pdf to "%PDF-test".toByteArray(), photo to byteArrayOf(0, 1, -1))
@@ -29,11 +27,16 @@ class ShareViewModelTest {
         override suspend fun describe(uri: String) = SelectedContent(uri, uri.substringAfterLast('/'),
             if (uri == photo) "image/jpeg" else "application/pdf", null)
         override suspend fun snapshot(uri: String, cacheDir: java.io.File, limit: Long) = stageDrop(uri, cacheDir, limit)
-        override suspend fun openForDrop(uri: String) = ByteArrayInputStream(bytes.getValue(uri))
+        override suspend fun openForDrop(uri: String): ByteArrayInputStream {
+            whileReading()
+            return ByteArrayInputStream(bytes.getValue(uri))
+        }
     }
-    private val peer = FerryViewModelTest.FakeService().apply { timelinesResult = { listOf(home, work, agent) } }
+    private var whileReading: suspend () -> Unit = {}
+    private val peer = FerryViewModelTest.FakeService()
     private val outbox by lazy { ShareOutbox(java.io.File(temp.root, "outbox")) }
     private var dispatched = 0
+    private val told = mutableListOf<ShareResult>()
     private val sent = mutableListOf<Triple<ServerEndpoint, String, String>>()
     private var action: suspend (String) -> Unit = {}
     private var presentation: FilePresentation? = null
@@ -55,26 +58,24 @@ class ShareViewModelTest {
     }
     private val originals = bytes.mapKeys { it.key.substringAfterLast('/') }
     private fun TestScope.model(input: IncomingShare = IncomingShare(listOf(pdf))): ShareViewModel =
-        ShareViewModel(settings, credentials, recording, store, temp.root, outbox, { dispatched++ }, { 0L },
+        ShareViewModel(settings, credentials, store, temp.root, outbox, { dispatched++ }, { told += it }, { 0L },
             StandardTestDispatcher(testScheduler), this).apply { start(input) }
     private suspend fun deliver(now: () -> Long = { 0L }, pause: suspend (Long) -> Unit = { fail("Nothing to wait for") }): Int {
         var settled = 0
         outbox.deliver(recording, { item -> credentials.token(item.origin)?.takeIf { shareOwner(item.origin, it) == item.owner } }, now, pause) { settled++ }
         return settled
     }
-    private fun only() { peer.timelinesResult = { listOf(home, agent) } }
+    /** What the app leaves behind for a share. */
+    private fun opened(timeline: TimelineInfo, limit: Long = 1024, token: String = "saved") {
+        settings.shareDestination = ShareDestination(shareOwner(origin, token), timeline, limit).encode()
+    }
+    private val ShareViewModel.refusal get() = result.value!!.also { assertFalse(it.sending) }.message
 
-    @Test fun severalTimelinesRequireAChoiceAndSendTheReviewedBytesOnce() = runTest {
+    @Test fun aShareGoesToTheTimelineLastOpenAndIsSentOnce() = runTest {
+        opened(work)
         val model = model(IncomingShare(listOf(pdf, photo))); runCurrent()
-        val review = model.state.value as ShareState.Review
-        assertEquals(listOf(home, work), review.timelines)
-        assertEquals(listOf("receipt.pdf · 9 B", "lake.jpg · 3 B"), review.files)
-        assertNull(review.target)
-        model.choose(agent.id); model.send(); runCurrent()
-        assertTrue(outbox.items().isEmpty())
         bytes.clear()
-        model.choose(work.id); model.send(); model.send(); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).closes)
+        assertEquals(ShareResult(true, "Sending to Work…"), model.result.value)
         assertEquals(1, dispatched)
         val items = outbox.items()
         assertEquals(listOf("receipt.pdf", "lake.jpg"), items.map { it.name })
@@ -86,92 +87,78 @@ class ShareViewModelTest {
         assertTrue(java.io.File(temp.root, "outbox").listFiles()!!.isEmpty())
     }
 
-    @Test fun theOnlyTimelineTakesTheShareWithoutAChoiceAndThenWithoutAskingTheServer() = runTest {
-        only()
-        val first = model(); runCurrent()
-        assertEquals(ShareState.Result("Sending to Default…", closes = true), first.state.value)
-        peer.timelinesResult = { throw IOException("unreachable") }
-        val again = model(IncomingShare(text = "https://example.org/read")); runCurrent()
-        assertTrue((again.state.value as ShareState.Result).closes)
-        assertEquals(2, dispatched)
-        assertEquals(listOf("receipt.pdf", "Message"), outbox.items().map { it.name }.sortedDescending())
+    @Test fun withoutAUsableRecordAShareGoesToDefault() = runTest {
+        fun target() = outbox.items().single().timeline.id.also { outbox.remove(outbox.items()) }
+        model(IncomingShare(text = "https://example.org/read")); runCurrent()
+        assertEquals("default", target())
+        settings.shareDestination = """{"owner":"${shareOwner(origin, "saved")}","limit":1024,"timelines":[{"id":"${work.id}","name":"Work"}]}"""
+        model(); runCurrent()
+        assertEquals("default", target())
     }
 
-    @Test fun rememberedTimelinesOfAnotherSignInAreNotUsed() = runTest {
-        only()
-        settings.shareDestinations = ShareDestinations.of(shareOwner(origin, "old"), listOf(work), 1).encode()
-        val model = model(); runCurrent()
-        assertEquals("Sending to Default…", (model.state.value as ShareState.Result).message)
-        assertEquals(listOf(home), ShareDestinations.decode(settings.shareDestinations)!!.timelines)
-    }
-
-    @Test fun nothingLeavesBeforeUnlock() = runTest {
+    @Test fun theLocalPasswordDoesNotHoldAShare() = runTest {
         settings.lockRecord = OpeningPassword.create("local")
-        only()
         val model = model(); runCurrent()
-        model.unlock("wrong"); runCurrent()
-        assertNotNull((model.state.value as ShareState.Locked).error)
-        assertTrue(outbox.items().isEmpty())
-        model.unlock("local"); runCurrent()
+        assertEquals("The timeline stays behind the password", ShareResult(true, "Sending…"), model.result.value)
         assertEquals(1, outbox.items().size)
     }
 
-    @Test fun aChangedSignInOrLockStopsAReviewedShare() = runTest {
-        val model = model(); runCurrent()
-        model.choose(work.id)
-        credentials.save(origin, "other")
-        model.send(); runCurrent()
-        assertFalse((model.state.value as ShareState.Result).closes)
-        credentials.save(origin, "saved")
-        val locked = model(); runCurrent()
-        locked.choose(work.id)
-        settings.lockRecord = OpeningPassword.create("local")
-        locked.send(); runCurrent()
-        assertFalse((locked.state.value as ShareState.Result).closes)
+    @Test fun aCredentialLeftByAnEndedSignInSendsNothing() = runTest {
+        val newer = shareOwner(origin, "newer")
+        for (record in listOf(ShareDestination.NONE, ShareDestination(newer, work).encode(), """{"owner":"$newer","limit":1024,"timelines":[]}""")) {
+            settings.shareDestination = record
+            assertEquals("Not sent. Open FerryDrop and connect to a server first.", model().also { runCurrent() }.refusal)
+        }
+        assertTrue(outbox.items().isEmpty())
+    }
+
+    @Test fun aSignInThatEndsDuringTheCopyStopsTheShare() = runTest {
+        whileReading = { credentials.save(origin, "other") }
+        assertEquals("Not sent. Your connection changed. Share again.", model().also { runCurrent() }.refusal)
+        settings.origin = null
+        assertEquals("Not sent. Open FerryDrop and connect to a server first.", model().also { runCurrent() }.refusal)
         assertTrue(outbox.items().isEmpty())
         assertEquals(0, dispatched)
     }
 
     @Test fun largeSelectionUsesMultipleDownloadableGroups() = runTest {
-        only()
         val limit = TimelineJson.MAX_GROUP_FILES
         model(IncomingShare(List(limit + 2) { pdf })); runCurrent()
         assertEquals(listOf(limit, 2), outbox.items().groupingBy { it.batchId }.eachCount().values.toList())
     }
 
     @Test fun longTextBecomesAFileAndHonorsTheServerLimit() = runTest {
-        only()
         model(IncomingShare(text = "é".repeat(32_769))); runCurrent()
         assertEquals("text/plain", outbox.items().single().mediaType)
-        settings.shareDestinations = null
-        peer.sessionInfoResult = { SessionInfo(peer.sessionResult(), maxFileBytes = 1024) }
+        opened(work, limit = 1024)
         val model = model(IncomingShare(text = "x".repeat(65_537))); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).message.contains("limit"))
+        assertTrue(model.refusal.contains("limit"))
         assertEquals(1, outbox.items().size)
     }
 
     @Test fun anUnreadableOrOversizedFileRejectsTheWholeShare() = runTest {
-        only()
-        peer.sessionInfoResult = { SessionInfo(peer.sessionResult(), maxFileBytes = 4) }
+        opened(work, limit = 4)
         val model = model(IncomingShare(listOf(photo, pdf))); runCurrent()
-        assertTrue((model.state.value as ShareState.Result).message.contains("limit"))
+        assertTrue(model.refusal.contains("limit"))
         bytes.clear()
         val missing = model(); runCurrent()
-        assertFalse((missing.state.value as ShareState.Result).closes)
+        assertTrue(missing.refusal.contains("could not be read"))
         assertTrue(outbox.items().isEmpty())
     }
 
-    @Test fun cancelledPreparationSendsNothing() = runTest {
-        val gate = CompletableDeferred<List<TimelineInfo>>()
-        peer.timelinesResult = { gate.await() }
+    @Test fun aCancelledCopySendsNothing() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        whileReading = { gate.await() }
         val model = model(); runCurrent()
-        model.cancel(); gate.complete(listOf(home)); runCurrent()
+        assertEquals("The service stays for the copy", 1, ShareOutbox.copying.value)
+        model.cancel(); gate.complete(Unit); runCurrent()
+        assertEquals(0, ShareOutbox.copying.value)
+        assertEquals("Leaving is not silent", listOf(ShareViewModel.INTERRUPTED), told)
         assertTrue(outbox.items().isEmpty())
         assertEquals(0, dispatched)
     }
 
     @Test fun anUnreachableServerIsTriedAgainWithTheSameSendUntilTheDeadline() = runTest {
-        only()
         model(); runCurrent()
         var tries = 0
         action = { if (++tries < 3) throw IOException("lost answer") }
@@ -188,7 +175,6 @@ class ShareViewModelTest {
     }
 
     @Test fun aRepeatTheServerAlreadyHasCountsAsSent() = runTest {
-        only()
         model(); runCurrent()
         action = { throw FerryApiException(409, "already_sent", "this message was already sent") }
         assertEquals(0, deliver())
@@ -196,7 +182,6 @@ class ShareViewModelTest {
     }
 
     @Test fun aRefusalKeepsTheItemAndLetsTheRestThrough() = runTest {
-        only()
         presentation = FilePresentation.File
         model(IncomingShare(listOf(pdf, photo))); runCurrent()
         action = { if (it == "receipt.pdf") throw FerryApiException(413, "file_too_large", "file is too large") }
@@ -208,7 +193,6 @@ class ShareViewModelTest {
     }
 
     @Test fun aMissingExpiryStopsTheRest() = runTest {
-        only()
         settings.display = settings.display.copy(defaultExpiry = 3600)
         model(IncomingShare(listOf(pdf, photo))); runCurrent()
         assertEquals(1, deliver())
@@ -217,7 +201,6 @@ class ShareViewModelTest {
     }
 
     @Test fun aShareOfAnEndedSignInIsDropped() = runTest {
-        only()
         model(); runCurrent()
         credentials.save(origin, "other")
         assertEquals(0, deliver())

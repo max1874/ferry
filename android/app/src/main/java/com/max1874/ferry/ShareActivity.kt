@@ -9,49 +9,19 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.DocumentsContract
-import android.view.WindowManager.LayoutParams.FLAG_SECURE
+import android.view.View
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.activity.addCallback
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 internal fun ProviderInfo.allowsPublicRead(uri: Uri): Boolean =
     exported && readPermission.isNullOrEmpty() && (Build.VERSION.SDK_INT < 29 || !forceUriPermissions) &&
@@ -73,25 +43,30 @@ internal fun Context.canReadSharedUri(uri: Uri, callerCanRead: () -> Boolean): B
     return grant == PackageManager.PERMISSION_GRANTED || provider?.allowsPublicRead(uri) == true || callerCanRead()
 }
 
-/** One sharesheet invocation. A configuration change keeps its model, process recreation cannot replay it. */
+private fun Context.toast(end: ShareResult) =
+    Toast.makeText(applicationContext, end.message, if (end.sending) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+
+/**
+ * One sharesheet invocation, over the source app and without a screen of its own. A configuration change keeps its
+ * model, process recreation cannot replay it.
+ */
 class ShareActivity : ComponentActivity() {
-    private val settings by lazy { AndroidSettingsStore(applicationContext) }
     private val model by viewModels<ShareViewModel> {
         viewModelFactory {
             initializer {
-                val store = AndroidContentStore(applicationContext.contentResolver)
-                ShareViewModel(settings, AndroidCredentialStore(applicationContext), FerryClient(store), store, cacheDir,
-                    ShareOutbox(ShareOutbox.directory(noBackupFilesDir)), { ShareSendService.start(applicationContext) })
+                ShareViewModel(AndroidSettingsStore(applicationContext), AndroidCredentialStore(applicationContext),
+                    AndroidContentStore(applicationContext.contentResolver), cacheDir,
+                    ShareOutbox(ShareOutbox.directory(noBackupFilesDir)), { ShareSendService.start(applicationContext) }, applicationContext::toast)
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(FLAG_SECURE)
-        enableEdgeToEdge()
         if (!model.started && (savedInstanceState != null ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)) {
+            // Android ended the process, before or just after the share was on its way.
+            if (savedInstanceState != null) toast(ShareResult(false, "The share was interrupted. Check in FerryDrop whether it was sent."))
             finish()
             return
         }
@@ -104,92 +79,20 @@ class ShareActivity : ComponentActivity() {
             })
             setIntent(Intent())
         }
-        if (!model.protectScreen) window.clearFlags(FLAG_SECURE)
-        val theme = settings.display.theme
-        setContent {
-            val dark = when (theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Dark -> true
-                ThemeChoice.Light -> false
-            }
-            SideEffect {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
-            }
-            val state by model.state.collectAsStateWithLifecycle()
-            val cancel = { model.cancel(); finish() }
-            BackHandler { cancel() }
-            LaunchedEffect(state) {
-                val result = state as? ShareState.Result ?: return@LaunchedEffect
-                if (result.closes) {
-                    Toast.makeText(applicationContext, result.message, Toast.LENGTH_SHORT).show()
-                    finish()
-                }
-            }
-            CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-                FerryTheme(darkTheme = dark) {
-                    ShareScreen(state, model::choose, model::send, model::unlock, cancel)
-                }
-            }
-        }
-    }
-
-    override fun onStop() {
-        if (!isChangingConfigurations) {
-            model.cancel()
+        // Copying a large or cloud file takes a while. It goes on behind another app; Back cancels it.
+        onBackPressedDispatcher.addCallback(this) { model.cancel(); finish() }
+        val progress = ProgressBar(this).apply { visibility = View.INVISIBLE; contentDescription = "Preparing to share" }
+        setContentView(progress)
+        lifecycleScope.launch { delay(600); progress.visibility = View.VISIBLE }
+        lifecycleScope.launch {
+            model.result.filterNotNull().first()
             finish()
         }
-        super.onStop()
     }
-}
 
-@Composable
-internal fun ShareScreen(state: ShareState, choose: (String) -> Unit, send: () -> Unit,
-                         unlock: (String) -> Unit, cancel: () -> Unit) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().weight(1f)
-                .verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Share to FerryDrop", style = MaterialTheme.typography.headlineSmall)
-                when (state) {
-                    is ShareState.Locked -> {
-                        var password by remember { mutableStateOf("") }
-                        Text("Unlock FerryDrop to share.")
-                        LocalSecret("Local password", password, !state.checking) { password = it }
-                        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                        Button({ unlock(password); password = "" }, enabled = !state.checking && password.isNotEmpty()) {
-                            Text(if (state.checking) "Checking…" else "Unlock")
-                        }
-                    }
-                    ShareState.Preparing -> {
-                        Text("Preparing to share…")
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                    is ShareState.Review -> {
-                        SectionCard {
-                            Text(state.origin, style = MaterialTheme.typography.labelLarge)
-                            state.files.forEach { Text(it) }
-                            state.text?.let { Text(it, Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) }
-                            state.expiresIn?.let { Text("Expires after ${Durations.label(it)}", style = MaterialTheme.typography.bodySmall) }
-                        }
-                        Text("Choose a timeline", style = MaterialTheme.typography.titleMedium)
-                        Column(Modifier.selectableGroup()) {
-                            for (timeline in state.timelines) {
-                                RadioOption(timeline.name, state.target == timeline, enabled = true) { choose(timeline.id) }
-                            }
-                        }
-                    }
-                    is ShareState.Result -> Text(state.message, color = if (state.closes)
-                        MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
-                }
-            }
-            Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End)) {
-                TextButton(cancel) { Text(if (state is ShareState.Result) "Close" else "Cancel") }
-                if (state is ShareState.Review) Button(send, enabled = state.target != null) { Text("Send") }
-            }
-        }
+    /** Behind another app, Android may end a process that has no service, and allows none to start. */
+    override fun onPause() {
+        super.onPause()
+        if (!isFinishing && model.started && model.result.value == null) ShareSendService.start(applicationContext)
     }
 }

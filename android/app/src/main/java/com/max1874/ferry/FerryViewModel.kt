@@ -449,6 +449,7 @@ class FerryViewModel(
                 endpoint = parsed
                 token = claim.token
                 settings.origin = parsed.origin
+                settings.shareDestination = ShareDestination(shareOwner(parsed.origin, claim.token)).encode()
                 settings.deviceName = name
                 val warning = runCatching { credentials.save(parsed.origin, claim.token) }.exceptionOrNull()?.let(::readable)
                 mutableState.update {
@@ -2190,7 +2191,7 @@ class FerryViewModel(
                 if (current != generation) return@launch
                 mutableState.update { it.copy(timelines = rows, timelinesMissing = false, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
                     timelineError = if (rows.none { row -> row.id == it.timelineId }) "This timeline no longer exists. Choose another timeline." else null) }
-                publishShareDestinations()
+                publishShareDestination()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation) return@launch
@@ -2226,6 +2227,9 @@ class FerryViewModel(
             draft = "", pendingTimeline = null, timelineEditor = null, clearHistory = null, timelineError = null,
             phase = ConnectionPhase.CONNECTED, statusMessage = null, sendError = null) }
         rememberTimeline(server.origin, device.id, next.id)
+        // The next share follows at once: the server's confirmation can take a while, or never come.
+        if (!next.protected) ShareDestination.of(shareOwner(server.origin, credential), settings.shareDestination)
+            ?.let { settings.shareDestination = it.copy(timeline = next).encode() }
         restoreComposerDraft()
         readSessionInfo(generation)
         startPolling()
@@ -2362,7 +2366,7 @@ class FerryViewModel(
                         timeline = if (st.timelineId == room.id) st.timeline.renamed() else st.timeline, timelineEditor = null,
                         statusMessage = "Renamed timeline to “${room.name}”.")
                 } else mutableState.update { st -> st.copy(timelines = st.timelines + room, timelineEditor = null) }
-                publishShareDestinations()
+                publishShareDestination()
                 if (!rename) requestTimeline(room)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
@@ -2391,7 +2395,7 @@ class FerryViewModel(
                 service.removeTimeline(server, credential, detail.id, detail.revision)
                 if (current != generation) return@launch
                 mutableState.update { st -> st.copy(timelines = st.timelines.filterNot { it.id == detail.id }, timelineEditor = null) }
-                publishShareDestinations()
+                publishShareDestination()
                 openTimeline(state.value.timelines.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"))
                 mutableState.update { it.copy(statusMessage = "Removed “${detail.name}”.") }
             } catch (error: CancellationException) { throw error }
@@ -3288,7 +3292,7 @@ class FerryViewModel(
                 val reopened = mutableState.value.access != null && mutableState.value.fileLimit !== pending
                 mutableState.update { it.copy(maxFileBytes = stored,
                     fileLimit = if (it.access == null || reopened) FileLimitPanel() else FileLimitPanel(loaded = true, notice = notice)) }
-                publishShareDestinations()
+                publishShareDestination()
                 if (reopened) requestFileLimit()
             } catch (_: CancellationException) {
                 return@launch
@@ -3379,7 +3383,7 @@ class FerryViewModel(
                             maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
                         if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
-                        loadTimelines() // A share sends without a choice while Default is the only one.
+                        loadTimelines() // Also tells shares where to go.
                         if (!loaded) shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
@@ -4014,6 +4018,7 @@ class FerryViewModel(
                 val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
                 val next = resetSession(parsed, claim.token)
                 settings.origin = parsed.origin
+                settings.shareDestination = ShareDestination(shareOwner(parsed.origin, claim.token)).encode()
                 settings.deviceName = name
                 val saved = runCatching { credentials.save(parsed.origin, claim.token) }
                 val left = if (saved.isSuccess && previous != parsed.origin) runCatching { credentials.remove(previous) }.exceptionOrNull() else null
@@ -4064,13 +4069,18 @@ class FerryViewModel(
         }
     }
 
-    /** A share sent later reads these instead of asking the server. */
-    private fun publishShareDestinations() {
+    /** Agent takes no shares: they stay with the ordinary timeline open before it. What a removed one would get goes to Default. */
+    private fun publishShareDestination() {
         val s = state.value
         val server = endpoint ?: return
         val credential = token ?: return
-        if (s.sessionInfoLoaded && s.timelines.isNotEmpty())
-            settings.shareDestinations = ShareDestinations.of(shareOwner(server.origin, credential), s.timelines, s.maxFileBytes).encode()
+        if (!s.sessionInfoLoaded || s.timelines.isEmpty()) return
+        val owner = shareOwner(server.origin, credential)
+        val last = if (!s.timeline.protected) s.timelineId
+            else ShareDestination.decode(settings.shareDestination)?.takeIf { it.owner == owner }?.timeline?.id
+        val next = ShareDestination(owner, limit = s.maxFileBytes)
+        val room = s.timelines.firstOrNull { it.id == last && !it.protected }
+        settings.shareDestination = (if (room == null) next else next.copy(timeline = room)).encode()
     }
 
     private val mutableShares = MutableStateFlow<List<OutboxItem>>(emptyList())
@@ -4088,6 +4098,7 @@ class FerryViewModel(
                     box.sweep(System.currentTimeMillis())
                     val waiting = box.items() // Read before the sign-in: a newer share must not meet an older one.
                     val owner = settings.origin?.let { origin -> credentials.token(origin)?.let { shareOwner(origin, it) } }
+                        ?.takeIf { ShareDestination.of(it, settings.shareDestination) != null }
                     // A share for another server or an earlier sign-in can no longer be sent.
                     waiting.groupBy { it.owner == owner }.also { box.remove(it[false].orEmpty()) }[true].orEmpty()
                 }
@@ -4130,6 +4141,7 @@ class FerryViewModel(
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
         }
+        settings.shareDestination = ShareDestination.NONE
         invalidateSession()
         val draftRemovalError = retireComposerDrafts(oldOrigin, oldDevice, oldCredentialFingerprint)
         mutableState.update {
@@ -4402,7 +4414,7 @@ class FerryViewModel(
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         if (state.value.timelines.isEmpty()) loadTimelines() // The menu's Auto-cleanup needs it.
-                        else publishShareDestinations()
+                        else publishShareDestination()
                         shareProfile()
                         refresh(current)
                         startPolling()
@@ -4565,6 +4577,7 @@ class FerryViewModel(
             val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
             val queueWarning = if (mutableState.value.files.isNotEmpty() || mutableState.value.preparingFile)
                 " The unsent file queue was cleared." else ""
+            settings.shareDestination = ShareDestination.NONE
             invalidateSession()
             val removalError = oldEndpoint?.let {
                 runCatching { credentials.remove(it.origin) }.exceptionOrNull()

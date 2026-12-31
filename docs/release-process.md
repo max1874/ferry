@@ -18,7 +18,7 @@ This document owns Ferry's release identity, how a CI candidate becomes a publis
 
 ### iOS share extension
 
-Provision `com.max1874.ferrydrop.Share` alongside the app. Enable App Group `group.com.max1874.ferrydrop.share` on both targets and allow the extension to read the existing `$(AppIdentifierPrefix)com.max1874.ferrydrop` Keychain group. Keep the app and embedded extension versions and build numbers identical. Before distribution, verify both signed entitlements, then share a PDF and a photo into different timelines on a provisioned device. Check cancellation, local lock, and the downloaded bytes.
+Provision `com.max1874.ferrydrop.Share` alongside the app. Enable App Group `group.com.max1874.ferrydrop.share` on both targets and allow the extension to read the existing `$(AppIdentifierPrefix)com.max1874.ferrydrop` Keychain group. Keep the app and embedded extension versions and build numbers identical. Before distribution, verify both signed entitlements, then share a PDF and a photo into different timelines on a provisioned device. Check a failed share and the downloaded bytes.
 
 ## From candidate to release
 

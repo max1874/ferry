@@ -18,7 +18,7 @@
 
 ### iOS 分享扩展
 
-为主应用及 `com.max1874.ferrydrop.Share` 配置签名。在两个 target 上都启用 App Group `group.com.max1874.ferrydrop.share`，并让扩展可以读取已有的 `$(AppIdentifierPrefix)com.max1874.ferrydrop` 钥匙串访问组。应用和内嵌扩展的版本号及构建号应保持一致。分发前核对两者签名后的权限，在已配置的真机上把 PDF 和照片分别分享至不同时间线。检查取消操作、本地锁和下载后的文件字节。
+为主应用及 `com.max1874.ferrydrop.Share` 配置签名。在两个 target 上都启用 App Group `group.com.max1874.ferrydrop.share`，并让扩展可以读取已有的 `$(AppIdentifierPrefix)com.max1874.ferrydrop` 钥匙串访问组。应用和内嵌扩展的版本号及构建号应保持一致。分发前核对两者签名后的权限，在已配置的真机上把 PDF 和照片分别分享至不同时间线。检查一次失败的分享和下载后的文件字节。
 
 ## 从候选到正式发布
 

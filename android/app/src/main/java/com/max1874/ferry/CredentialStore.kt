@@ -83,8 +83,8 @@ interface SettingsStore : LockStore {
     var display: DisplayOptions
     fun lastTimeline(origin: String, device: String): String? = null
     fun rememberTimeline(origin: String, device: String, timeline: String) {}
-    /** An encoded [ShareDestinations]. */
-    var shareDestinations: String?
+    /** An encoded [ShareDestination]. */
+    var shareDestination: String?
         get() = null
         set(_) {}
 }
@@ -108,7 +108,7 @@ class AndroidSettingsStore(context: Context) : SettingsStore, LockStore by FileL
     override var origin: String?
         get() = preferences.getString("origin", null)
         set(value) { preferences.edit().putString("origin", value).apply() }
-    override var shareDestinations: String?
+    override var shareDestination: String?
         get() = preferences.getString("share_destinations", null)
         set(value) { preferences.edit().putString("share_destinations", value).apply() }
     override var deviceName: String?

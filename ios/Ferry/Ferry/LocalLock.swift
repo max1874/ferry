@@ -15,7 +15,6 @@ final class LocalLock {
     private var epoch = UUID()
     private var active = true
     /// Called on the main actor as soon as the persisted privacy policy changes.
-    @ObservationIgnored var privacyWillChange: (() throws -> Void)?
     @ObservationIgnored var privacyChanged: (() -> Void)?
 
     var hidesNotificationPreviews: Bool { enabled || defaults.object(forKey: Self.key) != nil }
@@ -65,12 +64,10 @@ final class LocalLock {
             }
             let hash = try await Self.verifier(replacement, salt: salt)
             try validate(attempt)
-            try privacyWillChange?()
             defaults.set(Data(salt) + hash, forKey: Self.key)
             enabled = true
         } else {
             try validate(attempt)
-            try privacyWillChange?()
             defaults.removeObject(forKey: Self.key)
             enabled = false
         }
@@ -78,21 +75,8 @@ final class LocalLock {
         privacyChanged?()
     }
 
-    /// Empty is explicitly unlocked. A corrupt record must never open the share sheet.
-    func shareRecord() throws -> Data {
-        guard hidesNotificationPreviews else { return Data() }
-        guard let record = defaults.data(forKey: Self.key), record.count == 48 else {
-            throw FerryClientError.rejected("The local lock record is unavailable.")
-        }
-        return record
-    }
-
     private func verify(_ password: String) async throws {
-        try await Self.verify(password, record: shareRecord())
-    }
-
-    static func verify(_ password: String, record: Data) async throws {
-        guard record.count == 48 else {
+        guard let record = defaults.data(forKey: Self.key), record.count == 48 else {
             throw FerryClientError.rejected("The local lock record is unavailable.")
         }
         let hash = try await Self.verifier(password, salt: Array(record.prefix(16)))

@@ -15,12 +15,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Sends shares after the share screen closed. It starts from a visible activity, which Android 12+ requires, and
- * stops when nothing waits. If Android ends it, the rest stays in the outbox and the app starts it again when opened.
+ * stops when nothing waits or is still being copied. If Android ends it, the rest stays in the outbox and the app
+ * starts it again when opened.
  */
 class ShareSendService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -43,13 +45,16 @@ class ShareSendService : Service() {
             }
             return START_NOT_STICKY
         }
+        running = true
         if (work == null) work = scope.launch {
             val outbox = ShareOutbox(ShareOutbox.directory(noBackupFilesDir))
             try {
                 do {
                     val seen = latest
+                    val copying = ShareOutbox.copying.value
                     deliver(outbox)
-                } while (seen != latest) // A share arrived after the outbox was found empty.
+                    if (copying > 0) ShareOutbox.copying.first { it != copying }
+                } while (copying > 0 || seen != latest) // A share arrived after the outbox was found empty.
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) { // The outbox or the credential could not be read. The app tries again when opened.
@@ -65,7 +70,8 @@ class ShareSendService : Service() {
         val settings = AndroidSettingsStore(this@ShareSendService)
         val credentials = AndroidCredentialStore(this@ShareSendService)
         outbox.deliver(FerryClient(AndroidContentStore(contentResolver)), { item ->
-            settings.origin.takeIf { it == item.origin }?.let(credentials::token)?.takeIf { shareOwner(item.origin, it) == item.owner }
+            settings.origin.takeIf { it == item.origin }?.let(credentials::token)
+                ?.takeIf { shareOwner(item.origin, it) == item.owner && ShareDestination.of(item.owner, settings.shareDestination) != null }
         }, System::currentTimeMillis, { delay(it) }) {
             if (!FerryProcess.visible) FerryNotices.shareSettled(this@ShareSendService) // A visible app says it itself.
         }
@@ -80,20 +86,25 @@ class ShareSendService : Service() {
 
     private fun finish() {
         work = null
+        running = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf(latest) // A start still on its way keeps the service.
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        @Volatile private var running = false
+
         fun start(context: Context) {
             try {
                 context.startForegroundService(Intent(context, ShareSendService::class.java))
             } catch (error: RuntimeException) { // Android 12+ refuses a start that is no longer exempt.
+                if (running) return // It waited for this copy and looks again.
                 FerryNotices.shareSettled(context)
                 Log.w(FerryNotices.TAG, "Shares not sent yet: ${error.javaClass.simpleName}")
             }

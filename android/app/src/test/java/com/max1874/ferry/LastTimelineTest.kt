@@ -134,6 +134,31 @@ class LastTimelineTest {
         model.setActive(false)
     }
 
+    @Test fun sharesFollowTheOrdinaryTimelineLastOpen() = runTest {
+        val settings = RememberingSettings(origin)
+        val credentials = FerryViewModelTest.MemoryCredentials().apply { save(origin, "token") }
+        val home = TimelineInfo("default", "Default")
+        val agent = TimelineInfo("c".repeat(32), "Agent", protected = true)
+        var rows = listOf(home, work, agent)
+        val service = FerryViewModelTest.FakeService().apply { timelinesResult = { rows } }
+        val model = FerryViewModel(service, credentials, settings, FerryViewModelTest.MemoryContentStore(), "Android",
+            this, StandardTestDispatcher(testScheduler))
+        fun target() = ShareDestination.decode(settings.shareDestination)?.timeline?.id
+        model.start(); runCurrent()
+        assertEquals("default", target())
+        model.requestTimeline(work)
+        assertEquals("Before the server confirms the switch", work.id, target())
+        runCurrent()
+        assertEquals(work.id, target())
+        model.requestTimeline(agent); runCurrent()
+        assertEquals(agent.id, model.state.value.timelineId)
+        assertEquals("Agent takes no shares", work.id, target())
+        rows = listOf(home, agent)
+        model.loadTimelines(); runCurrent()
+        assertEquals("default", target())
+        model.setActive(false)
+    }
+
     private class RememberingSettings(origin: String) : SettingsStore by FerryViewModelTest.MemorySettings(origin = origin) {
         private val timelines = mutableMapOf<Pair<String, String>, String>()
         override fun lastTimeline(origin: String, device: String) = timelines[origin to device]

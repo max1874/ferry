@@ -11,29 +11,36 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /** Names the sign-in a share belongs to without storing its credential. */
 internal fun shareOwner(origin: String, token: String): String = digestString(sha256().digest("$origin\n$token".toByteArray()))
 
-/** What the app last read, so a share asks the server nothing before it is sent. */
-internal data class ShareDestinations(val owner: String, val timelines: List<TimelineInfo>, val limit: Long) {
+/** Where shares go: the ordinary timeline last open in the app, so a share asks nobody anything before it is sent. */
+internal data class ShareDestination(val owner: String, val timeline: TimelineInfo = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"),
+                                     val limit: Long = FerryJson.MAX_FILE_BYTES) {
     fun encode(): String = JSONObject().put("owner", owner).put("limit", limit)
-        .put("timelines", JSONArray(timelines.map { JSONObject().put("id", it.id).put("name", it.name) })).toString()
+        .put("timeline", timeline.id).put("timeline_name", timeline.name).toString()
 
     companion object {
-        fun of(owner: String, catalog: List<TimelineInfo>, limit: Long) = ShareDestinations(owner, catalog.filterNot { it.protected }, limit)
-
-        fun decode(value: String?): ShareDestinations? = try {
-            value?.let(::JSONObject)?.let { json ->
-                val rows = json.getJSONArray("timelines")
-                ShareDestinations(json.getString("owner"), List(rows.length()) {
-                    rows.getJSONObject(it).run { TimelineInfo(getString("id"), getString("name")) }
-                }, json.getLong("limit")).takeIf { it.timelines.isNotEmpty() && it.limit in 1..FerryJson.MAX_FILE_BYTES }
-            }
+        /** A record from before 1.0.17 names no timeline, which means Default. */
+        fun decode(value: String?): ShareDestination? = try {
+            value?.let(::JSONObject)?.run {
+                val room = ShareDestination(getString("owner"), limit = getLong("limit"))
+                if (has("timeline")) room.copy(timeline = TimelineInfo(getString("timeline"), getString("timeline_name"))) else room
+            }?.takeIf { it.limit in 1..FerryJson.MAX_FILE_BYTES }
         } catch (_: JSONException) { null }
+
+        /** Left by a disconnect. */
+        const val NONE = ""
+
+        /**
+         * Where [owner] shares, or null when the app is not signed in as [owner]: a saved credential that could not be
+         * removed or replaced must not send. Without any record the sign-in is from before 1.0.16.
+         */
+        fun of(owner: String, value: String?): ShareDestination? =
+            if (value == null) ShareDestination(owner) else decode(value)?.takeIf { it.owner == owner }
     }
 }
 
@@ -131,6 +138,8 @@ class ShareOutbox(private val directory: File) {
         private val lock = Any()
         /** Counts stored outcomes, so an open app can show them. */
         val settled = MutableStateFlow(0)
+        /** Shares still being copied, for which [ShareSendService] stays. */
+        val copying = MutableStateFlow(0)
         fun directory(files: File) = File(files, "share-outbox")
     }
 }
