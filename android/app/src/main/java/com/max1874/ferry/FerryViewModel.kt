@@ -4098,6 +4098,7 @@ class FerryViewModel(
                     box.sweep(System.currentTimeMillis())
                     val waiting = box.items() // Read before the sign-in: a newer share must not meet an older one.
                     val owner = settings.origin?.let { origin -> credentials.token(origin)?.let { shareOwner(origin, it) } }
+                        ?.takeIf { ShareDestination.of(it, settings.shareDestination) != null }
                     // A share for another server or an earlier sign-in can no longer be sent.
                     waiting.groupBy { it.owner == owner }.also { box.remove(it[false].orEmpty()) }[true].orEmpty()
                 }
@@ -4576,6 +4577,7 @@ class FerryViewModel(
             val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
             val queueWarning = if (mutableState.value.files.isNotEmpty() || mutableState.value.preparingFile)
                 " The unsent file queue was cleared." else ""
+            settings.shareDestination = ShareDestination.NONE
             invalidateSession()
             val removalError = oldEndpoint?.let {
                 runCatching { credentials.remove(it.origin) }.exceptionOrNull()

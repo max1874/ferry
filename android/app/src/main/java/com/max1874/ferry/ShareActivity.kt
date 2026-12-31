@@ -65,7 +65,8 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (!model.started && (savedInstanceState != null ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)) {
-            if (savedInstanceState != null) toast(ShareViewModel.INTERRUPTED) // Android ended the process during the copy.
+            // Android ended the process, before or just after the share was on its way.
+            if (savedInstanceState != null) toast(ShareResult(false, "The share was interrupted. Check in FerryDrop whether it was sent."))
             finish()
             return
         }
@@ -87,5 +88,11 @@ class ShareActivity : ComponentActivity() {
             model.result.filterNotNull().first()
             finish()
         }
+    }
+
+    /** Behind another app, Android may end a process that has no service, and allows none to start. */
+    override fun onPause() {
+        super.onPause()
+        if (!isFinishing && model.started && model.result.value == null) ShareSendService.start(applicationContext)
     }
 }

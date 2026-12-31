@@ -91,7 +91,7 @@ class ShareViewModelTest {
         fun target() = outbox.items().single().timeline.id.also { outbox.remove(outbox.items()) }
         model(IncomingShare(text = "https://example.org/read")); runCurrent()
         assertEquals("default", target())
-        settings.shareDestination = """{"owner":"${shareOwner(origin, "saved")}","limit":4,"timelines":[{"id":"${work.id}","name":"Work"}]}"""
+        settings.shareDestination = """{"owner":"${shareOwner(origin, "saved")}","limit":1024,"timelines":[{"id":"${work.id}","name":"Work"}]}"""
         model(); runCurrent()
         assertEquals("default", target())
     }
@@ -104,7 +104,8 @@ class ShareViewModelTest {
     }
 
     @Test fun aCredentialLeftByAnEndedSignInSendsNothing() = runTest {
-        for (record in listOf(ShareDestination.NONE, ShareDestination(shareOwner(origin, "newer"), work).encode())) {
+        val newer = shareOwner(origin, "newer")
+        for (record in listOf(ShareDestination.NONE, ShareDestination(newer, work).encode(), """{"owner":"$newer","limit":1024,"timelines":[]}""")) {
             settings.shareDestination = record
             assertEquals("Not sent. Open FerryDrop and connect to a server first.", model().also { runCurrent() }.refusal)
         }
@@ -149,7 +150,9 @@ class ShareViewModelTest {
         val gate = CompletableDeferred<Unit>()
         whileReading = { gate.await() }
         val model = model(); runCurrent()
+        assertEquals("The service stays for the copy", 1, ShareOutbox.copying.value)
         model.cancel(); gate.complete(Unit); runCurrent()
+        assertEquals(0, ShareOutbox.copying.value)
         assertEquals("Leaving is not silent", listOf(ShareViewModel.INTERRUPTED), told)
         assertTrue(outbox.items().isEmpty())
         assertEquals(0, dispatched)

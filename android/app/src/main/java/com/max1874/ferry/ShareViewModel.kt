@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -49,8 +50,12 @@ internal class ShareViewModel(
         when (request) {
             is IncomingShare -> task = scope.launch {
                 var end = INTERRUPTED
+                ShareOutbox.copying.update { it + 1 }
                 // Assigned before a cancellation is noticed, so a share already on its way is never called unsent.
-                try { withContext(io) { end = take(request) } } finally { finish(end) }
+                try { withContext(io) { end = take(request) } } finally {
+                    ShareOutbox.copying.update { it - 1 }
+                    finish(end)
+                }
             }
             is RejectedShare -> finish(ShareResult(false, request.reason))
         }
@@ -70,8 +75,6 @@ internal class ShareViewModel(
             val credential = checkNotNull(credentials.token(server.origin))
             val owner = shareOwner(server.origin, credential)
             val known = checkNotNull(ShareDestination.of(owner, settings.shareDestination))
-            // Behind a local password the name stays inside the app.
-            val sending = if (settings.read() == null) "Sending to ${known.timeline.name}…" else "Sending…"
             val expiry = settings.display.run { defaultExpiry.takeIf { expiringMessages && it > 0 } }
             failure = "Not sent. The shared content could not be read. Share it again from the source app."
             for (uri in share.files) copied += content.snapshot(uri, cache, known.limit)
@@ -107,7 +110,9 @@ internal class ShareViewModel(
             outbox.commit(added)
             added.clear()
             dispatch()
-            ShareResult(true, sending)
+            // Behind a local password the name stays inside the app.
+            val open = runCatching { settings.read() == null }.getOrDefault(false)
+            ShareResult(true, if (open) "Sending to ${known.timeline.name}…" else "Sending…")
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             ensureActive()

@@ -24,10 +24,11 @@ internal data class ShareDestination(val owner: String, val timeline: TimelineIn
         .put("timeline", timeline.id).put("timeline_name", timeline.name).toString()
 
     companion object {
-        /** Null also for a record from before 1.0.17. */
+        /** A record from before 1.0.17 names no timeline, which means Default. */
         fun decode(value: String?): ShareDestination? = try {
             value?.let(::JSONObject)?.run {
-                ShareDestination(getString("owner"), TimelineInfo(getString("timeline"), getString("timeline_name")), getLong("limit"))
+                val room = ShareDestination(getString("owner"), limit = getLong("limit"))
+                if (has("timeline")) room.copy(timeline = TimelineInfo(getString("timeline"), getString("timeline_name"))) else room
             }?.takeIf { it.limit in 1..FerryJson.MAX_FILE_BYTES }
         } catch (_: JSONException) { null }
 
@@ -36,12 +37,10 @@ internal data class ShareDestination(val owner: String, val timeline: TimelineIn
 
         /**
          * Where [owner] shares, or null when the app is not signed in as [owner]: a saved credential that could not be
-         * removed or replaced must not send. A record from before 1.0.17 names no timeline, which means Default.
+         * removed or replaced must not send. Without any record the sign-in is from before 1.0.16.
          */
-        fun of(owner: String, value: String?): ShareDestination? {
-            val known = decode(value)
-            return if (known == null && value != NONE) ShareDestination(owner) else known?.takeIf { it.owner == owner }
-        }
+        fun of(owner: String, value: String?): ShareDestination? =
+            if (value == null) ShareDestination(owner) else decode(value)?.takeIf { it.owner == owner }
     }
 }
 
@@ -139,6 +138,8 @@ class ShareOutbox(private val directory: File) {
         private val lock = Any()
         /** Counts stored outcomes, so an open app can show them. */
         val settled = MutableStateFlow(0)
+        /** Shares still being copied, for which [ShareSendService] stays. */
+        val copying = MutableStateFlow(0)
         fun directory(files: File) = File(files, "share-outbox")
     }
 }
