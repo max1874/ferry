@@ -44,7 +44,7 @@ private struct ShareOutcomeAlert: ViewModifier {
 
     private var failed: [OutboxItem] { model.shareOutcomes.filter(\.failed) }
     private var title: String {
-        let refused = model.shareOutcomes.count { if case .refused = $0.outcome { true } else { false } }
+        let refused = model.shareOutcomes.count(where: \.refused)
         return switch (failed.count, refused) {
         case (0, 0): "Your share was sent"
         case (0, 1): "Your share wasn’t sent"

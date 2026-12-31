@@ -30,6 +30,18 @@ internal data class ShareDestination(val owner: String, val timeline: TimelineIn
                 ShareDestination(getString("owner"), TimelineInfo(getString("timeline"), getString("timeline_name")), getLong("limit"))
             }?.takeIf { it.limit in 1..FerryJson.MAX_FILE_BYTES }
         } catch (_: JSONException) { null }
+
+        /** Left by a disconnect. */
+        const val NONE = ""
+
+        /**
+         * Where [owner] shares, or null when the app is not signed in as [owner]: a saved credential that could not be
+         * removed or replaced must not send. A record from before 1.0.17 names no timeline, which means Default.
+         */
+        fun of(owner: String, value: String?): ShareDestination? {
+            val known = decode(value)
+            return if (known == null && value != NONE) ShareDestination(owner) else known?.takeIf { it.owner == owner }
+        }
     }
 }
 

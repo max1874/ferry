@@ -449,6 +449,7 @@ class FerryViewModel(
                 endpoint = parsed
                 token = claim.token
                 settings.origin = parsed.origin
+                settings.shareDestination = ShareDestination(shareOwner(parsed.origin, claim.token)).encode()
                 settings.deviceName = name
                 val warning = runCatching { credentials.save(parsed.origin, claim.token) }.exceptionOrNull()?.let(::readable)
                 mutableState.update {
@@ -2226,6 +2227,9 @@ class FerryViewModel(
             draft = "", pendingTimeline = null, timelineEditor = null, clearHistory = null, timelineError = null,
             phase = ConnectionPhase.CONNECTED, statusMessage = null, sendError = null) }
         rememberTimeline(server.origin, device.id, next.id)
+        // The next share follows at once: the server's confirmation can take a while, or never come.
+        if (!next.protected) ShareDestination.of(shareOwner(server.origin, credential), settings.shareDestination)
+            ?.let { settings.shareDestination = it.copy(timeline = next).encode() }
         restoreComposerDraft()
         readSessionInfo(generation)
         startPolling()
@@ -4014,6 +4018,7 @@ class FerryViewModel(
                 val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
                 val next = resetSession(parsed, claim.token)
                 settings.origin = parsed.origin
+                settings.shareDestination = ShareDestination(shareOwner(parsed.origin, claim.token)).encode()
                 settings.deviceName = name
                 val saved = runCatching { credentials.save(parsed.origin, claim.token) }
                 val left = if (saved.isSuccess && previous != parsed.origin) runCatching { credentials.remove(previous) }.exceptionOrNull() else null
@@ -4135,6 +4140,7 @@ class FerryViewModel(
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
         }
+        settings.shareDestination = ShareDestination.NONE
         invalidateSession()
         val draftRemovalError = retireComposerDrafts(oldOrigin, oldDevice, oldCredentialFingerprint)
         mutableState.update {

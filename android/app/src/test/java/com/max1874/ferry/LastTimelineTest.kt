@@ -146,7 +146,9 @@ class LastTimelineTest {
         fun target() = ShareDestination.decode(settings.shareDestination)?.timeline?.id
         model.start(); runCurrent()
         assertEquals("default", target())
-        model.requestTimeline(work); runCurrent()
+        model.requestTimeline(work)
+        assertEquals("Before the server confirms the switch", work.id, target())
+        runCurrent()
         assertEquals(work.id, target())
         model.requestTimeline(agent); runCurrent()
         assertEquals(agent.id, model.state.value.timelineId)

@@ -65,7 +65,8 @@ class ShareSendService : Service() {
         val settings = AndroidSettingsStore(this@ShareSendService)
         val credentials = AndroidCredentialStore(this@ShareSendService)
         outbox.deliver(FerryClient(AndroidContentStore(contentResolver)), { item ->
-            settings.origin.takeIf { it == item.origin }?.let(credentials::token)?.takeIf { shareOwner(item.origin, it) == item.owner }
+            settings.origin.takeIf { it == item.origin }?.let(credentials::token)
+                ?.takeIf { shareOwner(item.origin, it) == item.owner && ShareDestination.of(item.owner, settings.shareDestination) != null }
         }, System::currentTimeMillis, { delay(it) }) {
             if (!FerryProcess.visible) FerryNotices.shareSettled(this@ShareSendService) // A visible app says it itself.
         }

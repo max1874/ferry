@@ -263,7 +263,19 @@ final class AppModel {
             try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id, expiresIn: expiry,
                                 destination: ShareTimeline(id: room.id, name: room.name), fileLimit: maxFileBytes).save(to: shareFile)
             // A share for another server or an earlier sign-in can no longer be sent.
-            outbox.remove(outbox.items().filter { $0.owner != shareOwner })
+            outbox.remove(outbox.items().filter { !$0.belongs(to: shareOwner) })
+        } catch {
+            credentialWarning = "Could not update sharing: \(error.localizedDescription)"
+        }
+    }
+
+    /// The next share follows a switch at once: the server's confirmation can take a while, or never come.
+    private func retargetShares() {
+        guard let shareFile, !timeline.protected, var record = try? ShareConnection.load(from: shareFile) else { return }
+        record.destination = ShareTimeline(id: timeline.id, name: timeline.name)
+        do {
+            try ShareConnection.remove(at: shareFile)
+            try record.save(to: shareFile)
         } catch {
             credentialWarning = "Could not update sharing: \(error.localizedDescription)"
         }
@@ -273,7 +285,7 @@ final class AppModel {
 
     func sharesSettled() {
         // A visible app says it itself.
-        if UIApplication.shared.applicationState == .active { showShareOutcomes() } else { ShareOutbox.notify() }
+        if UIApplication.shared.applicationState == .active { showShareOutcomes() } else { Task { await ShareOutbox.notify() } }
     }
 
     private var shareOwner: String? {
@@ -284,7 +296,7 @@ final class AppModel {
     func showShareOutcomes() {
         guard !localLock.locked else { return }
         let owner = shareOwner
-        shareOutcomes = outbox.items().filter { $0.outcome != nil && $0.owner == owner }
+        shareOutcomes = outbox.items().filter { $0.outcome != nil && $0.belongs(to: owner) }
     }
 
     /// Outcomes put off with Not Now come back with the next activation.
@@ -300,7 +312,7 @@ final class AppModel {
         let asked = Set(shareOutcomes.map(\.id)), owner = shareOwner
         shareOutcomes = []
         guard let token else { return }
-        let items = outbox.items().filter { asked.contains($0.id) && $0.outcome != nil && $0.owner == owner }
+        let items = outbox.items().filter { asked.contains($0.id) && $0.outcome != nil && $0.belongs(to: owner) }
         do { try outbox.send(items.filter(\.failed), token: token) }
         catch { statusMessage = error.localizedDescription; return }
         outbox.remove(items.filter { !$0.failed })
@@ -1272,6 +1284,7 @@ final class AppModel {
         let catalog = timelines
         let current = resetSession(endpoint: scoped, token: token)
         timeline = target; timelines = catalog
+        retargetShares()
         restoreTimelineAtStart = false
         phase = .connecting
         Task { await authenticate(generation: current) }

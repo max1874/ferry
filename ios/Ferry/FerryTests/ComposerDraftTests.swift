@@ -432,7 +432,8 @@ import XCTest
         await waitUntil { model.timelines.count == 3 }
         XCTAssertEqual(target(), "default")
         model.requestTimeline(DraftFixture.work)
-        await waitUntil { target() == DraftFixture.work.id }
+        XCTAssertEqual(target(), DraftFixture.work.id, "Before the server confirms the switch")
+        await waitUntil { model.phase == .connected }
         model.requestTimeline(DraftFixture.agent)
         await waitUntil { model.timeline.protected && model.phase == .connected }
         XCTAssertEqual(target(), DraftFixture.work.id, "Agent takes no shares")

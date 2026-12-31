@@ -108,7 +108,10 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
             return nil
         }
         await share.send([slow])
-        XCTAssertEqual(share.outbox.items().map(\.outcome), [.refused(ShareConnection.unavailable.message)])
+        await share.send([slow]) // And without any connection.
+        let refused = share.outbox.items()
+        XCTAssertEqual(refused.map(\.outcome), Array(repeating: .refused(ShareConnection.unavailable.message), count: 2))
+        XCTAssertTrue(refused.allSatisfy { $0.belongs(to: nil) && $0.belongs(to: "another sign-in") }, "The app can say it whoever is signed in")
         XCTAssertTrue(ShareProtocol.posts.isEmpty)
     }
 

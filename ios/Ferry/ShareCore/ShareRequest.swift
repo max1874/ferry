@@ -266,14 +266,12 @@ struct ShareQueue {
 
     /// All or nothing. The share sheet closes either way: a notification and the app say what went wrong.
     func take(_ providers: [NSItemProvider]) async {
-        guard let connection = try? ShareConnection.load(from: store.file), let token = try? store.token(for: connection) else {
-            return ShareOutbox.notify(ShareConnection.unavailable.message)
-        }
         do {
+            let connection = try ShareConnection.load(from: store.file), token = try store.token(for: connection)
             let request = try await ShareRequest.load(providers, limit: connection.fileLimit ?? TransferIO.fileLimit)
             try await send(ShareQueue(request, expiresIn: connection.expiresIn), connection: connection, token: token)
         } catch {
-            outbox.refuse(OutboxItem.owner(origin: connection.origin, token: token), origin: connection.origin, reason: error.localizedDescription)
+            await outbox.refuse(error.localizedDescription)
         }
     }
 

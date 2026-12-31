@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
@@ -42,6 +43,9 @@ internal fun Context.canReadSharedUri(uri: Uri, callerCanRead: () -> Boolean): B
     return grant == PackageManager.PERMISSION_GRANTED || provider?.allowsPublicRead(uri) == true || callerCanRead()
 }
 
+private fun Context.toast(end: ShareResult) =
+    Toast.makeText(applicationContext, end.message, if (end.sending) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+
 /**
  * One sharesheet invocation, over the source app and without a screen of its own. A configuration change keeps its
  * model, process recreation cannot replay it.
@@ -52,7 +56,7 @@ class ShareActivity : ComponentActivity() {
             initializer {
                 ShareViewModel(AndroidSettingsStore(applicationContext), AndroidCredentialStore(applicationContext),
                     AndroidContentStore(applicationContext.contentResolver), cacheDir,
-                    ShareOutbox(ShareOutbox.directory(noBackupFilesDir)), { ShareSendService.start(applicationContext) })
+                    ShareOutbox(ShareOutbox.directory(noBackupFilesDir)), { ShareSendService.start(applicationContext) }, applicationContext::toast)
             }
         }
     }
@@ -61,6 +65,7 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (!model.started && (savedInstanceState != null ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)) {
+            if (savedInstanceState != null) toast(ShareViewModel.INTERRUPTED) // Android ended the process during the copy.
             finish()
             return
         }
@@ -73,22 +78,14 @@ class ShareActivity : ComponentActivity() {
             })
             setIntent(Intent())
         }
-        // Copying a large or cloud file takes a while. Back, or leaving, cancels it.
+        // Copying a large or cloud file takes a while. It goes on behind another app; Back cancels it.
+        onBackPressedDispatcher.addCallback(this) { model.cancel(); finish() }
         val progress = ProgressBar(this).apply { visibility = View.INVISIBLE; contentDescription = "Preparing to share" }
         setContentView(progress)
         lifecycleScope.launch { delay(600); progress.visibility = View.VISIBLE }
         lifecycleScope.launch {
-            val result = model.result.filterNotNull().first()
-            Toast.makeText(applicationContext, result.message, if (result.sending) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+            model.result.filterNotNull().first()
             finish()
         }
-    }
-
-    override fun onStop() {
-        if (!isChangingConfigurations) {
-            model.cancel()
-            finish()
-        }
-        super.onStop()
     }
 }

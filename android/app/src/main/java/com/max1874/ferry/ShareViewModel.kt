@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,8 @@ internal class ShareViewModel(
     private val cache: File,
     private val outbox: ShareOutbox,
     private val dispatch: () -> Unit,
+    /** Says how the share ended, also when its activity is gone. */
+    private val tell: (ShareResult) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     testScope: CoroutineScope? = null,
@@ -44,12 +47,21 @@ internal class ShareViewModel(
         if (started) return
         started = true
         when (request) {
-            is IncomingShare -> task = scope.launch { mutable.value = take(request) }
-            is RejectedShare -> mutable.value = ShareResult(false, request.reason)
+            is IncomingShare -> task = scope.launch {
+                var end = INTERRUPTED
+                // Assigned before a cancellation is noticed, so a share already on its way is never called unsent.
+                try { withContext(io) { end = take(request) } } finally { finish(end) }
+            }
+            is RejectedShare -> finish(ShareResult(false, request.reason))
         }
     }
 
-    private suspend fun take(share: IncomingShare): ShareResult = withContext(io) {
+    private fun finish(end: ShareResult) {
+        mutable.value = end
+        tell(end)
+    }
+
+    private suspend fun take(share: IncomingShare): ShareResult = coroutineScope {
         val copied = mutableListOf<SelectedContent>()
         val added = mutableListOf<OutboxItem>()
         var failure = "Not sent. Open FerryDrop and connect to a server first."
@@ -57,7 +69,9 @@ internal class ShareViewModel(
             val server = ServerEndpoint.parse(checkNotNull(settings.origin))
             val credential = checkNotNull(credentials.token(server.origin))
             val owner = shareOwner(server.origin, credential)
-            val known = ShareDestination.decode(settings.shareDestination)?.takeIf { it.owner == owner } ?: ShareDestination(owner)
+            val known = checkNotNull(ShareDestination.of(owner, settings.shareDestination))
+            // Behind a local password the name stays inside the app.
+            val sending = if (settings.read() == null) "Sending to ${known.timeline.name}…" else "Sending…"
             val expiry = settings.display.run { defaultExpiry.takeIf { expiringMessages && it > 0 } }
             failure = "Not sent. The shared content could not be read. Share it again from the source app."
             for (uri in share.files) copied += content.snapshot(uri, cache, known.limit)
@@ -86,13 +100,14 @@ internal class ShareViewModel(
             }
             failure = "Not sent. Your connection changed. Share again."
             // The copy can take long enough for the connection to change.
-            check(settings.origin == server.origin && credentials.token(server.origin) == credential)
+            check(settings.origin == server.origin && credentials.token(server.origin) == credential &&
+                ShareDestination.of(owner, settings.shareDestination) != null)
             // All or nothing: past this point the share is on its way, even if the source app is closed now.
             ensureActive()
             outbox.commit(added)
             added.clear()
             dispatch()
-            ShareResult(true, "Sending to ${known.timeline.name}…")
+            ShareResult(true, sending)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             ensureActive()
@@ -108,4 +123,8 @@ internal class ShareViewModel(
     }
 
     fun cancel() { task?.cancel() }
+
+    companion object {
+        val INTERRUPTED = ShareResult(false, "Not sent. FerryDrop was closed before the content was copied. Share it again.")
+    }
 }

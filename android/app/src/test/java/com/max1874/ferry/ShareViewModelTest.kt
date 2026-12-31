@@ -36,6 +36,7 @@ class ShareViewModelTest {
     private val peer = FerryViewModelTest.FakeService()
     private val outbox by lazy { ShareOutbox(java.io.File(temp.root, "outbox")) }
     private var dispatched = 0
+    private val told = mutableListOf<ShareResult>()
     private val sent = mutableListOf<Triple<ServerEndpoint, String, String>>()
     private var action: suspend (String) -> Unit = {}
     private var presentation: FilePresentation? = null
@@ -57,7 +58,7 @@ class ShareViewModelTest {
     }
     private val originals = bytes.mapKeys { it.key.substringAfterLast('/') }
     private fun TestScope.model(input: IncomingShare = IncomingShare(listOf(pdf))): ShareViewModel =
-        ShareViewModel(settings, credentials, store, temp.root, outbox, { dispatched++ }, { 0L },
+        ShareViewModel(settings, credentials, store, temp.root, outbox, { dispatched++ }, { told += it }, { 0L },
             StandardTestDispatcher(testScheduler), this).apply { start(input) }
     private suspend fun deliver(now: () -> Long = { 0L }, pause: suspend (Long) -> Unit = { fail("Nothing to wait for") }): Int {
         var settled = 0
@@ -90,9 +91,6 @@ class ShareViewModelTest {
         fun target() = outbox.items().single().timeline.id.also { outbox.remove(outbox.items()) }
         model(IncomingShare(text = "https://example.org/read")); runCurrent()
         assertEquals("default", target())
-        opened(work, token = "old")
-        model(); runCurrent()
-        assertEquals("default", target())
         settings.shareDestination = """{"owner":"${shareOwner(origin, "saved")}","limit":4,"timelines":[{"id":"${work.id}","name":"Work"}]}"""
         model(); runCurrent()
         assertEquals("default", target())
@@ -101,8 +99,16 @@ class ShareViewModelTest {
     @Test fun theLocalPasswordDoesNotHoldAShare() = runTest {
         settings.lockRecord = OpeningPassword.create("local")
         val model = model(); runCurrent()
-        assertTrue(model.result.value!!.sending)
+        assertEquals("The timeline stays behind the password", ShareResult(true, "Sending…"), model.result.value)
         assertEquals(1, outbox.items().size)
+    }
+
+    @Test fun aCredentialLeftByAnEndedSignInSendsNothing() = runTest {
+        for (record in listOf(ShareDestination.NONE, ShareDestination(shareOwner(origin, "newer"), work).encode())) {
+            settings.shareDestination = record
+            assertEquals("Not sent. Open FerryDrop and connect to a server first.", model().also { runCurrent() }.refusal)
+        }
+        assertTrue(outbox.items().isEmpty())
     }
 
     @Test fun aSignInThatEndsDuringTheCopyStopsTheShare() = runTest {
@@ -144,6 +150,7 @@ class ShareViewModelTest {
         whileReading = { gate.await() }
         val model = model(); runCurrent()
         model.cancel(); gate.complete(Unit); runCurrent()
+        assertEquals("Leaving is not silent", listOf(ShareViewModel.INTERRUPTED), told)
         assertTrue(outbox.items().isEmpty())
         assertEquals(0, dispatched)
     }

@@ -31,6 +31,10 @@ nonisolated struct OutboxItem: Codable, Equatable, Identifiable, Sendable {
     var outcome: Outcome?
 
     var failed: Bool { if case .failed = outcome { true } else { false } }
+    var refused: Bool { if case .refused = outcome { true } else { false } }
+
+    /// A refused share belongs to no sign-in: there may be none, and nothing of it can be sent.
+    func belongs(to owner: String?) -> Bool { refused || self.owner == owner }
 
     static func owner(origin: String, token: String) -> String {
         SHA256.hash(data: Data("\(origin)\n\(token)".utf8)).map { String(format: "%02x", $0) }.joined()
@@ -97,7 +101,7 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     private var sessions: [String: URLSession] = [:]
     private var answers: [String: Data] = [:]
     private var wakeups: [String: @Sendable () -> Void] = [:]
-    private var settled: @Sendable () -> Void = { ShareOutbox.notify() }
+    private var settled: @Sendable () -> Void = { Task { await ShareOutbox.notify() } }
 
     private let configuration: @Sendable (String) -> URLSessionConfiguration
 
@@ -117,13 +121,13 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     /// Called after an outcome is stored. Until the app sets this, a notification says it.
     func onSettled(_ action: @escaping @Sendable () -> Void) { lock.withLock { settled = action } }
 
-    static func notify(_ body: String = "Open FerryDrop to see what happened to it.") {
+    static func notify(_ body: String = "Open FerryDrop to see what happened to it.") async {
         let content = UNMutableNotificationContent()
         content.title = "Check your share"
         content.body = body
         content.sound = .default
         // iOS drops this when notifications are not allowed. The app shows the outcome when it opens.
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification, content: content, trigger: nil))
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification, content: content, trigger: nil))
     }
 
     // MARK: Records
@@ -136,6 +140,12 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
 
     /// Takes the body over from the caller. The item has no record, and exists for nobody else, before `send`.
     func add(_ item: OutboxItem, body: TransferFile) throws {
+        let file = self.body(item.id, in: try prepared())
+        try FileManager.default.moveItem(at: body.url, to: file)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
+    }
+
+    private func prepared() throws -> URL {
         guard var directory else { throw ShareConnection.unavailable }
         // The system reads the body while the phone is locked in a pocket.
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -143,18 +153,20 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
-        let file = self.body(item.id, in: directory)
-        try FileManager.default.moveItem(at: body.url, to: file)
-        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
+        return directory
     }
 
     /// Keeps why a share could not be taken, for the app to show. Its reason can name a file, so the notification does not.
-    func refuse(_ owner: String, origin: String, reason: String) {
-        guard let directory, let url = URL(string: origin) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? save(OutboxItem(id: OutboxItem.newID(), owner: owner, origin: origin, timelineName: "", name: "", url: url, contentType: "",
-                             size: 0, isImage: false, batchID: nil, expiresIn: nil, outcome: .refused(reason)))
-        lock.withLock { settled }()
+    /// Returns once iOS has the notification: the extension ends right after.
+    func refuse(_ reason: String) async {
+        do {
+            let item = OutboxItem(id: OutboxItem.newID(), owner: "", origin: "", timelineName: "", name: "", url: try prepared(), contentType: "",
+                                  size: 0, isImage: false, batchID: nil, expiresIn: nil, outcome: .refused(reason))
+            try save(item)
+            await Self.notify()
+        } catch {
+            await Self.notify("It wasn’t sent. Share it again.") // Not even the reason could be stored, for example on a full phone.
+        }
     }
 
     func remove(_ items: [OutboxItem]) {
