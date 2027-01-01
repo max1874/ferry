@@ -8,8 +8,6 @@ nonisolated struct StagedFile: Sendable {
     let size: Int64
     let mediaType: String
     let boundary: String
-    var batchID: String?
-    var expiresIn: Int?
 
     static func copying(_ source: URL, name: String?, mediaType: String?, limit: Int64, check: () throws -> Void) throws -> Self {
         try check()
@@ -19,7 +17,7 @@ nonisolated struct StagedFile: Sendable {
         }
         let size = Int64(rawSize)
         guard (0...limit).contains(size) else { throw TransferIO.overLimit(source.lastPathComponent, limit: limit) }
-        let leaf = DroppedFile.named(name.flatMap { $0.isEmpty ? nil : $0 } ?? source.lastPathComponent, ending: source.pathExtension)
+        let leaf = TransferFile.safeLeaf(DroppedFile.named(name.flatMap { $0.isEmpty ? nil : $0 } ?? source.lastPathComponent, ending: source.pathExtension))
         let resolvedType = mediaType ?? (UTType(filenameExtension: (leaf as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream")
         let boundary = "Ferry-\(UUID().uuidString)"
         let body = try TransferFile(), output = try body.create()
@@ -34,13 +32,14 @@ nonisolated struct StagedFile: Sendable {
     }
 
     static func wrapping(_ data: Data, name: String, mediaType: String, limit: Int64, check: () throws -> Void) throws -> Self {
+        let leaf = TransferFile.safeLeaf(name)
         let size = Int64(data.count)
-        guard size <= limit else { throw TransferIO.overLimit(name, limit: limit) }
+        guard size <= limit else { throw TransferIO.overLimit(leaf, limit: limit) }
         try check()
         let boundary = "Ferry-\(UUID().uuidString)"
         let body = try TransferFile(), output = try body.create()
         defer { try? output.close() }
-        try output.write(contentsOf: SelectedFile.multipartHeader(boundary: boundary, name: name, mediaType: mediaType))
+        try output.write(contentsOf: SelectedFile.multipartHeader(boundary: boundary, name: leaf, mediaType: mediaType))
         for start in stride(from: data.startIndex, to: data.endIndex, by: 256 << 10) {
             try check()
             let end = min(start + (256 << 10), data.endIndex)
@@ -49,7 +48,7 @@ nonisolated struct StagedFile: Sendable {
         try output.write(contentsOf: SelectedFile.multipartTrailer(boundary: boundary))
         try output.close()
         try check()
-        return Self(body: body, name: name, size: size, mediaType: mediaType, boundary: boundary)
+        return Self(body: body, name: leaf, size: size, mediaType: mediaType, boundary: boundary)
     }
 
     @concurrent static func wrappingText(_ text: String, name: String, size: Int64) async throws -> Self {

@@ -18,7 +18,7 @@ struct ShareConnection: Codable, Equatable {
     /// True when the local password is enabled, so share confirmations keep the timeline name private.
     var locked: Bool?
 
-    var hidesTimeline: Bool { locked == true }
+    var hidesTimeline: Bool { locked != false }
 
     nonisolated static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
     static let changed = TransferIssue("Your connection or settings changed. Share again.")

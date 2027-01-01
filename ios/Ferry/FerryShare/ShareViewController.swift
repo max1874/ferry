@@ -8,6 +8,7 @@ import UIKit
 final class ShareViewController: UIViewController {
     private let state = ShareCapsuleState()
     private var work: Task<Void, Never>?
+    private var handedOver = false
     private var finished = false
     private var appeared: AsyncStream<Void>.Continuation?
     private var onScreen: Task<Void, Never>?
@@ -15,6 +16,7 @@ final class ShareViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        isModalInPresentation = true
         view.backgroundColor = .clear
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
         appeared = continuation
@@ -31,14 +33,15 @@ final class ShareViewController: UIViewController {
         host.didMove(toParent: self)
 
         let events = NotificationCenter.default
-        events.addObserver(self, selector: #selector(resign), name: .NSExtensionHostWillResignActive, object: extensionContext)
-        events.addObserver(self, selector: #selector(resign), name: .NSExtensionHostDidEnterBackground, object: extensionContext)
+        events.addObserver(self, selector: #selector(background), name: .NSExtensionHostDidEnterBackground, object: extensionContext)
 
         let providers = Self.providers(from: extensionContext)
         work = Task { [weak self] in
             guard let self else { return }
-            let outcome = await ShareIntake().run(providers)
-            guard !self.finished else { return }
+            let outcome = await ShareIntake().run(providers) { [weak self] in
+                self?.handedOver = true
+            }
+            guard !self.finished, !Task.isCancelled else { return }
             self.state.progress = outcome
             await self.onScreen?.value
             let hold: Duration = switch outcome {
@@ -64,6 +67,12 @@ final class ShareViewController: UIViewController {
         appeared = nil
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        appeared?.finish()
+        appeared = nil
+    }
+
     /// iOS wraps a share extension in an opaque sheet card. Clearing it lets only the capsule appear over the source app.
     private func clearHostCard() {
         if let hostCard {
@@ -77,8 +86,20 @@ final class ShareViewController: UIViewController {
         card.backgroundColor = .clear
     }
 
-    @objc private func resign() {
-        finish()
+    @objc private func background() {
+        guard !finished else { return }
+        if handedOver {
+            finish()
+            return
+        }
+        // Let `ShareIntake.run` finish recording the refusal and notification before closing the extension.
+        appeared?.finish()
+        appeared = nil
+        work?.cancel()
+        Task { [weak self] in
+            await self?.work?.value
+            self?.finish()
+        }
     }
 
     private func dismissIfFinished() {

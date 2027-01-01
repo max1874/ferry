@@ -54,10 +54,14 @@ internal class ShareViewModel(
         when (request) {
             is IncomingShare -> task = scope.launch {
                 var end = INTERRUPTED
+                var committed = false
                 ShareOutbox.copying.update { it + 1 }
                 // Assigned before a cancellation is noticed, so a share already on its way is never called unsent.
-                try { withContext(io) { end = take(request) } } finally {
+                try {
+                    withContext(io) { end = take(request) { committed = true } }
+                } finally {
                     ShareOutbox.copying.update { it - 1 }
+                    if (committed && end === INTERRUPTED) end = ShareResult(true, "Sending in background")
                     finish(end)
                 }
             }
@@ -70,7 +74,7 @@ internal class ShareViewModel(
         tell(end)
     }
 
-    private suspend fun take(share: IncomingShare): ShareResult = coroutineScope {
+    private suspend fun take(share: IncomingShare, onCommitted: () -> Unit): ShareResult = coroutineScope {
         val copied = mutableListOf<SelectedContent>()
         val added = mutableListOf<OutboxItem>()
         var failure = "Not sent. Open FerryDrop and connect to a server first."
@@ -121,6 +125,7 @@ internal class ShareViewModel(
                 outbox.commit(added)
                 added.clear()
                 dispatch()
+                onCommitted()
                 // Behind a local password the name stays inside the app.
                 val open = runCatching { settings.read() == null }.getOrDefault(false)
                 if (confirmWaitMs <= 0L) return@coroutineScope ShareResult(true, "Sending in background")

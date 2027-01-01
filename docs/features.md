@@ -39,7 +39,7 @@ That is all: FerryDrop starts sending at once with no extra button to tap, shows
 
 If the source app does not grant read access to every selected file on Android, FerryDrop says so in a short message and sends nothing. Try sharing the files again from the source app or from a file manager.
 
-Once the menu has closed you can lock the phone or use another app. On Android, going back while the spinner shows sends nothing. If the server cannot be reached, the phone keeps trying for about an hour (longer for very large files on iPhone).
+Once the menu has closed you can lock the phone or use another app. On Android, going back while copying sends nothing; once handed off, the upload continues in the background. If the server cannot be reached, the phone keeps trying for about an hour (longer for very large files on iPhone).
 
 Both phones wait briefly for the server's confirmation. When the upload finishes right away, they confirm **Sent to `<timeline>`** (or **Sent to FerryDrop** if you use a local password) and close; slower or offline shares say **Sending in background** and continue after the sheet closes. If something was not sent, or a photo arrived as a file, you get a notification when you have allowed them, and FerryDrop shows it when you open it. If the content could not even be read, share it again from the source app. Otherwise **Try again** sends the item again, **Don't send** deletes it from the phone, and **Not now** asks again the next time you open the app. Trying again does not create a second message on a Server from 1.0.16 on; an older Server can store one twice if the connection dropped after it had received everything.
 

@@ -157,7 +157,11 @@ internal suspend fun ShareOutbox.deliver(service: FerryService, token: (OutboxIt
     while (true) {
         val item = items().firstOrNull { it.outcome == null } ?: return
         val credential = token(item)
-        if (credential == null) { remove(listOf(item)); continue }
+        if (credential == null) {
+            remove(listOf(item))
+            ShareOutbox.answered.tryEmit(item.id to ShareOutcome(true, "This device is no longer connected to ${item.origin}."))
+            continue
+        }
         val outcome = try {
             send(service, item, credential)
         } catch (error: CancellationException) { throw error }
@@ -185,8 +189,13 @@ internal suspend fun ShareOutbox.deliver(service: FerryService, token: (OutboxIt
         }
         update(item.copy(outcome = outcome))
         // The server ignores expiries. Do not send it the rest of a share that asked for one.
-        if (outcome.message == EXPIRY_IGNORED) items().filter { it.outcome == null && it.expiresIn != null }
-            .forEach { update(it.copy(outcome = ShareOutcome(true, "Sending was interrupted."))) }
+        if (outcome.message == EXPIRY_IGNORED) {
+            val interrupted = ShareOutcome(true, "Sending was interrupted.")
+            items().filter { it.outcome == null && it.expiresIn != null }.forEach {
+                update(it.copy(outcome = interrupted))
+                ShareOutbox.answered.tryEmit(it.id to interrupted)
+            }
+        }
         ShareOutbox.answered.tryEmit(item.id to outcome)
         ShareOutbox.settled.update { it + 1 }
         settled()

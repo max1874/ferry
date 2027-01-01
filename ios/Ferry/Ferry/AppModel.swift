@@ -245,7 +245,7 @@ final class AppModel {
         deviceName = UIDevice.current.name
         localLock.privacyChanged = { [weak self] in
             self?.notifier.clear()
-            self?.publishShareConnection()
+            self?.updateShareLock()
         }
         if localLock.hidesNotificationPreviews { notifier.clear() }
     }
@@ -268,6 +268,22 @@ final class AppModel {
                                 locked: localLock.enabled).save(to: shareFile)
             // A share for another server or an earlier sign-in can no longer be sent.
             outbox.remove(outbox.items().filter { !$0.belongs(to: shareOwner) })
+        } catch {
+            credentialWarning = "Could not update sharing: \(error.localizedDescription)"
+        }
+    }
+
+    /// Updates the local-lock privacy flag in place when offline so changing the password never breaks sharing.
+    private func updateShareLock() {
+        if sessionConfirmed {
+            publishShareConnection()
+            return
+        }
+        guard let shareFile, var record = try? ShareConnection.load(from: shareFile) else { return }
+        record.locked = localLock.enabled
+        do {
+            try ShareConnection.remove(at: shareFile)
+            try record.save(to: shareFile)
         } catch {
             credentialWarning = "Could not update sharing: \(error.localizedDescription)"
         }

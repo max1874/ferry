@@ -99,6 +99,23 @@ class ShareViewModelTest {
         val rejected = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { launch { deliver() } }
         runCurrent()
         assertEquals(ShareResult(false, "“receipt.pdf” is larger than this server accepts."), rejected.result.value)
+
+        // Cancelling during the post-commit confirmation wait never claims the share was not sent.
+        action = {}
+        outbox.remove(outbox.items())
+        val backedOut = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { dispatched++ }
+        runCurrent()
+        assertNull(backedOut.result.value)
+        backedOut.cancel()
+        runCurrent()
+        assertEquals(ShareResult(true, "Sending in background"), backedOut.result.value)
+        assertEquals(0, deliver())
+
+        // A multi-file share whose remaining items are interrupted by an ignored expiry fails right away.
+        settings.display = settings.display.copy(defaultExpiry = 3600)
+        val expiryFailed = model(IncomingShare(listOf(pdf, photo)), confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { launch { deliver() } }
+        runCurrent()
+        assertEquals(ShareResult(false, "Sending was interrupted."), expiryFailed.result.value)
     }
 
     @Test fun aShareGoesToTheTimelineLastOpenAndIsSentOnce() = runTest {

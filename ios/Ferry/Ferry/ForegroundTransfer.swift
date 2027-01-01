@@ -23,10 +23,15 @@ nonisolated final class TransferFile: Equatable, Identifiable, Sendable {
     let directory: URL
     let url: URL
     init(name: String = "bytes") throws {
-        let leaf = name.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || "/\\:".unicodeScalars.contains($0) ? "_" : String($0) }.joined()
         directory = try Self.base.get().appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        url = directory.appendingPathComponent(["", ".", ".."].contains(leaf) ? "file" : leaf, isDirectory: false)
+        url = directory.appendingPathComponent(Self.safeLeaf(name), isDirectory: false)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    }
+
+    /// Strips path separators, colons, control characters and dot-directory names so a filename is safe on disk and in multipart headers.
+    static func safeLeaf(_ name: String) -> String {
+        let leaf = name.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || "/\\:".unicodeScalars.contains($0) ? "_" : String($0) }.joined()
+        return ["", ".", ".."].contains(leaf) ? "file" : leaf
     }
     deinit { try? FileManager.default.removeItem(at: directory) }
 
