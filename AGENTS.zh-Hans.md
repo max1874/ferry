@@ -13,7 +13,7 @@
 - **Decided（2026-09-14）**：监听地址交给部署者选择，以选项提供而不是强制限制。带 `-lan` 时，Ferry 接受 `0.0.0.0` / `[::]`；Docker 里对应 `FERRY_LISTEN_HOST`，默认值仍是容器唯一的 IP。不带 `-lan` 时，Ferry 仍然只监听 loopback，主机名和公网地址仍被拒绝。
 - **Decided（2026-09-11）**：iOS 走 TestFlight 分发。App Store Connect 记录已建，商店名 `FerryDrop`（`Ferry` 在 en-US 等 locale 已被其他开发者账号占用），Bundle ID `com.max1874.ferrydrop`，`1.0.0 (1)` 已在内部测试。
 - **Decided（2026-10-08）**：iOS 桌面名（`CFBundleDisplayName`）是 `FerryDrop`，与商店名、Bundle ID 是同一个词。此前是 `Ferry`，桌面图标和商店页的名字对不上。App 内标题和 Android 应用名也是 `FerryDrop`。**Observed（2026-10-08）**：项目、Server、Web 应用和仓库仍叫 Ferry。
-- **Decided（2026-09-15）**，取代 2026-09-11 的「不上架 App Store」：iOS 将在除中国大陆以外的所有 App Store 地区上架。中国大陆区需要 ICP 备案号；Ferry 没有备案，选择不上大陆区，而不是去办理备案。目前还没有提交任何审核。提交遵循“每次合入即发版”规则（Decided 2026-12-19，见“工作方式”）；App 审核需要能让审核员连上 Ferry Server 使用 App，而 Ferry 不支持暴露到公网。**Decided（2026-09-15）**：第一次提交给审核员提供演示视频，并在审核备注里说明如何运行 Ferry Server；不提供公网演示服务器，也不在 App 里加演示模式。**Decided（2026-10-19）**，在任何提交发生之前取代了上面的方案：第一次提交就使用只供审核的演示服务器，即 Caddy TLS 后面的 Ferry Server `https://ferry.doudou.website`，设共享密码，通过登录信息和审核备注提供给审核员；审核结束后删除。这是「不支持暴露到公网」的唯一例外：它不承载用户数据，也不改变 Ferry 支持的部署方式。**Decided（2026-12-01）**，取代「审核结束后删除」：演示服务器保留给以后每次审核，每次提交前升级到当前的 Ferry Server。**Decided（2026-12-17）**，取代 2026-12-01 的决定：提交不再依赖演示服务器；从 FerryDrop 1.0.4 起，审核备注请审核员用已发布的 Compose 部署包自己运行 Ferry Server，不提供登录信息。服务器、流量上限和操作手册在私有知识库里。分发所需的 Team ID、ExportOptions 与流水线都在账号侧的私有知识库，不进本仓库。
+- **Decided（2026-09-15）**，取代 2026-09-11 的「不上架 App Store」：iOS 将在除中国大陆以外的所有 App Store 地区上架。中国大陆区需要 ICP 备案号；Ferry 没有备案，选择不上大陆区，而不是去办理备案。提交遵循“每次合入即发版”规则（Decided 2026-12-19，见“工作方式”）；App 审核需要能让审核员连上 Ferry Server 使用 App，而 Ferry 不支持暴露到公网。**Decided（2026-12-17）**：提交不用演示服务器；从 FerryDrop 1.0.4 起，审核备注请审核员用已发布的 Compose 部署包自己运行 Ferry Server，不提供登录信息。分发所需的 Team ID、ExportOptions 与流水线都在账号侧的私有知识库，不进本仓库。
 - 局域网 TLS 与跨设备剪贴板同步在 2026-09-08 实现过一次，2026-09-09 整体撤回。重新提案前必须先读 `docs/clipboard-sync.md`，那里有撤回理由和已经跑过的实测；不要重跑同样的测量再得出同样的结论。Ferry 只在用户点复制控件时写剪贴板，只在用户自己在消息框里执行「粘贴」时读剪贴板（`docs/native-image-paste.zh-Hans.md`）。
 
 ## 产品核心先于功能
@@ -66,15 +66,10 @@
 
 ## 模拟器与机器负载（硬约束）
 
-- 开 Simulator、往 Max 的 iPhone 装机、截图或测性能之前，先读 `~/Projects/Repo/apple-developer/knowledge/devices.md`。整机限额只记在那里：同时能开几台 Simulator（别的会话开的也算）、复用常驻设备而不是新建、同时只跑 1 个 `xcodebuild`。不要抄进本文件。2026-10-19 本文件里一份过期的副本让截图会话新建了设备，新设备首次开机把负载冲到 53。
 - 禁止并行构建或并行 UI 测试。不得删除用户已有设备或数据。
 - 不主动触发 `mediaanalysisd`：不要批量向照片库导入媒体，不导入大图或视频。确需媒体验收时，复用一次性 seed，数量和尺寸压到能证明行为的最小值。
 - 截图只保留关键验收点，全部写入仓库外临时目录，或仓库内以 `.noindex` 结尾且被 git 忽略的 artifacts 目录。
 - 不启动与任务无关的常驻重负载进程。
-
-## Apple 账号
-
-- 涉及 Apple 账号、App Store 发布与名称、Developer ID 签名或公证时，先读 `~/Projects/Repo/apple-developer/knowledge/README.md`；名称查询或占用再读该仓库的 `.agents/skills/ios-app-name/SKILL.md`。Ferry 自身的构建和发布流程仍以本仓库规则为准。
 
 ## 验证标准
 
