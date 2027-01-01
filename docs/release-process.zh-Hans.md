@@ -153,6 +153,13 @@
 - **实测（2026-12-27）**：FerryDrop iOS 1.0.9 (11) 从发布提交构建，已进入内部 TestFlight，并已提交 App Review。上传前读取了签名后的应用和分享扩展：两者都带有 App Group、共用的钥匙串访问组和相同的版本号。**Decided（2026-12-27）**：这一版接受 iOS 模拟器上的分享检查，代替「iOS 分享扩展」一节要求的真机检查；没有在 iPhone 真机上试过分享。iOS 1.0.8 (10) 在 1.0.13 记录写完之后上传并提交，现已在售。
 - **实测（2026-12-27）**：维护者自己的部署备份后，在同一个数据卷上从 1.0.13 换到 `ghcr.io/max1874/ferry:1.0.14`，容器报告 revision `e42a16f4`，升级前后都是 100 条消息、17 台设备、88 个文件，每个文件都与备份逐字节一致。
 
+## 1.0.18 记录
+
+- **Observed（2027-01-02）**：`v1.0.18` 指向 `bf19e0fb9cdd87adc79fec87fc9f445490a5a258`，包含 #145（iPhone 上轻提示浮动胶囊、短等服务器回执确认与单遍流式上传，以及 Android 同步确认）。Server 和 Web 应用没有变化。[CI 53164988405](https://github.com/max1874/ferry/actions/runs/53164988405) 六项任务全部通过。[发布 53167503083](https://github.com/max1874/ferry/actions/runs/53167503083) 以 `sha256:50e01ba03d4fbcd9e499477adb22ef4404b62f82c2144925be074bf453a7090b` 发布了候选镜像。Compose 下载包和 APK 都能匿名下载，下载包里写的镜像是 `ghcr.io/max1874/ferry:1.0.18`。
+- **Observed（2027-01-02）**：`FerryDrop-1.0.18-16.apk`（SHA-256 `0348d148adbe42fff46d9f8b6f0b01d5969e289956fd1eaa9a68abb95e09e90e`，证书 SHA-256 `e4d615cd77de880201c044034090bb9340a5af11c887b03d006310a00d2786ff`，与 1.0.17 (15) 相同）从发布提交构建，发布的下载文件与它逐字节一致。它只凭 CI 发布：没有在 Android 设备上试过其中任何内容。
+- **Observed（2027-01-02）**：FerryDrop iOS 1.0.18 (16) 从发布提交构建，已进入内部 TestFlight（`VALID`）；签名后的应用和分享扩展都带有 App Group、共用的钥匙串访问组和相同的版本号（`get-task-allow=false`）。分享在 iOS 模拟器里实测过（浅色与深色、Photos 照片、Safari 链接、断网转后台与恢复、未连接失败提示），没有在 iPhone 真机上用过。`v1.0.18` 发布后已提交 App Review（`WAITING_FOR_REVIEW`，`AFTER_APPROVAL`）；在售的是 1.0.17。
+- **Observed（2027-01-02）**：维护者自己的部署在备份后，于同一数据卷上从 1.0.17 升级到 `ghcr.io/max1874/ferry:1.0.18`；容器报告的 revision 是 `bf19e0fb`，`/healthz` 返回 `{"status":"ok"}`。
+
 ## 1.0.17 记录
 
 - **Observed（2026-12-31）**：`v1.0.17` 指向 `b3cf67e13e035d921a81c7132646438873e6253f`，包含 #142（两种手机上点一下分享菜单就收起，分享发到最近打开的普通时间线）。Server 和 Web 应用没有变化。[CI 52894763762](https://github.com/max1874/ferry/actions/runs/52894763762) 六项任务全部通过。[发布 52897507658](https://github.com/max1874/ferry/actions/runs/52897507658) 以 `sha256:c5a2d6e58cc40b1115ca4388dc22269b263642493ec279bb00ff8eb3f3e83ad0` 发布了候选镜像。匿名读取镜像仓库，该摘要下有 `amd64` 和 `arm64`；Compose 下载包和 APK 都能匿名下载，下载包里写的镜像是 `ghcr.io/max1874/ferry:1.0.17`。
