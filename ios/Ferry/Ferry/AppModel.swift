@@ -243,7 +243,10 @@ final class AppModel {
         expiryDefault = MessageExpiry.stored(defaults.integer(forKey: LocalPreferences.expiryDefaultKey))
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
-        localLock.privacyChanged = { [weak self] in self?.notifier.clear() }
+        localLock.privacyChanged = { [weak self] in
+            self?.notifier.clear()
+            self?.publishShareConnection()
+        }
         if localLock.hidesNotificationPreviews { notifier.clear() }
     }
 
@@ -261,7 +264,8 @@ final class AppModel {
             let last = !timeline.protected ? timeline.id : previous?.deviceID == currentDevice.id ? previous?.destination?.id : nil
             let room = timelines.first { $0.id == last && !$0.protected } ?? .defaultTimeline
             try ShareConnection(origin: endpoint.origin, deviceID: currentDevice.id, expiresIn: expiry,
-                                destination: ShareTimeline(id: room.id, name: room.name), fileLimit: maxFileBytes).save(to: shareFile)
+                                destination: ShareTimeline(id: room.id, name: room.name), fileLimit: maxFileBytes,
+                                locked: localLock.enabled).save(to: shareFile)
             // A share for another server or an earlier sign-in can no longer be sent.
             outbox.remove(outbox.items().filter { !$0.belongs(to: shareOwner) })
         } catch {

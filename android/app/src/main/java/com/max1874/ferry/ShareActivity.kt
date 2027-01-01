@@ -83,7 +83,7 @@ class ShareActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) { model.cancel(); finish() }
         val progress = ProgressBar(this).apply { visibility = View.INVISIBLE; contentDescription = "Preparing to share" }
         setContentView(progress)
-        lifecycleScope.launch { delay(600); progress.visibility = View.VISIBLE }
+        lifecycleScope.launch { delay(300); progress.visibility = View.VISIBLE }
         lifecycleScope.launch {
             model.result.filterNotNull().first()
             finish()

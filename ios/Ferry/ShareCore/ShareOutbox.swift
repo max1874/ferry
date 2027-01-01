@@ -102,6 +102,7 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
     private var answers: [String: Data] = [:]
     private var wakeups: [String: @Sendable () -> Void] = [:]
     private var settled: @Sendable () -> Void = { Task { await ShareOutbox.notify() } }
+    private var listeners: [UUID: @Sendable (String, OutboxItem.Outcome?) -> Void] = [:]
 
     private let configuration: @Sendable (String) -> URLSessionConfiguration
 
@@ -120,6 +121,17 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
 
     /// Called after an outcome is stored. Until the app sets this, a notification says it.
     func onSettled(_ action: @escaping @Sendable () -> Void) { lock.withLock { settled = action } }
+
+    /// Called with each settled item ID and outcome while a share confirmation is waiting.
+    func addAnswerListener(_ action: @escaping @Sendable (String, OutboxItem.Outcome?) -> Void) -> UUID {
+        let token = UUID()
+        lock.withLock { listeners[token] = action }
+        return token
+    }
+
+    func removeAnswerListener(_ token: UUID) {
+        _ = lock.withLock { listeners.removeValue(forKey: token) }
+    }
 
     static func notify(_ body: String = "Open FerryDrop to see what happened to it.") async {
         let content = UNMutableNotificationContent()
@@ -268,7 +280,14 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
         // An answer that comes late still corrects a share counted as lost. Another failure adds nothing.
         if item.outcome != nil, case .failed = outcome { return }
         item.outcome = outcome
-        guard outcome != nil else { return remove([item].map { var done = $0; done.session = ""; return done }) }
+        let notifyListeners = {
+            for listener in self.lock.withLock({ Array(self.listeners.values) }) { listener(id, outcome) }
+        }
+        guard outcome != nil else {
+            remove([item].map { var done = $0; done.session = ""; return done })
+            notifyListeners()
+            return
+        }
         try? save(item)
         if case .notice = outcome, let directory { try? FileManager.default.removeItem(at: body(id, in: directory)) }
         // The server ignores expiries. Do not send it the rest of a share that asked for one.
@@ -277,6 +296,7 @@ nonisolated final class ShareOutbox: NSObject, URLSessionDataDelegate, @unchecke
                 for task in tasks where task.taskDescription.flatMap(load)?.expiresIn != nil { task.cancel() }
             }
         }
+        notifyListeners()
         lock.withLock { settled }()
     }
 
