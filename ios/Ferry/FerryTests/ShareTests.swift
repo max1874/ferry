@@ -21,38 +21,44 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 
 @MainActor final class ShareTests: XCTestCase {
     func testConfirmationReportsSentBackgroundAndFailure() async throws {
-        let unlocked = try await Fixture(destination: ShareTimeline(id: ShareProtocol.destination, name: "Receipts"), locked: false)
-        let sent = await unlocked.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        let receipts = ShareTimeline(id: ShareProtocol.destination, name: "Receipts")
+        let unlocked = try await Fixture(destination: receipts, locked: false)
+        let sent = try await unlocked.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
         XCTAssertEqual(sent, .sent(timeline: "Receipts"))
         XCTAssertEqual(sent.text, "Sent to Receipts")
         XCTAssertTrue(unlocked.outbox.items().isEmpty)
 
         // A record from 1.0.17 carries no `locked` flag and must fail closed.
-        let legacy = try await Fixture(destination: ShareTimeline(id: ShareProtocol.destination, name: "Receipts"), locked: nil)
-        let legacySent = await legacy.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        let legacy = try await Fixture(destination: receipts, locked: nil)
+        let legacySent = try await legacy.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
         XCTAssertEqual(legacySent, .sent(timeline: nil))
         XCTAssertEqual(legacySent.text, "Sent to FerryDrop")
 
-        let locked = try await Fixture(destination: ShareTimeline(id: ShareProtocol.destination, name: "Receipts"), locked: true)
-        let privateSent = await locked.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        let locked = try await Fixture(destination: receipts, locked: true)
+        let privateSent = try await locked.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
         XCTAssertEqual(privateSent, .sent(timeline: nil))
         XCTAssertEqual(privateSent.text, "Sent to FerryDrop")
 
-        let slow = try await Fixture(destination: ShareProtocol.destination, name: "Receipts", locked: false)
+        let slow = try await Fixture(destination: receipts, locked: false)
         let gate = DispatchSemaphore(value: 0)
+        var released = false
         ShareProtocol.gate = gate
-        defer { ShareProtocol.gate = nil; gate.signal() }
-        let continuing = await slow.run([provider("receipt.pdf", .pdf, bytes: [1, 2])], wait: .milliseconds(50))
+        defer {
+            ShareProtocol.gate = nil
+            if !released { gate.signal() }
+        }
+        let continuing = try await slow.run([provider("receipt.pdf", .pdf, bytes: [1, 2])], wait: .milliseconds(50))
         XCTAssertEqual(continuing, .continuing)
         XCTAssertEqual(continuing.text, "Sending in background")
+        released = true
         gate.signal()
         await slow.settle(0)
         XCTAssertEqual(ShareProtocol.posts.count, 1)
 
         ShareProtocol.gate = nil
-        let rejected = try await Fixture(destination: ShareTimeline(id: ShareProtocol.destination, name: "Receipts"), locked: false)
+        let rejected = try await Fixture(destination: receipts, locked: false)
         ShareProtocol.refusal = (413, "payload_too_large")
-        let failed = await rejected.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        let failed = try await rejected.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
         XCTAssertEqual(failed, .failed(ShareIntake.failureCaption))
         XCTAssertEqual(rejected.outbox.items().count, 1)
     }
@@ -460,7 +466,7 @@ private nonisolated final class ShareProtocol: URLProtocol, @unchecked Sendable 
             }
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        let reply = { [weak self] in
+        let reply: @Sendable () -> Void = { [weak self] in
             guard let self, !self.lock.withLock({ self.stopped }) else { return }
             self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             self.client?.urlProtocol(self, didLoad: Data(body.utf8))
