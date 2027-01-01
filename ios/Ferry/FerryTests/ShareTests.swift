@@ -20,6 +20,63 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 }
 
 @MainActor final class ShareTests: XCTestCase {
+    func testConfirmationReportsSentBackgroundAndFailure() async throws {
+        let receipts = ShareTimeline(id: ShareProtocol.destination, name: "Receipts")
+        let unlocked = try await Fixture(destination: receipts, locked: false)
+        let sent = try await unlocked.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        XCTAssertEqual(sent, .sent(timeline: "Receipts"))
+        XCTAssertEqual(sent.text, "Sent to Receipts")
+        XCTAssertTrue(unlocked.outbox.items().isEmpty)
+
+        // A record from 1.0.17 carries no `locked` flag and must fail closed.
+        let legacy = try await Fixture(destination: receipts, locked: nil)
+        let legacySent = try await legacy.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        XCTAssertEqual(legacySent, .sent(timeline: nil))
+        XCTAssertEqual(legacySent.text, "Sent to FerryDrop")
+
+        let locked = try await Fixture(destination: receipts, locked: true)
+        let privateSent = try await locked.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        XCTAssertEqual(privateSent, .sent(timeline: nil))
+        XCTAssertEqual(privateSent.text, "Sent to FerryDrop")
+
+        let slow = try await Fixture(destination: receipts, locked: false)
+        let gate = DispatchSemaphore(value: 0)
+        var released = false
+        ShareProtocol.gate = gate
+        defer {
+            ShareProtocol.gate = nil
+            if !released { gate.signal() }
+        }
+        let continuing = try await slow.run([provider("receipt.pdf", .pdf, bytes: [1, 2])], wait: .milliseconds(50))
+        XCTAssertEqual(continuing, .continuing)
+        XCTAssertEqual(continuing.text, "Sending in background")
+        released = true
+        gate.signal()
+        await slow.settle(0)
+        XCTAssertEqual(ShareProtocol.posts.count, 1)
+
+        ShareProtocol.gate = nil
+        let rejected = try await Fixture(destination: receipts, locked: false)
+        ShareProtocol.refusal = (413, "payload_too_large")
+        let failed = try await rejected.run([provider("receipt.pdf", .pdf, bytes: [1, 2])])
+        XCTAssertEqual(failed, .failed(ShareIntake.failureCaption))
+        XCTAssertEqual(rejected.outbox.items().count, 1)
+    }
+
+    func testStagedShareSanitizesFilenameAndWritesValidMultipartOnce() async throws {
+        let source = try provider("Statement 12/31", .pdf, bytes: [0x25, 0x50, 0x44, 0x46])
+        guard case .files(let files) = try await ShareRequest.stage([source], limit: 64),
+              let staged = files.first else { return XCTFail("Expected staged file") }
+        XCTAssertEqual(staged.name, "Statement 12_31.pdf")
+        XCTAssertEqual(staged.mediaType, "application/pdf")
+        XCTAssertEqual(staged.size, 4)
+        let raw = try Data(contentsOf: staged.body.url)
+        let expected = SelectedFile.multipartHeader(boundary: staged.boundary, name: "Statement 12_31.pdf", mediaType: "application/pdf")
+            + Data([0x25, 0x50, 0x44, 0x46])
+            + SelectedFile.multipartTrailer(boundary: staged.boundary)
+        XCTAssertEqual(raw, expected)
+    }
+
     func testAShareGoesToTheTimelineLastOpenAndIsSentOnce() async throws {
         let share = try await Fixture(destination: ShareTimeline(id: ShareProtocol.destination, name: "Receipts"))
         try await share.send([provider("receipt.pdf", .pdf, bytes: [1, 2]), provider("camera.png", .png, bytes: [3, 4, 5])])
@@ -336,19 +393,26 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
     let settings: TransferFile, directory: TransferFile
     let outbox: ShareOutbox
 
-    init(destination: ShareTimeline? = nil) async throws {
+    init(destination: ShareTimeline? = nil, locked: Bool? = nil) async throws {
         settings = try TransferFile()
         directory = try TransferFile()
-        try ShareConnection(origin: "http://example.test", deviceID: "phone", expiresIn: 300, destination: destination, fileLimit: 32).save(to: settings.url)
+        try ShareConnection(origin: "http://example.test", deviceID: "phone", expiresIn: 300,
+                            destination: destination, fileLimit: 32, locked: locked).save(to: settings.url)
         ShareProtocol.posts = []
         ShareProtocol.reads = 0
         ShareProtocol.refusal = nil
+        ShareProtocol.gate = nil
         outbox = ShareOutbox(directory: directory.url) { _ in ShareProtocol.configuration }
         outbox.onSettled {}
     }
 
     func send(_ providers: [NSItemProvider]) async {
         await ShareIntake(store: ShareConnectionStore(file: settings.url, credentials: ShareCredentials()), outbox: outbox).take(providers)
+    }
+
+    func run(_ providers: [NSItemProvider], wait: Duration = .seconds(2)) async -> ShareProgress {
+        await ShareIntake(store: ShareConnectionStore(file: settings.url, credentials: ShareCredentials()), outbox: outbox)
+            .run(providers, wait: wait)
     }
 
     /// Waits until every item has its answer and `left` of them remain.
@@ -374,6 +438,9 @@ private nonisolated final class ShareProtocol: URLProtocol, @unchecked Sendable 
     nonisolated(unsafe) static var posts: [URLRequest] = []
     nonisolated(unsafe) static var reads = 0
     nonisolated(unsafe) static var refusal: (status: Int, code: String)?
+    nonisolated(unsafe) static var gate: DispatchSemaphore?
+    private let lock = NSLock()
+    private var stopped = false
     static var configuration: URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ShareProtocol.self]
@@ -381,7 +448,7 @@ private nonisolated final class ShareProtocol: URLProtocol, @unchecked Sendable 
     }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() { lock.withLock { stopped = true } }
     override func startLoading() {
         let body: String
         var status = 200
@@ -399,8 +466,19 @@ private nonisolated final class ShareProtocol: URLProtocol, @unchecked Sendable 
             }
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let reply: @Sendable () -> Void = { [weak self] in
+            guard let self, !self.lock.withLock({ self.stopped }) else { return }
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data(body.utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        if let gate = Self.gate {
+            DispatchQueue.global().async {
+                _ = gate.wait(timeout: .now() + 5)
+                reply()
+            }
+        } else {
+            reply()
+        }
     }
 }

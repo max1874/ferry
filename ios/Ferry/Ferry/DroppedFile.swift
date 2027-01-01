@@ -26,7 +26,7 @@ nonisolated final class DroppedFile: Equatable, Sendable {
         let copy = try TransferFile(name: leaf), output = try copy.create()
         defer { try? output.close() }
         let input = try TransferIO.regularFile(source); defer { try? input.close() }
-        try TransferIO.read(input, into: output, limit: limit, expected: Int64(size), check: check)
+        try TransferIO.read(input, into: output, limit: limit, expected: Int64(size), hashing: false, check: check)
         try output.close()
         try check()
         owner = copy
@@ -58,9 +58,20 @@ enum DropIntake {
     /// meaningful file name; `keepsFileName` is for sources whose files do.
     static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil,
                      keepsFileName: Bool = false) async throws -> SelectedFile {
+        try await load(provider, preferredType: preferredType, keepsFileName: keepsFileName) { url, name, mediaType, check in
+            try queued(DroppedFile(copying: url, name: name, limit: limit, check: check), mediaType: mediaType)
+        }
+    }
+
+    static func load<Output: Sendable>(
+        _ provider: NSItemProvider,
+        preferredType: UTType? = nil,
+        keepsFileName: Bool = false,
+        receive: @escaping @Sendable (_ url: URL, _ name: String?, _ mediaType: String?, _ check: () throws -> Void) throws -> Output
+    ) async throws -> Output {
         let pasted = keepsFileName ? nil : preferredType.flatMap { $0.preferredFilenameExtension }.map { "image." + $0 }
         let name = provider.suggestedName ?? pasted
-        let job = ProviderLoad<SelectedFile>()
+        let job = ProviderLoad<Output>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
@@ -70,7 +81,7 @@ enum DropIntake {
                             try job.check()
                             if let error { throw error }
                             guard let url else { throw DropIssue("The dropped file could not be read.") }
-                            return try queued(DroppedFile(copying: url, name: name, limit: limit, check: job.check), mediaType: preferredType?.preferredMIMEType)
+                            return try receive(url, name, preferredType?.preferredMIMEType, job.check)
                         })
                     })
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -83,7 +94,7 @@ enum DropIntake {
                             let scoped = url.startAccessingSecurityScopedResource()
                             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                             guard scoped else { throw DropIssue("Ferry did not receive access to this dropped URL. Use Attach file instead.") }
-                            return try queued(DroppedFile(copying: url, name: nil, limit: limit, check: job.check))
+                            return try receive(url, nil, nil, job.check)
                         })
                     }
                 } else { job.complete(.failure(DropIssue("Drop files, not text or links."))) }

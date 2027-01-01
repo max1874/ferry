@@ -28,7 +28,7 @@ On Android, another installed app can also start a share itself with its own con
 
 On Android, FerryDrop uses the temporary read access the source app grants for the files you select. Sharing does not require access to your entire photo library or device storage.
 
-On iOS the app and its share extension share a protected cache containing the server address, device ID, the ID and name of that timeline, file size limit and default expiry. The extension reads the existing device token from the Keychain. The cache does not contain the token. iOS itself carries out the upload, so it holds the request, including the token, until the upload ends.
+On iOS the app and its share extension share a protected cache containing the server address, device ID, the ID and name of that timeline, file size limit, default expiry and whether a local password is set. The extension reads the existing device token from the Keychain. The cache does not contain the token. iOS itself carries out the upload, so it holds the request, including the token, until the upload ends.
 
 ## Voice and camera capture
 

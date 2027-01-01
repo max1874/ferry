@@ -40,13 +40,21 @@ extension SelectedFile {
     /// The app and its extension build the same upload body. The app sends it itself, the
     /// extension leaves it to the system (`ShareOutbox`).
     @MainActor func multipartBody(boundary: String) async throws -> TransferFile {
-        let header = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(Self.safeFilename(name))\"\r\nContent-Type: \(Self.safeMediaType(mediaType))\r\n\r\n".utf8)
-        return try await TransferIO.multipart(self, header: header, trailer: Data("\r\n--\(boundary)--\r\n".utf8))
+        let header = Self.multipartHeader(boundary: boundary, name: name, mediaType: mediaType)
+        return try await TransferIO.multipart(self, header: header, trailer: Self.multipartTrailer(boundary: boundary))
+    }
+
+    nonisolated static func multipartHeader(boundary: String, name: String, mediaType: String) -> Data {
+        Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(name))\"\r\nContent-Type: \(safeMediaType(mediaType))\r\n\r\n".utf8)
+    }
+
+    nonisolated static func multipartTrailer(boundary: String) -> Data {
+        Data("\r\n--\(boundary)--\r\n".utf8)
     }
 
     /// A media type goes into a multipart header line, so anything that could
     /// end that line or is not a plain `type/subtype` falls back to bytes.
-    private static func safeMediaType(_ value: String) -> String {
+    private nonisolated static func safeMediaType(_ value: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "!#$&^_.+-/"))
         guard value.split(separator: "/").count == 2, value.unicodeScalars.allSatisfy(allowed.contains) else {
             return "application/octet-stream"
@@ -54,7 +62,7 @@ extension SelectedFile {
         return value
     }
 
-    private static func safeFilename(_ value: String) -> String {
+    private nonisolated static func safeFilename(_ value: String) -> String {
         value.replacingOccurrences(of: "\\", with: "_").replacingOccurrences(of: "\"", with: "_")
             .replacingOccurrences(of: "\r", with: "_").replacingOccurrences(of: "\n", with: "_")
     }

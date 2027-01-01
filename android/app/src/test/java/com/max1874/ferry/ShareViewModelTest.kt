@@ -4,8 +4,10 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -57,9 +59,11 @@ class ShareViewModelTest {
         }
     }
     private val originals = bytes.mapKeys { it.key.substringAfterLast('/') }
-    private fun TestScope.model(input: IncomingShare = IncomingShare(listOf(pdf))): ShareViewModel =
-        ShareViewModel(settings, credentials, store, temp.root, outbox, { dispatched++ }, { told += it }, { 0L },
-            StandardTestDispatcher(testScheduler), this).apply { start(input) }
+    private fun TestScope.model(input: IncomingShare = IncomingShare(listOf(pdf)),
+                                confirmWaitMs: Long = 0L,
+                                onDispatch: () -> Unit = { dispatched++ }): ShareViewModel =
+        ShareViewModel(settings, credentials, store, temp.root, outbox, onDispatch, { told += it }, { 0L },
+            StandardTestDispatcher(testScheduler), this, confirmWaitMs).apply { start(input) }
     private suspend fun deliver(now: () -> Long = { 0L }, pause: suspend (Long) -> Unit = { fail("Nothing to wait for") }): Int {
         var settled = 0
         outbox.deliver(recording, { item -> credentials.token(item.origin)?.takeIf { shareOwner(item.origin, it) == item.owner } }, now, pause) { settled++ }
@@ -71,11 +75,54 @@ class ShareViewModelTest {
     }
     private val ShareViewModel.refusal get() = result.value!!.also { assertFalse(it.sending) }.message
 
+    @Test fun confirmationReportsSentBackgroundAndFailure() = runTest {
+        opened(work)
+        val fast = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { launch { deliver() } }
+        runCurrent()
+        assertEquals(ShareResult(true, "Sent to Work"), fast.result.value)
+
+        settings.lockRecord = OpeningPassword.create("local")
+        val locked = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { launch { deliver() } }
+        runCurrent()
+        assertEquals("The timeline stays behind the password", ShareResult(true, "Sent to FerryDrop"), locked.result.value)
+        settings.lockRecord = ""
+
+        val slow = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { dispatched++ }
+        runCurrent()
+        assertNull(slow.result.value)
+        advanceTimeBy(ShareViewModel.CONFIRM_WAIT_MS + 1)
+        runCurrent()
+        assertEquals(ShareResult(true, "Sending in background"), slow.result.value)
+        assertEquals(0, deliver())
+
+        action = { throw FerryApiException(413, "file_too_large", "file is too large") }
+        val rejected = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { launch { deliver() } }
+        runCurrent()
+        assertEquals(ShareResult(false, "“receipt.pdf” is larger than this server accepts."), rejected.result.value)
+
+        // Cancelling during the post-commit confirmation wait never claims the share was not sent.
+        action = {}
+        outbox.remove(outbox.items())
+        val backedOut = model(confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { dispatched++ }
+        runCurrent()
+        assertNull(backedOut.result.value)
+        backedOut.cancel()
+        runCurrent()
+        assertEquals(ShareResult(true, "Sending in background"), backedOut.result.value)
+        assertEquals(0, deliver())
+
+        // A multi-file share whose remaining items are interrupted by an ignored expiry fails right away.
+        settings.display = settings.display.copy(defaultExpiry = 3600)
+        val expiryFailed = model(IncomingShare(listOf(pdf, photo)), confirmWaitMs = ShareViewModel.CONFIRM_WAIT_MS) { launch { deliver() } }
+        runCurrent()
+        assertEquals(ShareResult(false, "Sending was interrupted."), expiryFailed.result.value)
+    }
+
     @Test fun aShareGoesToTheTimelineLastOpenAndIsSentOnce() = runTest {
         opened(work)
         val model = model(IncomingShare(listOf(pdf, photo))); runCurrent()
         bytes.clear()
-        assertEquals(ShareResult(true, "Sending to Work…"), model.result.value)
+        assertEquals(ShareResult(true, "Sending in background"), model.result.value)
         assertEquals(1, dispatched)
         val items = outbox.items()
         assertEquals(listOf("receipt.pdf", "lake.jpg"), items.map { it.name })
@@ -99,7 +146,7 @@ class ShareViewModelTest {
     @Test fun theLocalPasswordDoesNotHoldAShare() = runTest {
         settings.lockRecord = OpeningPassword.create("local")
         val model = model(); runCurrent()
-        assertEquals("The timeline stays behind the password", ShareResult(true, "Sending…"), model.result.value)
+        assertEquals("The timeline stays behind the password", ShareResult(true, "Sending in background"), model.result.value)
         assertEquals(1, outbox.items().size)
     }
 

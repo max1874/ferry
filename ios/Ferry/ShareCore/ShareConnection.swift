@@ -15,6 +15,10 @@ struct ShareConnection: Codable, Equatable {
     /// The ordinary timeline last open in the app. nil in a record from before 1.0.17.
     var destination: ShareTimeline?
     var fileLimit: Int64?
+    /// True when the local password is enabled, so share confirmations keep the timeline name private.
+    var locked: Bool?
+
+    var hidesTimeline: Bool { locked != false }
 
     nonisolated static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
     static let changed = TransferIssue("Your connection or settings changed. Share again.")

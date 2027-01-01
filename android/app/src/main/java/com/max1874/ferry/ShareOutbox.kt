@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption.READ
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONException
@@ -138,6 +139,8 @@ class ShareOutbox(private val directory: File) {
         private val lock = Any()
         /** Counts stored outcomes, so an open app can show them. */
         val settled = MutableStateFlow(0)
+        /** Emits each settled item ID and outcome (null when delivered cleanly) for active share confirmations. */
+        val answered = MutableSharedFlow<Pair<String, ShareOutcome?>>(extraBufferCapacity = 256)
         /** Shares still being copied, for which [ShareSendService] stays. */
         val copying = MutableStateFlow(0)
         fun directory(files: File) = File(files, "share-outbox")
@@ -154,7 +157,11 @@ internal suspend fun ShareOutbox.deliver(service: FerryService, token: (OutboxIt
     while (true) {
         val item = items().firstOrNull { it.outcome == null } ?: return
         val credential = token(item)
-        if (credential == null) { remove(listOf(item)); continue }
+        if (credential == null) {
+            remove(listOf(item))
+            ShareOutbox.answered.tryEmit(item.id to ShareOutcome(true, "This device is no longer connected to ${item.origin}."))
+            continue
+        }
         val outcome = try {
             send(service, item, credential)
         } catch (error: CancellationException) { throw error }
@@ -175,11 +182,21 @@ internal suspend fun ShareOutbox.deliver(service: FerryService, token: (OutboxIt
             ShareOutcome(true, "Couldn’t reach ${item.origin}.")
         }
         wait = FIRST_WAIT_MS
-        if (outcome == null) { remove(listOf(item)); continue }
+        if (outcome == null) {
+            remove(listOf(item))
+            ShareOutbox.answered.tryEmit(item.id to null)
+            continue
+        }
         update(item.copy(outcome = outcome))
         // The server ignores expiries. Do not send it the rest of a share that asked for one.
-        if (outcome.message == EXPIRY_IGNORED) items().filter { it.outcome == null && it.expiresIn != null }
-            .forEach { update(it.copy(outcome = ShareOutcome(true, "Sending was interrupted."))) }
+        if (outcome.message == EXPIRY_IGNORED) {
+            val interrupted = ShareOutcome(true, "Sending was interrupted.")
+            items().filter { it.outcome == null && it.expiresIn != null }.forEach {
+                update(it.copy(outcome = interrupted))
+                ShareOutbox.answered.tryEmit(it.id to interrupted)
+            }
+        }
+        ShareOutbox.answered.tryEmit(item.id to outcome)
         ShareOutbox.settled.update { it + 1 }
         settled()
     }

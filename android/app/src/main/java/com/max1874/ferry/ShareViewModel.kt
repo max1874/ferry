@@ -6,8 +6,10 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class ShareResult(val sending: Boolean, val message: String)
 
@@ -35,6 +38,7 @@ internal class ShareViewModel(
     private val now: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     testScope: CoroutineScope? = null,
+    private val confirmWaitMs: Long = CONFIRM_WAIT_MS,
 ) : ViewModel() {
     private val scope = testScope ?: viewModelScope
     private val mutable = MutableStateFlow<ShareResult?>(null)
@@ -50,10 +54,14 @@ internal class ShareViewModel(
         when (request) {
             is IncomingShare -> task = scope.launch {
                 var end = INTERRUPTED
+                var committed = false
                 ShareOutbox.copying.update { it + 1 }
                 // Assigned before a cancellation is noticed, so a share already on its way is never called unsent.
-                try { withContext(io) { end = take(request) } } finally {
+                try {
+                    withContext(io) { end = take(request) { committed = true } }
+                } finally {
                     ShareOutbox.copying.update { it - 1 }
+                    if (committed && end === INTERRUPTED) end = ShareResult(true, "Sending in background")
                     finish(end)
                 }
             }
@@ -66,7 +74,7 @@ internal class ShareViewModel(
         tell(end)
     }
 
-    private suspend fun take(share: IncomingShare): ShareResult = coroutineScope {
+    private suspend fun take(share: IncomingShare, onCommitted: () -> Unit): ShareResult = coroutineScope {
         val copied = mutableListOf<SelectedContent>()
         val added = mutableListOf<OutboxItem>()
         var failure = "Not sent. Open FerryDrop and connect to a server first."
@@ -107,12 +115,36 @@ internal class ShareViewModel(
                 ShareDestination.of(owner, settings.shareDestination) != null)
             // All or nothing: past this point the share is on its way, even if the source app is closed now.
             ensureActive()
-            outbox.commit(added)
-            added.clear()
-            dispatch()
-            // Behind a local password the name stays inside the app.
-            val open = runCatching { settings.read() == null }.getOrDefault(false)
-            ShareResult(true, if (open) "Sending to ${known.timeline.name}…" else "Sending…")
+            val targets = added.map { it.id }.toSet()
+            val remaining = targets.toMutableSet()
+            val answers = Channel<Pair<String, ShareOutcome?>>(Channel.UNLIMITED)
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+                ShareOutbox.answered.collect { if (it.first in targets) answers.trySend(it) }
+            }
+            try {
+                outbox.commit(added)
+                added.clear()
+                dispatch()
+                onCommitted()
+                // Behind a local password the name stays inside the app.
+                val open = runCatching { settings.read() == null }.getOrDefault(false)
+                if (confirmWaitMs <= 0L) return@coroutineScope ShareResult(true, "Sending in background")
+                try {
+                    withTimeoutOrNull(confirmWaitMs) {
+                        while (remaining.isNotEmpty()) {
+                            val (id, outcome) = answers.receive()
+                            if (!remaining.remove(id)) continue
+                            if (outcome?.failed == true) return@withTimeoutOrNull ShareResult(false, outcome.message)
+                        }
+                        ShareResult(true, if (open) "Sent to ${known.timeline.name}" else "Sent to FerryDrop")
+                    } ?: ShareResult(true, "Sending in background")
+                } catch (_: CancellationException) {
+                    ShareResult(true, "Sending in background")
+                }
+            } finally {
+                collector.cancel()
+                answers.close()
+            }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             ensureActive()
@@ -130,6 +162,7 @@ internal class ShareViewModel(
     fun cancel() { task?.cancel() }
 
     companion object {
+        const val CONFIRM_WAIT_MS = 1_800L
         val INTERRUPTED = ShareResult(false, "Not sent. FerryDrop was closed before the content was copied. Share it again.")
     }
 }
