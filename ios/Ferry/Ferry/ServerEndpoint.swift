@@ -1,12 +1,12 @@
 import Foundation
 
-struct ServerEndpoint: Equatable, Sendable {
+nonisolated struct ServerEndpoint: Equatable, Sendable {
     enum ValidationError: LocalizedError {
         case invalid
         var errorDescription: String? { "Enter an HTTP or HTTPS Server origin, for example http://10.0.0.12:8080." }
     }
 
-    nonisolated static let defaultTimeline = "default"
+    static let defaultTimeline = "default"
 
     let baseURL: URL
     /// The timeline content routes address. Server-wide routes (`url(path:)`) ignore it.

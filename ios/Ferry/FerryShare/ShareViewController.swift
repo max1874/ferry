@@ -2,9 +2,9 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// Floating share confirmation with no sheet chrome and no extra button. Clears iOS's hosting card so a
-/// Liquid Glass capsule floats over the dimmed source app, confirms everyday LAN shares on screen, and
-/// hands slower or offline transfers to `ShareOutbox` automatically.
+/// Floating share confirmation with no sheet chrome and no extra button. Clears iOS's hosting card across every
+/// lifecycle hook so only a gentle scrim and centered Liquid Glass capsule appear over the source app, confirms
+/// everyday LAN shares on screen, and hands slower or offline transfers to `ShareOutbox` automatically.
 final class ShareViewController: UIViewController {
     private let state = ShareCapsuleState()
     private var work: Task<Void, Never>?
@@ -12,12 +12,12 @@ final class ShareViewController: UIViewController {
     private var finished = false
     private var appeared: AsyncStream<Void>.Continuation?
     private var onScreen: Task<Void, Never>?
-    private weak var hostCard: UIView?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         isModalInPresentation = true
         view.backgroundColor = .clear
+        view.isOpaque = false
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
         appeared = continuation
         onScreen = Task { for await _ in stream {} }
@@ -26,6 +26,7 @@ final class ShareViewController: UIViewController {
             self?.dismissIfFinished()
         })
         host.view.backgroundColor = .clear
+        host.view.isOpaque = false
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -38,8 +39,8 @@ final class ShareViewController: UIViewController {
         let providers = Self.providers(from: extensionContext)
         work = Task { [weak self] in
             guard let self else { return }
-            let outcome = await ShareIntake().run(providers) { [weak self] in
-                self?.handedOver = true
+            let outcome = await ShareIntake.runExtension(providers) { [weak self] in
+                Task { @MainActor [weak self] in self?.handedOver = true }
             }
             guard !self.finished, !Task.isCancelled else { return }
             self.state.progress = outcome
@@ -55,14 +56,24 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        clearHostChrome()
+    }
+
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        clearHostCard()
+        clearHostChrome()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        clearHostChrome()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        clearHostCard()
+        clearHostChrome()
         appeared?.finish()
         appeared = nil
     }
@@ -73,17 +84,36 @@ final class ShareViewController: UIViewController {
         appeared = nil
     }
 
-    /// iOS wraps a share extension in an opaque sheet card. Clearing it lets only the capsule appear over the source app.
-    private func clearHostCard() {
-        if let hostCard {
-            hostCard.backgroundColor = .clear
-            return
+    /// iOS/iPadOS wraps a share extension inside modal sheet/drop-shadow containers whose opaque card and
+    /// visual-effect backdrop flash white during presentation. Strip chrome from hosting ancestors strictly
+    /// inside the window and hide only their sheet material backdrop while leaving transition views untouched.
+    private func clearHostChrome() {
+        guard !finished else { return }
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.layer.backgroundColor = nil
+        presentationController?.containerView?.backgroundColor = .clear
+
+        var ancestor = view.superview
+        while let current = ancestor, !(current is UIWindow) {
+            current.backgroundColor = .clear
+            current.isOpaque = false
+            current.layer.backgroundColor = nil
+            current.layer.shadowOpacity = 0
+            for sibling in current.subviews
+                where sibling !== view && !view.isDescendant(of: sibling) && !sibling.isDescendant(of: view) {
+                if sibling is UIVisualEffectView {
+                    sibling.isHidden = true
+                    sibling.alpha = 0
+                }
+            }
+            ancestor = current.superview
         }
-        guard let start = view.superview,
-              let card = sequence(first: start, next: \.superview)
-            .first(where: { $0.backgroundColor != nil && $0.backgroundColor != .clear }) else { return }
-        hostCard = card
-        card.backgroundColor = .clear
+
+        if let window = view.window {
+            window.backgroundColor = .clear
+            window.isOpaque = false
+        }
     }
 
     @objc private func background() {
@@ -92,7 +122,7 @@ final class ShareViewController: UIViewController {
             finish()
             return
         }
-        // Let `ShareIntake.run` finish recording the refusal and notification before closing the extension.
+        // Let `ShareIntake.runExtension` finish recording the refusal and notification before closing the extension.
         appeared?.finish()
         appeared = nil
         work?.cancel()
@@ -134,14 +164,22 @@ private final class ShareCapsuleState {
 }
 
 private struct ShareCapsuleView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let state: ShareCapsuleState
     let dismiss: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture(perform: dismiss)
+        ZStack(alignment: .center) {
+            Group {
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    Color.black.opacity(colorScheme == .dark ? 0.36 : 0.16)
+                } else {
+                    Color.clear
+                }
+            }
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture(perform: dismiss)
             HStack(spacing: 10) {
                 switch state.progress {
                 case .sending:
@@ -160,6 +198,7 @@ private struct ShareCapsuleView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
+            .transaction { $0.animation = nil }
             .font(.headline)
             .padding(.horizontal, 22)
             .padding(.vertical, 14)
@@ -168,11 +207,9 @@ private struct ShareCapsuleView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("share-confirmation")
             .padding(.horizontal, 24)
-            .padding(.bottom, 96)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .animation(.snappy, value: state.progress)
         .sensoryFeedback(trigger: state.progress) { _, now in
             switch now {
             case .sent, .continuing: .success

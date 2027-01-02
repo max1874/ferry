@@ -73,7 +73,7 @@ nonisolated struct StagedFile: Sendable {
 }
 
 /// One share staged in a single pass for `ShareOutbox`.
-enum StagedShare {
+nonisolated enum StagedShare: Sendable {
     case files([StagedFile])
     case text(String)
 }
@@ -431,8 +431,8 @@ nonisolated enum ShareProgress: Equatable, Sendable {
 /// Takes one share from the source app into the outbox in a single pass, then waits briefly for the server's
 /// confirmation so everyday LAN shares confirm on screen while slow or offline ones continue in the background.
 @MainActor struct ShareIntake {
-    static let confirmWait: Duration = .milliseconds(1800)
-    static let failureCaption = "Not sent. Open FerryDrop."
+    nonisolated static let confirmWait: Duration = .milliseconds(1800)
+    nonisolated static let failureCaption = "Not sent. Open FerryDrop."
 
     var store = ShareConnectionStore()
     var outbox = ShareOutbox.shared
@@ -443,29 +443,92 @@ nonisolated enum ShareProgress: Equatable, Sendable {
 
     /// All or nothing before handover. Once handed to `ShareOutbox`, cancelling the UI never withdraws the upload.
     func run(_ providers: [NSItemProvider], wait: Duration = Self.confirmWait,
-             onHandedOver: (() -> Void)? = nil) async -> ShareProgress {
+             onHandedOver: (@Sendable () -> Void)? = nil) async -> ShareProgress {
+        let file = store.file
+        let outbox = outbox
+        let credentials = store.credentials
+        let readToken: @Sendable (String) async throws -> String? = if credentials is KeychainCredentialStore {
+            { origin in try KeychainCredentialStore.readToken(for: origin) }
+        } else {
+            { @MainActor origin in try credentials.token(for: origin) }
+        }
+        return await Self.run(providers, file: file, outbox: outbox, wait: wait,
+                              readToken: readToken, onHandedOver: onHandedOver)
+    }
+
+    /// Production entry point for the share extension: resolves App Group containers, reads Keychain
+    /// credentials, hands off to `ShareOutbox` and records refusals off `@MainActor` so the
+    /// confirmation capsule renders on its first frame without stalling UIKit presentation.
+    static func runExtension(_ providers: [NSItemProvider],
+                             wait: Duration = Self.confirmWait,
+                             onHandedOver: (@Sendable () -> Void)? = nil) async -> ShareProgress {
+        let (file, outbox) = await Self.resolveProductionContainers()
+        return await run(providers, file: file, outbox: outbox, wait: wait,
+                         readToken: { origin in try KeychainCredentialStore.readToken(for: origin) },
+                         onHandedOver: onHandedOver)
+    }
+
+    @concurrent nonisolated private static func resolveProductionContainers() async -> (URL?, ShareOutbox) {
+        (ShareConnection.location, ShareOutbox.shared)
+    }
+
+    @concurrent nonisolated private static func loadConnectionAndToken(
+        file: URL?,
+        readToken: @Sendable (String) async throws -> String?
+    ) async throws -> (ShareConnection, String) {
+        let connection = try ShareConnection.load(from: file)
+        let token = try await validatedToken(for: connection, file: file, readToken: readToken)
+        return (connection, token)
+    }
+
+    @concurrent nonisolated private static func validatedToken(
+        for expected: ShareConnection,
+        file: URL?,
+        readToken: @Sendable (String) async throws -> String?
+    ) async throws -> String {
+        let current = try ShareConnection.load(from: file)
+        let token = try await readToken(expected.origin)
+        return try ShareConnection.verify(current, matches: expected, token: token)
+    }
+
+    @concurrent nonisolated private static func recordRefusal(_ reason: String, in outbox: ShareOutbox) async {
+        await outbox.refuse(reason)
+    }
+
+    private static func run(_ providers: [NSItemProvider], file: URL?,
+                            outbox: ShareOutbox, wait: Duration,
+                            readToken: @escaping @Sendable (String) async throws -> String?,
+                            onHandedOver: (@Sendable () -> Void)?) async -> ShareProgress {
         do {
-            let connection = try ShareConnection.load(from: store.file), token = try store.token(for: connection)
+            let (connection, token) = try await loadConnectionAndToken(file: file, readToken: readToken)
+            let timeline = connection.destination ?? ShareConnection.fallback
+            let target = try ServerEndpoint(connection.origin).scoped(timeline.id)
+            let textURL = target.content(path: "/api/v1/messages/text")
+            let fileURL = target.content(path: "/api/v1/messages/file")
             let staged = try await ShareRequest.stage(providers, limit: connection.fileLimit ?? TransferIO.fileLimit)
-            return try await send(staged, connection: connection, token: token, wait: wait, onHandedOver: onHandedOver)
+            return try await Self.send(staged, connection: connection, timeline: timeline,
+                                       textURL: textURL, fileURL: fileURL, token: token, outbox: outbox,
+                                       wait: wait, verifyToken: { try await validatedToken(for: connection, file: file, readToken: readToken) },
+                                       onHandedOver: onHandedOver)
         } catch {
             let reason = Task.isCancelled ? "The share was interrupted. Share it again." : error.localizedDescription
-            await outbox.refuse(reason)
+            await recordRefusal(reason, in: outbox)
             return .failed(Self.failureCaption)
         }
     }
 
     /// Moves every staged body into the outbox, hands them to the system together, and waits briefly for answers.
-    private func send(_ staged: StagedShare, connection: ShareConnection, token: String,
-                      wait: Duration, onHandedOver: (() -> Void)?) async throws -> ShareProgress {
-        let timeline = connection.destination ?? ShareConnection.fallback
-        let target = try ServerEndpoint(connection.origin).scoped(timeline.id)
+    @concurrent private static func send(_ staged: StagedShare, connection: ShareConnection,
+                                         timeline: ShareTimeline, textURL: URL, fileURL: URL,
+                                         token: String, outbox: ShareOutbox, wait: Duration,
+                                         verifyToken: @Sendable () async throws -> String,
+                                         onHandedOver: (@Sendable () -> Void)?) async throws -> ShareProgress {
         var items: [OutboxItem] = []
-        func add(_ name: String, path: String, type: String, body: TransferFile, size: Int64,
+        func add(_ name: String, url: URL, type: String, body: TransferFile, size: Int64,
                  isImage: Bool = false, batchID: String? = nil) throws {
             let item = OutboxItem(id: OutboxItem.newID(), owner: OutboxItem.owner(origin: connection.origin, token: token),
                                   origin: connection.origin, timelineName: timeline.name,
-                                  name: name, url: target.content(path: path), contentType: type, size: size,
+                                  name: name, url: url, contentType: type, size: size,
                                   isImage: isImage, batchID: batchID, expiresIn: connection.expiresIn)
             try outbox.add(item, body: body)
             items.append(item)
@@ -475,22 +538,23 @@ nonisolated enum ShareProgress: Equatable, Sendable {
             case .text(let text):
                 let bytes = try MessageExpiry.textBody(text, expiresIn: connection.expiresIn), body = try TransferFile()
                 try bytes.write(to: body.url)
-                try add("Message", path: "/api/v1/messages/text", type: "application/json", body: body, size: Int64(bytes.count))
+                try add("Message", url: textURL, type: "application/json", body: body, size: Int64(bytes.count))
             case .files(let files):
                 var batch: String? = nil
                 for (index, file) in files.enumerated() {
                     if index.isMultiple(of: TimelineJSON.maxGroupFiles) {
                         batch = files.count - index > 1 ? OutboxItem.newID() : nil
                     }
-                    try add(file.name, path: "/api/v1/messages/file",
+                    try add(file.name, url: fileURL,
                             type: "multipart/form-data; boundary=\(file.boundary)",
                             body: file.body, size: file.size,
                             isImage: file.mediaType.hasPrefix("image/"), batchID: batch)
                 }
             }
-            // The copy can take long enough for the connection to change.
+            // The copy can take long enough for the connection to change or the host app to background.
             try Task.checkCancellation()
-            guard try store.token(for: connection) == token else { throw ShareConnection.changed }
+            guard try await verifyToken() == token else { throw ShareConnection.changed }
+            try Task.checkCancellation()
 
             var pending = Set(items.map(\.id))
             let (answers, yieldAnswer) = AsyncStream.makeStream(of: (String, OutboxItem.Outcome?).self)

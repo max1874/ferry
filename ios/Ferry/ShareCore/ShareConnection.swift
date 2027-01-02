@@ -8,7 +8,7 @@ nonisolated struct ShareTimeline: Codable, Equatable, Identifiable, Sendable {
 
 /// Installed by the app only after authentication. No token or draft crosses the
 /// App Group. The extension reads the existing Keychain item.
-struct ShareConnection: Codable, Equatable {
+nonisolated struct ShareConnection: Codable, Equatable, Sendable {
     let origin: String
     let deviceID: String
     let expiresIn: Int?
@@ -20,7 +20,7 @@ struct ShareConnection: Codable, Equatable {
 
     var hidesTimeline: Bool { locked != false }
 
-    nonisolated static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
+    static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
     static let changed = TransferIssue("Your connection or settings changed. Share again.")
     static let fallback = ShareTimeline(id: ServerEndpoint.defaultTimeline, name: "Default")
 
@@ -41,11 +41,22 @@ struct ShareConnection: Codable, Equatable {
     }
 
     static func load(from file: URL? = location) throws -> ShareConnection {
-        guard let file, let data = try? Data(contentsOf: file),
-              let record = try? JSONDecoder().decode(Self.self, from: data),
+        guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
+        return try decode(data)
+    }
+
+    static func decode(_ data: Data) throws -> ShareConnection {
+        guard let record = try? JSONDecoder().decode(Self.self, from: data),
               (try? ServerEndpoint(record.origin).origin) == record.origin,
               !record.deviceID.isEmpty, MessageExpiry.valid(record.expiresIn) else { throw unavailable }
         return record
+    }
+
+    /// Single source of truth for confirming the saved connection still matches and yields a non-empty token.
+    static func verify(_ current: ShareConnection, matches expected: ShareConnection, token: String?) throws -> String {
+        guard current.origin == expected.origin, current.deviceID == expected.deviceID else { throw changed }
+        guard let token, !token.isEmpty else { throw unavailable }
+        return token
     }
 }
 
@@ -56,8 +67,6 @@ struct ShareConnectionStore {
 
     func token(for connection: ShareConnection) throws -> String {
         let current = try ShareConnection.load(from: file)
-        guard current.origin == connection.origin, current.deviceID == connection.deviceID else { throw ShareConnection.changed }
-        guard let token = try credentials.token(for: connection.origin), !token.isEmpty else { throw ShareConnection.unavailable }
-        return token
+        return try ShareConnection.verify(current, matches: connection, token: try credentials.token(for: connection.origin))
     }
 }
