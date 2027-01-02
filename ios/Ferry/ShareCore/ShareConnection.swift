@@ -40,30 +40,23 @@ nonisolated struct ShareConnection: Codable, Equatable, Sendable {
         try JSONEncoder().encode(self).write(to: file, options: [.atomic, .completeFileProtection])
     }
 
-    @MainActor static func load(from file: URL? = location) throws -> ShareConnection {
+    static func load(from file: URL? = location) throws -> ShareConnection {
         guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
         return try decode(data)
     }
 
-    @MainActor static func decode(_ data: Data) throws -> ShareConnection {
+    static func decode(_ data: Data) throws -> ShareConnection {
         guard let record = try? JSONDecoder().decode(Self.self, from: data),
               (try? ServerEndpoint(record.origin).origin) == record.origin,
               !record.deviceID.isEmpty, MessageExpiry.valid(record.expiresIn) else { throw unavailable }
         return record
     }
 
-    /// Reads the raw connection file and Keychain credential without blocking the main actor.
-    @concurrent nonisolated static func readKeychainRaw(from file: URL?, origin: String) async throws -> (Data, String) {
-        guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
-        guard let token = try KeychainCredentialStore.readToken(for: origin), !token.isEmpty else {
-            throw unavailable
-        }
-        return (data, token)
-    }
-
-    @concurrent nonisolated static func readFileData(from file: URL?) async throws -> Data {
-        guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
-        return data
+    /// Single source of truth for confirming the saved connection still matches and yields a non-empty token.
+    static func verify(_ current: ShareConnection, matches expected: ShareConnection, token: String?) throws -> String {
+        guard current.origin == expected.origin, current.deviceID == expected.deviceID else { throw changed }
+        guard let token, !token.isEmpty else { throw unavailable }
+        return token
     }
 }
 
@@ -72,12 +65,8 @@ struct ShareConnectionStore {
     var file: URL? = ShareConnection.location
     var credentials: CredentialStoring = KeychainCredentialStore()
 
-    var usesKeychain: Bool { credentials is KeychainCredentialStore }
-
     func token(for connection: ShareConnection) throws -> String {
         let current = try ShareConnection.load(from: file)
-        guard current.origin == connection.origin, current.deviceID == connection.deviceID else { throw ShareConnection.changed }
-        guard let token = try credentials.token(for: connection.origin), !token.isEmpty else { throw ShareConnection.unavailable }
-        return token
+        return try ShareConnection.verify(current, matches: connection, token: try credentials.token(for: connection.origin))
     }
 }

@@ -39,7 +39,7 @@ final class ShareViewController: UIViewController {
         let providers = Self.providers(from: extensionContext)
         work = Task { [weak self] in
             guard let self else { return }
-            let outcome = await ShareIntake().run(providers) { [weak self] in
+            let outcome = await ShareIntake.runExtension(providers) { [weak self] in
                 Task { @MainActor [weak self] in self?.handedOver = true }
             }
             guard !self.finished, !Task.isCancelled else { return }
@@ -78,11 +78,6 @@ final class ShareViewController: UIViewController {
         appeared = nil
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        clearHostChrome()
-    }
-
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         appeared?.finish()
@@ -90,22 +85,24 @@ final class ShareViewController: UIViewController {
     }
 
     /// iOS/iPadOS wraps a share extension inside modal sheet/drop-shadow containers whose opaque card and
-    /// visual-effect backdrop flash white during presentation and dismissal. Strip chrome from every ancestor
-    /// and non-descendant sibling backdrop while leaving our own SwiftUI capsule subtree untouched.
+    /// visual-effect backdrop flash white during presentation. Strip chrome from hosting ancestors strictly
+    /// inside the window and hide only their sheet material backdrop while leaving transition views untouched.
     private func clearHostChrome() {
+        guard !finished else { return }
         view.backgroundColor = .clear
         view.isOpaque = false
         view.layer.backgroundColor = nil
         presentationController?.containerView?.backgroundColor = .clear
 
         var ancestor = view.superview
-        while let current = ancestor {
+        while let current = ancestor, !(current is UIWindow) {
             current.backgroundColor = .clear
             current.isOpaque = false
             current.layer.backgroundColor = nil
             current.layer.shadowOpacity = 0
-            for sibling in current.subviews where sibling !== view && !view.isDescendant(of: sibling) && !sibling.isDescendant(of: view) {
-                if sibling is UIVisualEffectView || (sibling.backgroundColor != nil && sibling.backgroundColor != .clear) {
+            for sibling in current.subviews
+                where sibling !== view && !view.isDescendant(of: sibling) && !sibling.isDescendant(of: view) {
+                if sibling is UIVisualEffectView {
                     sibling.isHidden = true
                     sibling.alpha = 0
                 }
@@ -125,7 +122,7 @@ final class ShareViewController: UIViewController {
             finish()
             return
         }
-        // Let `ShareIntake.run` finish recording the refusal and notification before closing the extension.
+        // Let `ShareIntake.runExtension` finish recording the refusal and notification before closing the extension.
         appeared?.finish()
         appeared = nil
         work?.cancel()
@@ -147,7 +144,6 @@ final class ShareViewController: UIViewController {
         appeared = nil
         NotificationCenter.default.removeObserver(self)
         work?.cancel()
-        clearHostChrome()
         // Always complete rather than cancel: iOS follows a cancelled share with a lingering empty sheet.
         extensionContext?.completeRequest(returningItems: nil)
     }

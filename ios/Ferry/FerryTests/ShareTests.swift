@@ -172,6 +172,38 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
         XCTAssertTrue(ShareProtocol.posts.isEmpty)
     }
 
+    func testConnectionReplacementDuringCopyRefusesAsChanged() async throws {
+        let share = try await Fixture(), settings = share.settings.url
+        let source = try TransferFile(name: "receipt.pdf"), slow = NSItemProvider()
+        try Data([1, 2]).write(to: source.url)
+        slow.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { completion in
+            try? ShareConnection(origin: "http://example.test", deviceID: "other-phone", expiresIn: 300,
+                                 destination: nil, fileLimit: 32, locked: false).save(to: settings)
+            completion(source.url, false, nil)
+            return nil
+        }
+        let outcome = await share.run([slow])
+        XCTAssertEqual(outcome, .failed(ShareIntake.failureCaption))
+        XCTAssertEqual(share.outbox.items().map(\.outcome), [.refused(ShareConnection.changed.message)])
+        XCTAssertTrue(ShareProtocol.posts.isEmpty)
+    }
+
+    func testCancellationDuringTokenReverificationStopsHandover() async throws {
+        let share = try await Fixture()
+        var task: Task<ShareProgress, Never>?
+        let credentials = CancellingCredentials { call in
+            if call == 2 { task?.cancel() }
+        }
+        let intake = ShareIntake(store: ShareConnectionStore(file: share.settings.url, credentials: credentials),
+                                 outbox: share.outbox)
+        let provider = try provider("receipt.pdf", .pdf, bytes: [1, 2])
+        task = Task { await intake.run([provider], wait: .seconds(2)) }
+        let outcome = await task!.value
+        XCTAssertEqual(outcome, .failed(ShareIntake.failureCaption))
+        XCTAssertTrue(ShareProtocol.posts.isEmpty)
+        XCTAssertEqual(share.outbox.items().map(\.outcome), [.refused("The share was interrupted. Share it again.")])
+    }
+
     func testSharedWebLinkIsTextWithoutFollowingTheLink() async throws {
         let link = try XCTUnwrap(URL(string: "https://example.test/receipt?order=1"))
         let provider = NSItemProvider(object: link as NSURL)
@@ -428,6 +460,22 @@ nonisolated private final class CopyFailureProvider: NSItemProvider {
 
 @MainActor private struct ShareCredentials: CredentialStoring {
     func token(for origin: String) throws -> String? { origin == "http://example.test" ? "test-device" : nil }
+    func save(token: String, for origin: String) throws { XCTFail() }
+    func removeToken(for origin: String) throws { XCTFail() }
+    func removeAll() throws { XCTFail() }
+}
+
+@MainActor private final class CancellingCredentials: CredentialStoring {
+    private var calls = 0
+    private let onRead: @MainActor (Int) -> Void
+
+    init(onRead: @escaping @MainActor (Int) -> Void) { self.onRead = onRead }
+
+    func token(for origin: String) throws -> String? {
+        calls += 1
+        onRead(calls)
+        return origin == "http://example.test" ? "test-device" : nil
+    }
     func save(token: String, for origin: String) throws { XCTFail() }
     func removeToken(for origin: String) throws { XCTFail() }
     func removeAll() throws { XCTFail() }
