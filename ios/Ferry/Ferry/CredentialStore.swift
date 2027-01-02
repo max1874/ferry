@@ -9,9 +9,9 @@ protocol CredentialStoring {
 }
 
 struct KeychainCredentialStore: CredentialStoring {
-    private let service = "com.max1874.ferry.device"
+    nonisolated private static let service = "com.max1874.ferry.device"
 
-    func token(for origin: String) throws -> String? {
+    nonisolated static func readToken(for origin: String) throws -> String? {
         var query = baseQuery(origin)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -24,9 +24,13 @@ struct KeychainCredentialStore: CredentialStoring {
         return token
     }
 
+    func token(for origin: String) throws -> String? {
+        try Self.readToken(for: origin)
+    }
+
     func save(token: String, for origin: String) throws {
         let data = Data(token.utf8)
-        let query = baseQuery(origin)
+        let query = Self.baseQuery(origin)
         let update = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
@@ -40,22 +44,22 @@ struct KeychainCredentialStore: CredentialStoring {
     }
 
     func removeToken(for origin: String) throws {
-        let status = SecItemDelete(baseQuery(origin) as CFDictionary)
+        let status = SecItemDelete(Self.baseQuery(origin) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
     }
 
     func removeAll() throws {
-        let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary
+        let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service] as CFDictionary
         let status = SecItemDelete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
     }
 
-    private func baseQuery(_ origin: String) -> [String: Any] {
+    nonisolated private static func baseQuery(_ origin: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: origin]
     }
 }
 
-private struct KeychainError: LocalizedError {
+nonisolated private struct KeychainError: LocalizedError {
     let status: OSStatus
     init(_ status: OSStatus) { self.status = status }
     var errorDescription: String? { "Could not access this device credential (Keychain error \(status))." }

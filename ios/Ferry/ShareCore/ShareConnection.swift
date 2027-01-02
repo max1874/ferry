@@ -8,7 +8,7 @@ nonisolated struct ShareTimeline: Codable, Equatable, Identifiable, Sendable {
 
 /// Installed by the app only after authentication. No token or draft crosses the
 /// App Group. The extension reads the existing Keychain item.
-struct ShareConnection: Codable, Equatable {
+nonisolated struct ShareConnection: Codable, Equatable, Sendable {
     let origin: String
     let deviceID: String
     let expiresIn: Int?
@@ -20,7 +20,7 @@ struct ShareConnection: Codable, Equatable {
 
     var hidesTimeline: Bool { locked != false }
 
-    nonisolated static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
+    static let unavailable = TransferIssue("Open FerryDrop and connect to your server before sharing.")
     static let changed = TransferIssue("Your connection or settings changed. Share again.")
     static let fallback = ShareTimeline(id: ServerEndpoint.defaultTimeline, name: "Default")
 
@@ -40,12 +40,30 @@ struct ShareConnection: Codable, Equatable {
         try JSONEncoder().encode(self).write(to: file, options: [.atomic, .completeFileProtection])
     }
 
-    static func load(from file: URL? = location) throws -> ShareConnection {
-        guard let file, let data = try? Data(contentsOf: file),
-              let record = try? JSONDecoder().decode(Self.self, from: data),
+    @MainActor static func load(from file: URL? = location) throws -> ShareConnection {
+        guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
+        return try decode(data)
+    }
+
+    @MainActor static func decode(_ data: Data) throws -> ShareConnection {
+        guard let record = try? JSONDecoder().decode(Self.self, from: data),
               (try? ServerEndpoint(record.origin).origin) == record.origin,
               !record.deviceID.isEmpty, MessageExpiry.valid(record.expiresIn) else { throw unavailable }
         return record
+    }
+
+    /// Reads the raw connection file and Keychain credential without blocking the main actor.
+    @concurrent nonisolated static func readKeychainRaw(from file: URL?, origin: String) async throws -> (Data, String) {
+        guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
+        guard let token = try KeychainCredentialStore.readToken(for: origin), !token.isEmpty else {
+            throw unavailable
+        }
+        return (data, token)
+    }
+
+    @concurrent nonisolated static func readFileData(from file: URL?) async throws -> Data {
+        guard let file, let data = try? Data(contentsOf: file) else { throw unavailable }
+        return data
     }
 }
 
@@ -53,6 +71,8 @@ struct ShareConnection: Codable, Equatable {
 struct ShareConnectionStore {
     var file: URL? = ShareConnection.location
     var credentials: CredentialStoring = KeychainCredentialStore()
+
+    var usesKeychain: Bool { credentials is KeychainCredentialStore }
 
     func token(for connection: ShareConnection) throws -> String {
         let current = try ShareConnection.load(from: file)
